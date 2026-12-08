@@ -75,6 +75,7 @@ type CoordinatorStore interface {
 	OperatorCloseIssue(ctx context.Context, issueID string, req core.OperatorCloseIssueRequest) (core.CloseIssueResult, error)
 	OperatorReopenIssue(ctx context.Context, issueID string, req core.OperatorReopenIssueRequest) (core.Issue, error)
 	OperatorReleaseIssue(ctx context.Context, issueID string, req core.OperatorReleaseIssueRequest) (core.Issue, error)
+	OperatorResetAttempts(ctx context.Context, issueID string, req core.OperatorResetAttemptsRequest) (core.Issue, error)
 	AddDependency(ctx context.Context, issueID string, req core.AddDependencyRequest) error
 	RemoveDependency(ctx context.Context, issueID, dependsOn, kind, actor string) error
 	AddTag(ctx context.Context, issueID string, req core.AddTagRequest) error

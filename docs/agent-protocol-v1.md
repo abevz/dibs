@@ -51,6 +51,7 @@ invocation. Every operator command requires `--reason` for the audit trail.
 
 ```sh
 dibs-op issue operator-release <id> --expected-version latest --reason "<why>"
+dibs-op issue operator-reset-attempts <id> --expected-version latest --reason "<why>"
 dibs-op issue operator-close <id> --resolution <done|cancelled> --expected-version latest --reason "<why>" [--note …]
 ```
 
@@ -417,7 +418,7 @@ Commands with `--json` succeed or fail with typed exit codes so the caller can r
 | 4 | `lease_expired` | Stop the child; reconcile before any new claim |
 | 5 | `not_found` | Check issue ID |
 | 6 | `dependency_cycle` | Fix dependency graph |
-| 7 | `issue_not_ready`, `control_restricted` | Reread dependencies or dispatch control in `issue get`; pick ready work |
+| 7 | `issue_not_ready`, `control_restricted`, `attempt_cap_reached` | Review dependencies or the dispatch block in `issue get` and pick ready work |
 
 ## Scope rules
 

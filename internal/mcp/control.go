@@ -99,6 +99,41 @@ func claimToolFields() []schemaField {
 	}
 }
 
+func (s *Server) operatorResetAttempts(ctx context.Context, params toolCallParams) (any, error) {
+	var args struct {
+		IssueID         string `json:"issue_id"`
+		Reason          string `json:"reason"`
+		ExpectedVersion *int   `json:"expected_version"`
+		Actor           string `json:"actor"`
+		OperationID     string `json:"operation_id"`
+	}
+	if err := unmarshalArgs(params.Arguments, &args); err != nil {
+		return nil, err
+	}
+	if args.IssueID == "" || strings.TrimSpace(args.Reason) == "" {
+		return nil, fmt.Errorf("issue_id and reason are required")
+	}
+	version := core.LatestIssueVersion
+	if args.ExpectedVersion != nil {
+		version = *args.ExpectedVersion
+		if version != core.LatestIssueVersion && version <= 0 {
+			return nil, fmt.Errorf("expected_version must be positive or -1 for latest")
+		}
+	}
+	actor, err := s.resolveActor(args.Actor, "")
+	if err != nil {
+		return nil, err
+	}
+	id, err := toolOperationID(args.OperationID)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.client.OperatorResetAttempts(ctx, args.IssueID, core.OperatorResetAttemptsRequest{
+		Actor: actor, Reason: args.Reason, ExpectedVersion: version, OperationID: id,
+	})
+	return operationOutcome(id, out, err)
+}
+
 func operatorControlTools() []map[string]any {
 	common := []schemaField{
 		{name: "target_kind", fieldType: "string", description: "issue, repo, worktree, or global.", required: true},
@@ -110,6 +145,13 @@ func operatorControlTools() []map[string]any {
 		schemaField{name: "reason", fieldType: "string", description: "Fixed code: operator_requested, operator_review, or maintenance."})
 	claim := append(claimToolFields(), schemaField{name: "reason", fieldType: "string", description: "Audit reason for overriding the dispatch restriction.", required: true})
 	return []map[string]any{
+		toolDefinition("operator_reset_attempts", "Reset an issue's automatic dispatch attempt window. Operator only.", objectSchema([]schemaField{
+			{name: "issue_id", fieldType: "string", description: "Issue UUID or short ID.", required: true},
+			{name: "reason", fieldType: "string", description: "Audit reason for starting a new attempt window.", required: true},
+			{name: "expected_version", fieldType: "integer", description: "Issue version. Omit or pass -1 to use the current version."},
+			{name: "actor", fieldType: "string", description: "Audit label. Defaults to DIBS_ACTOR."},
+			operationIDField(),
+		})),
 		toolDefinition("operator_claim_issue", "Claim an issue despite operator control. Operator only.", objectSchema(claim)),
 		toolDefinition("control_pause", "Pause covered tool calls while the lease renews. Operator only.", objectSchema(restrict)),
 		toolDefinition("control_stop", "Block new tool calls and request a safe handoff. Operator only.", objectSchema(restrict)),

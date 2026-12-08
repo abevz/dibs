@@ -84,4 +84,6 @@ var commandDescriptions = map[string]string{
 	"issue tag remove":        "Remove a tag from an issue.",
 	"issue tag list":          "List tags on an issue.",
 	"issue events list":       "List activity events for an issue.",
+
+	"issue operator-reset-attempts": "Reset failed and expired dispatch attempts (requires DIBS_OPERATOR_TOKEN).",
 }

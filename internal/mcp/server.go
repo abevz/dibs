@@ -55,6 +55,7 @@ type CoordinatorClient interface {
 	OperatorCloseIssue(ctx context.Context, issueID string, req core.OperatorCloseIssueRequest) (core.CloseIssueResult, error)
 	OperatorReopenIssue(ctx context.Context, issueID string, req core.OperatorReopenIssueRequest) (core.Issue, error)
 	OperatorReleaseIssue(ctx context.Context, issueID string, req core.OperatorReleaseIssueRequest) (core.Issue, error)
+	OperatorResetAttempts(ctx context.Context, issueID string, req core.OperatorResetAttemptsRequest) (core.Issue, error)
 	AddTag(ctx context.Context, issueID string, req core.AddTagRequest) error
 	RemoveTag(ctx context.Context, issueID, tag, actor string) error
 }
@@ -373,6 +374,11 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			return nil, fmt.Errorf("operator control requires a separate operator-only MCP instance")
 		}
 		return s.claimIssue(ctx, params, true)
+	case "operator_reset_attempts":
+		if !s.operatorControl {
+			return nil, fmt.Errorf("operator control requires a separate operator-only MCP instance")
+		}
+		return s.operatorResetAttempts(ctx, params)
 	case "control_pause", "control_stop", "control_resume":
 		if !s.operatorControl {
 			return nil, fmt.Errorf("operator control requires a separate operator-only MCP instance")

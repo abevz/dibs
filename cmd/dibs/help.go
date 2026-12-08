@@ -219,7 +219,7 @@ func leafHelp(args []string) (string, bool) {
 		b.WriteString("\nRequired: -- <command>; arguments after -- belong to the child.\n")
 	case "issue claim":
 		b.WriteString("\nActor requirement: provide an actor via --holder, --actor, DIBS_ACTOR, parent agent, or USER.\n")
-	case "issue cancel", "issue operator-close", "issue operator-reopen", "issue operator-release":
+	case "issue cancel", "issue operator-close", "issue operator-reopen", "issue operator-release", "issue operator-reset-attempts":
 		b.WriteString("\nAuthorization: set DIBS_OPERATOR_TOKEN in the environment.\n")
 	}
 	if strings.Contains(requiredCommandFlags[key], "--lease-token") {

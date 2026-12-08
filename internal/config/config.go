@@ -1,9 +1,11 @@
 package config
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -13,6 +15,25 @@ const (
 	legacySocketPath  = "~/.local/state/af-coordinator/af-coordinator.sock"
 	legacyDBPath      = "~/.local/share/af-coordinator/af-coordinator.db"
 )
+
+const DefaultMaxAutoAttempts = 3
+
+func ParseMaxAutoAttempts(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return DefaultMaxAutoAttempts, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("DIBS_MAX_AUTO_ATTEMPTS must be a non-negative integer, got %q", raw)
+	}
+	return n, nil
+}
+
+func MaxAutoAttempts() (int, error) {
+	raw, _ := Env("DIBS_MAX_AUTO_ATTEMPTS")
+	return ParseMaxAutoAttempts(raw)
+}
 
 type Config struct {
 	SocketPath                  string

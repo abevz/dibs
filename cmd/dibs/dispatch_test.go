@@ -245,4 +245,68 @@ func TestDispatchCLIWithScratchDaemon(t *testing.T) {
 	if err != nil || closed.Status != "done" {
 		t.Fatalf("override run status=%s err=%v", closed.Status, err)
 	}
+
+	t.Setenv("DIBS_MAX_AUTO_ATTEMPTS", "1")
+	capIssue := func(title string) core.Issue {
+		t.Helper()
+		issue := newIssue(title)
+		attempt, err := st.ClaimIssue(ctx, issue.ID, "worker", 30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.HandoffLease(ctx, issue.ID, core.HandoffRequest{
+			LeaseToken: attempt.LeaseToken, LeaseGeneration: attempt.LeaseGeneration, Note: "HANDOFF: failed attempt",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return issue
+	}
+	capped := capIssue("Override after cap")
+	out = run(home, 0, "issue", "get", capped.ShortID)
+	if !strings.Contains(string(out), "attempt cap reached (1/1)") {
+		t.Fatalf("missing cap in issue get: %s", out)
+	}
+	out = run(home, 7, "--json", "issue", "claim", capped.ShortID)
+	if !strings.Contains(string(out), `"code":"attempt_cap_reached"`) {
+		t.Fatalf("missing typed cap refusal: %s", out)
+	}
+	readClaim(run(home, 0, "--json", "issue", "claim", capped.ShortID, "--operator-override", "--reason", "inspect capped issue"))
+
+	resetCandidate := capIssue("Reset after cap")
+	resetArgs := []string{"--json", "issue", "operator-reset-attempts", resetCandidate.ShortID,
+		"--expected-version", "latest", "--reason", "ready after review", "--operation-id", "reset-from-cli"}
+	out = run(home, 0, resetArgs...)
+	var reset core.Issue
+	if err := json.Unmarshal(out, &reset); err != nil || reset.Status != "open" || reset.DispatchBlock != nil {
+		t.Fatalf("reset response=%s err=%v", out, err)
+	}
+	if replay := run(home, 0, resetArgs...); string(replay) != string(out) {
+		t.Fatalf("reset changed on replay: %s", replay)
+	}
+
+}
+
+func TestAttemptCapCLIArguments(t *testing.T) {
+	t.Setenv("DIBS_OPERATOR_TOKEN", "")
+	base := []string{"issue", "operator-reset-attempts", "demo-1"}
+	for _, tc := range []struct {
+		flags []string
+		valid bool
+	}{
+		{nil, false},
+		{[]string{"--reason", "reviewed", "--expected-version", "0"}, false},
+		{[]string{"--reason", "reviewed", "--expected-version", "latest"}, true},
+		{[]string{"--reason", "reviewed", "--force", "--operation-id", "reset-from-cli"}, true},
+	} {
+		if err := validateCommandArgs(append(base, tc.flags...)); (err == nil) != tc.valid {
+			t.Fatalf("flags=%v err=%v valid=%v", tc.flags, err, tc.valid)
+		}
+	}
+	err := runIssueOperatorResetAttempts(t.Context(), nil, []string{"demo-1", "--reason", "reviewed"})
+	if err == nil || !strings.Contains(err.Error(), "DIBS_OPERATOR_TOKEN is required") {
+		t.Fatalf("missing operator token: %v", err)
+	}
+	if code := mapExitCode(core.ErrAttemptCapReached); code != 7 {
+		t.Fatalf("cap exit=%d, want 7", code)
+	}
 }

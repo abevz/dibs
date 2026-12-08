@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -237,7 +238,7 @@ func handleClaimIssue(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 				case core.ErrLeaseHeld:
 					writeAPIError(w, http.StatusConflict, apiErr)
 					return
-				case core.ErrIssueNotReady, core.ErrControlRestricted:
+				case core.ErrIssueNotReady, core.ErrControlRestricted, core.ErrAttemptCapReached:
 					writeError(w, http.StatusConflict, apiErr.Code, apiErr.Message)
 					return
 				case core.ErrNotFound:
@@ -695,6 +696,39 @@ func handleOperatorReleaseIssue(st store.CoordinatorStore, logger *slog.Logger) 
 		issue, err := st.OperatorReleaseIssue(r.Context(), issueID, req)
 		if err != nil {
 			writeIssueMutationError(w, logger, "operator release issue", issueID, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]core.Issue{"issue": issue})
+	}
+}
+
+func handleOperatorResetAttempts(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !checkOperatorToken(w, r) {
+			return
+		}
+
+		var req core.OperatorResetAttemptsRequest
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+			return
+		}
+		if strings.TrimSpace(req.Actor) == "" || strings.TrimSpace(req.Reason) == "" ||
+			(req.ExpectedVersion <= 0 && req.ExpectedVersion != core.LatestIssueVersion) {
+			writeError(w, http.StatusBadRequest, core.ErrValidationFailed,
+				"actor, reason, and expected_version are required")
+			return
+		}
+
+		issue, err := st.OperatorResetAttempts(r.Context(), r.PathValue("issue_id"), req)
+		if apiErr, ok := errAsAPIError(err); ok && apiErr.Code == core.ErrIdempotencyConflict {
+			writeError(w, http.StatusConflict, apiErr.Code, apiErr.Message)
+			return
+		}
+		if err != nil {
+			writeIssueMutationError(w, logger, "operator reset attempts", r.PathValue("issue_id"), err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]core.Issue{"issue": issue})
