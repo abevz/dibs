@@ -23,10 +23,11 @@ import (
 )
 
 type Result struct {
-	Name    string `json:"name"`
-	Status  string `json:"status"` // "ok" or "WARN"
-	Message string `json:"message"`
-	Hint    string `json:"hint,omitempty"`
+	Name    string         `json:"name"`
+	Status  string         `json:"status"` // "ok" or "WARN"
+	Message string         `json:"message"`
+	Hint    string         `json:"hint,omitempty"`
+	Details map[string]any `json:"details,omitempty"`
 }
 
 // OSExec is an interface for mocking exec.Command and environment lookup
@@ -38,11 +39,20 @@ type OSExec interface {
 type realExec struct{}
 
 func (realExec) Command(name string, arg ...string) ([]byte, error) {
+	var timeout, waitDelay time.Duration
+	switch {
+	case name == "gh":
+		timeout = 30 * time.Second
+	case filepath.Base(name) == "dibs-mcp":
+		timeout = 5 * time.Second
+		waitDelay = 250 * time.Millisecond
+	}
 	var cmd *exec.Cmd
-	if name == "gh" {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if timeout > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		cmd = exec.CommandContext(ctx, name, arg...)
+		cmd.WaitDelay = waitDelay
 	} else {
 		cmd = exec.Command(name, arg...)
 	}
@@ -475,15 +485,11 @@ func EvaluateDuplicates(e OSExec) Result {
 		return nil
 	}
 
-	dibsDups := findDups("dibs")
-	daemonDups := findDups("dibsd")
-
 	var msgs []string
-	if len(dibsDups) > 1 {
-		msgs = append(msgs, fmt.Sprintf("Multiple dibs found: %s", strings.Join(dibsDups, ", ")))
-	}
-	if len(daemonDups) > 1 {
-		msgs = append(msgs, fmt.Sprintf("Multiple dibsd found: %s", strings.Join(daemonDups, ", ")))
+	for _, bin := range []string{"dibs", "dibsd", "dibs-mcp"} {
+		if duplicates := findDups(bin); len(duplicates) > 0 {
+			msgs = append(msgs, fmt.Sprintf("Multiple %s found: %s", bin, strings.Join(duplicates, ", ")))
+		}
 	}
 
 	if len(msgs) > 0 {
@@ -548,7 +554,8 @@ func RunAll(ctx context.Context, c *client.Client, cfg config.Config) []Result {
 	results = append(results, EvaluateBinaryVersion(h))
 
 	e := realExec{}
-	results = append(results, EvaluateBinaryRevision(h, e))
+	results = append(results, EvaluateBinaryRevision(h, e), EvaluateMCPBinary(h, e))
+	results = append(results, EvaluateRegisteredWorktrees(ctx, c, h != nil, os.Stat), EvaluateStaleLeases(ctx, c, h != nil, time.Now()))
 	results = append(results, checkIntegrationBlocks(ctx, c, e, h != nil)...)
 	home, err := os.UserHomeDir()
 	if err == nil {

@@ -14,6 +14,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "version") {
+		fmt.Printf("dibs-mcp %s (%s)\n", build.Version, build.ShortRevision())
+		return
+	}
 	cfg := config.Default()
 	actor := config.EnvOrDefault("DIBS_ACTOR", "")
 
@@ -22,7 +26,7 @@ func main() {
 
 	operator := len(os.Args) == 2 && os.Args[1] == "--operator"
 	if len(os.Args) > 1 && !operator {
-		fmt.Fprintln(os.Stderr, "Usage: dibs-mcp [--operator]")
+		fmt.Fprintln(os.Stderr, "Usage: dibs-mcp [--operator | --version]")
 		os.Exit(1)
 	}
 	token := config.EnvOrDefault("DIBS_OPERATOR_TOKEN", "")
