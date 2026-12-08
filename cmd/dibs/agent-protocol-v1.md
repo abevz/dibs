@@ -98,9 +98,10 @@ Each data block has a fresh ID, and embedded tag prefixes are neutralized.
 
 Dibs delimits MCP text for tools that return stored content, SessionStart
 ready lists, prior handoffs, CLI issue, note, and event text, and watch
-frames. HTTP responses, CLI `--json`, and MCP `structuredContent` preserve
-the original field values. If an integration hands those JSON values to a
-model, delimit the text where it is inserted. Operator credentials, tool
+frames. HTTP responses, CLI `--json`, and MCP `structuredContent` carry JSON
+without delimiter tags. MCP result channels use session lease handles and
+redact known raw lease credentials. If an integration hands those JSON
+values to a model, delimit the text where it is inserted. Operator credentials, tool
 gates, and OS isolation enforce access. Delimiters provide defense in depth
 against prompt injection.
 
@@ -159,7 +160,16 @@ same optional `operation_id` contract. Generate and retain an ID before the
 first call when the entire MCP response might be lost. The server generates
 and returns an ID when omitted, but that ID is recoverable only if the caller
 receives the result or tool error. Retry with the identical arguments;
-changed arguments return `idempotency_conflict`. See `docs/mcp-server-v1.md`.
+changed arguments return `idempotency_conflict`.
+
+MCP claim returns a session-scoped `lease_handle` (`lh_<32 lowercase hex>`)
+and a `lease_generation`. Use both for heartbeat, release, handoff, close,
+and leased updates. Keep the claim's original arguments and operation ID
+private. Replay can recover a fresh handle after reconnect while the daemon
+still recognizes the attempt. A reconnect does not release the lease.
+Use a fresh heartbeat to verify ownership before resuming work. CLI token
+environment variables are separate from MCP. See the [MCP guide](mcp-server-v1.md)
+for expiry, restart, and operator recovery.
 
 ## Session loop
 

@@ -112,12 +112,12 @@ func TestMCPDelimitedTextPreservesStructuredResults(t *testing.T) {
 	checkString(rawNotes["notes"].([]any)[0].(map[string]any)["body"], notesText["notes"].([]any)[0].(map[string]any)["body"], noteBody)
 
 	claim, claimText := check("claim_issue", args)
-	if claim["lease_token"] == "" || claimText["lease_token"] != claim["lease_token"] {
-		t.Fatal("MCP claim result lost the lease token")
+	if claim["lease_handle"] == "" || claimText["lease_handle"] != claim["lease_handle"] {
+		t.Fatal("MCP claim result lost the lease handle")
 	}
 	handoffBody := "HANDOFF: " + untrustedMCPFixture
 	handoff, handoffText := check("handoff_issue", map[string]any{
-		"issue_id": issueID, "lease_token": claim["lease_token"], "lease_generation": claim["lease_generation"], "note": handoffBody,
+		"issue_id": issueID, "lease_handle": claim["lease_handle"], "lease_generation": claim["lease_generation"], "note": handoffBody,
 	})
 	checkString(handoff["note"].(map[string]any)["body"], handoffText["note"].(map[string]any)["body"], handoffBody)
 	replacement, replacementText := check("claim_issue", args)
@@ -143,7 +143,8 @@ func TestMCPDelimitedTextPreservesStructuredResults(t *testing.T) {
 }
 
 func TestMCPPublicationErrorDelimitsIssueContext(t *testing.T) {
-	out := toolErrorResult(&publishOutcomeError{
+	s := NewServer(&fakeClient{}, "test", "test")
+	out := s.toolErrorResult(&publishOutcomeError{
 		Issue: untrustedMCPFixture,
 		Result: ghsync.PublishResult{Error: &ghsync.PublishError{
 			Code: "locked", Message: "publication fixture",

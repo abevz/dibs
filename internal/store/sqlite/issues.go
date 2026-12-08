@@ -1318,9 +1318,10 @@ func updateIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req cor
 	}
 	if err == nil {
 		lease = &storedLease
-		if storedLease.LeaseToken != req.LeaseToken ||
-			storedLease.LeaseGeneration != req.LeaseGeneration ||
-			storedLease.ExpiresAt <= now {
+	}
+	if lease != nil || req.LeaseToken != "" || req.LeaseGeneration != 0 {
+		if lease == nil || lease.LeaseToken != req.LeaseToken ||
+			lease.LeaseGeneration != req.LeaseGeneration || lease.ExpiresAt <= now {
 			return core.Issue{}, core.NewAPIError(core.ErrLeaseExpired,
 				"current unexpired lease ownership is required to update the issue")
 		}

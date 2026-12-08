@@ -71,20 +71,51 @@ daemon restart when `dibs-mcp` is rebuilt.
 - `add_tag`
 - `remove_tag`
 
-`claim_issue` accepts optional non-secret `session_id` correlation metadata
-and returns the daemon-generated `attempt_id` and `version` with the secret
-lease token plus the non-secret, issue-local `lease_generation`. A fresh claim
-increments the generation; heartbeat does not. Repeating a public holder name
-never recovers an active token; the call returns `lease_held`. Claiming
-increments the issue's version as a side effect, so
-callers must use this returned `version` — not one read earlier via
-`get_issue` — as `expected_version` on the eventual close/handoff.
-`handoff_issue` requires that active token plus a non-empty `note` beginning
-`HANDOFF:`; it invokes the daemon's atomic note-and-release path.
-`operator_release_issue` never accepts a lease token; it recovers an issue
-stuck `in_progress` because its lease token was lost before TTL expiry,
-clearing the lease and returning the issue directly to `open` without a
-terminal transition.
+### Session-scoped lease handles
+
+`claim_issue` accepts optional non-secret `session_id` correlation metadata.
+It returns a `lease_handle` (`lh_<32 lowercase hex characters>`), the
+non-secret issue-local `lease_generation`, `expires_at`, `attempt_id`, and
+`version`. The handle is an opaque capability for that issue in the issuing
+stdio server process. A new claim increments the generation and issue version.
+Heartbeat leaves the generation unchanged. An active lease cannot be
+recovered by repeating the holder name.
+
+Use the handle and generation for `heartbeat_issue`, `release_issue`,
+`handoff_issue`, `close_issue`, and leased `update_issue`. Use the version
+from the claim or the latest supported selector for the eventual close.
+Handoff requires a note starting with `HANDOFF:` and uses the daemon's atomic
+note-and-release path. An operator-authenticated `operator_claim_issue` returns
+a handle scoped to that operator MCP process.
+
+MCP schemas and results carry no `lease_token` field. Supplying that field
+to any tool returns `invalid_lease_handle`. The same error covers an unknown,
+expired, or wrong-issue handle. `lease_generation_mismatch` reports a handle
+paired with the wrong generation. MCP lease authentication is separate from
+the CLI's `DIBS_LEASE_TOKEN` and `DIBS_LEASE_TOKEN_FILE` environment.
+Known credential values are redacted in both result channels, including
+errors. Treat handles and claim operation IDs as sensitive in transcripts
+and client logs.
+
+The server keeps handles in memory. It drops expired entries and caps the
+store at 1,024 entries. The earliest expiry is evicted first under capacity
+pressure, with creation time breaking ties. Heartbeat can extend the local
+deadline. Handles survive release, handoff, or close within those limits to
+allow exact operation replay. New mutations still pass the daemon's checks.
+
+Closing stdio or stopping `dibs-mcp` leaves the daemon lease in place. To
+reconnect, replay `claim_issue` with the original arguments and
+`operation_id`. An exact claim replay in the same process reuses the retained
+handle. A new process returns a fresh handle for the replayed attempt.
+Check current ownership with a heartbeat using a new operation ID.
+When `dibsd` restarts on the same DB, a surviving MCP process can continue
+using its unexpired handles once the daemon is reachable. The daemon still
+checks the current lease and generation. If recovery fails, let the lease
+expire or ask the operator to recover it with `operator_release_issue` or
+`dibs-op issue operator-release`.
+
+### Discovery filters
+
 `list_issues` supports project, repository, worktree, status, type, assignee,
 external-key, and tag filters. Both issue-list tools default to 50 results
 and accept `limit` (up to 100) and `offset`. `list_ready_issues` includes
@@ -123,17 +154,16 @@ When omitted, the MCP server generates a UUID for each call and includes it
 as `operation_id` in the result or tool-error `structuredContent`. That ID
 can be reused if the caller received the response. A caller that might lose
 the entire MCP response must generate and persist its own ID before sending.
-Claim operation IDs can recover lease tokens, so store them privately. The
-daemon remains the only mutation authority; MCP does not retry automatically.
+Claim operation IDs can recover lease access, so store them privately.
+The daemon remains the only mutation authority. MCP does not retry automatically.
 
-An exact heartbeat replay returns the original `expires_at` even after the
-lease was released, expired, or replaced. It is historical evidence, not
+An exact heartbeat replay with a retained handle returns the original
+`expires_at` even after release or replacement. It is historical evidence, not
 proof of current ownership. After resolving an ambiguous heartbeat with the
 same ID, issue a heartbeat with a **new** ID before continuing work; stop the
 child if that fresh heartbeat returns `lease_expired` or cannot prove ownership
 before the last known deadline. Responses have no `replayed` field; callers
-know whether they reused their ID. See the decision table in
-`docs/agent-protocol-v1.md`. MCP is the secondary interface for shell-less
+know whether they reused their ID. See the decision table in the [agent protocol](agent-protocol-v1.md). MCP is the secondary interface for shell-less
 clients; shell-capable agents should use `dibs issue run` so lease tokens stay
 out of argv.
 

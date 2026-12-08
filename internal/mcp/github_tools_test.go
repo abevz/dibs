@@ -78,7 +78,7 @@ func TestMCPGitHubRoundTripAndCloseReplay(t *testing.T) {
 	claim := githubContent(t, mcpWireCall(t, s, "claim_issue", map[string]any{"issue_id": shortID, "holder": "tester"}))
 	closeArgs := map[string]any{
 		"issue_id": shortID, "resolution": "done", "expected_version": claim["version"],
-		"lease_token": claim["lease_token"], "lease_generation": claim["lease_generation"],
+		"lease_handle": claim["lease_handle"], "lease_generation": claim["lease_generation"],
 		"note": "fixed", "pr_url": "https://github.com/new/repo/pull/3",
 		"branch": "fix/login", "publish": true, "operation_id": "mcp-github-close-0001",
 	}
@@ -140,7 +140,7 @@ func TestMCPClosePublishRequiresGitHubKeyBeforeClose(t *testing.T) {
 	claim := githubContent(t, mcpWireCall(t, s, "claim_issue", map[string]any{"issue_id": id, "holder": "tester"}))
 	result := mcpWireCall(t, s, "close_issue", map[string]any{
 		"issue_id": id, "resolution": "done", "expected_version": claim["version"],
-		"lease_token": claim["lease_token"], "lease_generation": claim["lease_generation"],
+		"lease_handle": claim["lease_handle"], "lease_generation": claim["lease_generation"],
 		"publish": true, "operation_id": "mcp-local-close-0001",
 	})
 	if result["isError"] != true || result["structuredContent"].(map[string]any)["code"] != "validation_failed" || !strings.Contains(result["structuredContent"].(map[string]any)["message"].(string), "no GitHub external key") {
@@ -169,7 +169,7 @@ func TestMCPCloseReplayDoesNotPublishNewerClose(t *testing.T) {
 	claim := githubContent(t, mcpWireCall(t, s, "claim_issue", map[string]any{"issue_id": id, "holder": "tester"}))
 	firstArgs := map[string]any{
 		"issue_id": id, "resolution": "done", "expected_version": claim["version"],
-		"lease_token": claim["lease_token"], "lease_generation": claim["lease_generation"],
+		"lease_handle": claim["lease_handle"], "lease_generation": claim["lease_generation"],
 		"operation_id": "mcp-old-close-0001",
 	}
 	first := githubContent(t, mcpWireCall(t, s, "close_issue", firstArgs))
@@ -190,7 +190,7 @@ func TestMCPCloseReplayDoesNotPublishNewerClose(t *testing.T) {
 	secondClaim := githubContent(t, mcpWireCall(t, s, "claim_issue", map[string]any{"issue_id": id, "holder": "tester"}))
 	second := githubContent(t, mcpWireCall(t, s, "close_issue", map[string]any{
 		"issue_id": id, "resolution": "done", "expected_version": secondClaim["version"],
-		"lease_token": secondClaim["lease_token"], "lease_generation": secondClaim["lease_generation"],
+		"lease_handle": secondClaim["lease_handle"], "lease_generation": secondClaim["lease_generation"],
 		"operation_id": "mcp-new-close-0001",
 	}))
 	if second["closed_at"] == first["closed_at"] {
@@ -223,7 +223,7 @@ func TestMCPClosePublishFailureAndSecretCode(t *testing.T) {
 	id := imported["issue"].(map[string]any)["short_id"].(string)
 	claim := githubContent(t, mcpWireCall(t, s, "claim_issue", map[string]any{"issue_id": id, "holder": "tester"}))
 	gh.getErr = &github.Error{Code: "not_found", Remedy: "check access", Stderr: "gh: Not Found (HTTP 404)"}
-	closeArgs := map[string]any{"issue_id": id, "resolution": "cancelled", "expected_version": claim["version"], "lease_token": claim["lease_token"], "lease_generation": claim["lease_generation"], "publish": true, "operation_id": "mcp-publish-failure-0001"}
+	closeArgs := map[string]any{"issue_id": id, "resolution": "cancelled", "expected_version": claim["version"], "lease_handle": claim["lease_handle"], "lease_generation": claim["lease_generation"], "publish": true, "operation_id": "mcp-publish-failure-0001"}
 	closed := githubContent(t, mcpWireCall(t, s, "close_issue", closeArgs))
 	publication := closed["publish"].(map[string]any)
 	if closed["status"] != "closed" || publication["ok"] != false || publication["error"].(map[string]any)["code"] != "not_found" {
@@ -246,15 +246,15 @@ func TestMCPClosePublishFailureAndSecretCode(t *testing.T) {
 	secretIssue := githubContent(t, mcpWireCall(t, s, "import_issue", map[string]any{"source": "o/r#8", "project": "afc"}))
 	secretID := secretIssue["issue"].(map[string]any)["short_id"].(string)
 	secretClaim := githubContent(t, mcpWireCall(t, s, "claim_issue", map[string]any{"issue_id": secretID, "holder": "tester"}))
+	rawToken := s.leases.entries[secretClaim["lease_handle"].(string)].leaseToken
 	secretClose := githubContent(t, mcpWireCall(t, s, "close_issue", map[string]any{
 		"issue_id": secretID, "resolution": "done", "expected_version": secretClaim["version"],
-		"lease_token": secretClaim["lease_token"], "lease_generation": secretClaim["lease_generation"],
-		"note": "contains " + secretClaim["lease_token"].(string), "publish": true,
+		"lease_handle": secretClaim["lease_handle"], "lease_generation": secretClaim["lease_generation"],
+		"note": "contains " + rawToken, "publish": true,
 	}))
 	if secretClose["status"] != "closed" || secretClose["publish"].(map[string]any)["error"].(map[string]any)["code"] != "secret_in_text" || gh.createCalls != 1 {
 		t.Fatalf("secret close = %v, comments=%d", secretClose, gh.createCalls)
 	}
-	t.Setenv("DIBS_LEASE_TOKEN", secretClaim["lease_token"].(string))
 	bad := mcpWireCall(t, s, "publish_issue", map[string]any{"issue_id": secretID})
 	if bad["isError"] != true || bad["structuredContent"].(map[string]any)["error"].(map[string]any)["code"] != "secret_in_text" {
 		t.Fatalf("secret publish error = %v", bad)

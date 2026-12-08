@@ -84,7 +84,11 @@ func (s *Server) claimIssue(ctx context.Context, params toolCallParams, override
 		Holder: holder, TTLSeconds: args.TTLSeconds, SessionID: args.SessionID,
 		InvocationMode: mode, OperationID: id, OperatorOverride: override, OverrideReason: reason,
 	})
-	return operationOutcome(id, claim, err)
+	if err != nil {
+		return operationOutcome(id, nil, err)
+	}
+	result, err := s.claimHandle(ctx, args.IssueID, claim)
+	return operationOutcome(id, result, err)
 }
 
 func claimToolFields() []schemaField {

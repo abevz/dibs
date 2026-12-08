@@ -252,25 +252,25 @@ func TestToolCallClaimIssueUsesDefaultActor(t *testing.T) {
 		t.Fatalf("session_id = %q, want %q", fake.lastSessionID, "session-28")
 	}
 	callResult := resp.Result.(map[string]any)
-	if callResult["isError"] != nil {
-		t.Fatalf("unexpected tool error result: %+v", callResult)
-	}
+	assertClaimChannels(t, callResult, "tok")
 }
 
 func TestToolCallHandoffIssueUsesAtomicClientPath(t *testing.T) {
-	fake := &fakeClient{handoffResp: core.HandoffResponse{Note: core.Note{ID: "n1"}}}
+	fake := &fakeClient{handoffResp: core.HandoffResponse{Note: core.Note{ID: "n1"}},
+		claimResp: core.ClaimResponse{LeaseToken: "lease-fixture", LeaseGeneration: 1}}
 	s := NewServer(fake, "codex-actor", "0055")
+	handle := mcpClaim(t, s, "afc-52").LeaseHandle
 	resp := s.handleRequest(context.Background(), rpcRequest{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage("4"),
 		Method:  "tools/call",
-		Params:  json.RawMessage(`{"name":"handoff_issue","arguments":{"issue_id":"afc-52","lease_token":"lease","lease_generation":1,"note":"HANDOFF: continue after review"}}`),
+		Params:  json.RawMessage(`{"name":"handoff_issue","arguments":{"issue_id":"afc-52","lease_handle":"` + handle + `","lease_generation":1,"note":"HANDOFF: continue after review"}}`),
 	})
 
 	if resp == nil || resp.Error != nil {
 		t.Fatalf("expected handoff tool result, got %+v", resp)
 	}
-	if fake.lastIssueID != "afc-52" || fake.lastLeaseToken != "lease" || fake.lastHandoffNote != "HANDOFF: continue after review" {
+	if fake.lastIssueID != "afc-52" || fake.lastLeaseToken != "lease-fixture" || fake.lastHandoffNote != "HANDOFF: continue after review" {
 		t.Fatalf("unexpected handoff call: issue=%q token=%q note=%q", fake.lastIssueID, fake.lastLeaseToken, fake.lastHandoffNote)
 	}
 
@@ -278,7 +278,7 @@ func TestToolCallHandoffIssueUsesAtomicClientPath(t *testing.T) {
 		JSONRPC: "2.0",
 		ID:      json.RawMessage("5"),
 		Method:  "tools/call",
-		Params:  json.RawMessage(`{"name":"handoff_issue","arguments":{"issue_id":"afc-52","lease_token":"lease","lease_generation":1,"note":"continue after review"}}`),
+		Params:  json.RawMessage(`{"name":"handoff_issue","arguments":{"issue_id":"afc-52","lease_handle":"` + handle + `","lease_generation":1,"note":"continue after review"}}`),
 	})
 	result := invalid.Result.(map[string]any)
 	if result["isError"] != true {
@@ -342,8 +342,10 @@ func TestToolCallRemoveTagUsesDefaultActor(t *testing.T) {
 }
 
 func TestToolCallCloseIssuePassesStructuredMetadata(t *testing.T) {
-	fake := &fakeClient{closeResp: core.CloseIssueResult{Status: "closed", Branch: "codex/afc-28"}}
+	fake := &fakeClient{closeResp: core.CloseIssueResult{Status: "closed", Branch: "codex/afc-28"},
+		claimResp: core.ClaimResponse{LeaseToken: "close-fixture", LeaseGeneration: 3}}
 	s := NewServer(fake, "codex-actor", "0055")
+	handle := mcpClaim(t, s, "afc-28").LeaseHandle
 	resp := s.handleRequest(context.Background(), rpcRequest{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage("4"),
@@ -354,7 +356,7 @@ func TestToolCallCloseIssuePassesStructuredMetadata(t *testing.T) {
 				"issue_id":"afc-28",
 				"resolution":"done",
 				"expected_version":2,
-				"lease_token":"lease",
+				"lease_handle":"` + handle + `",
 				"lease_generation":3,
 				"branch":"codex/afc-28",
 				"pr_url":"https://example/pr/28",
@@ -465,13 +467,15 @@ func TestMCPControlToolsNeedOperatorMode(t *testing.T) {
 
 func TestMCPHeartbeatKeepsControlReference(t *testing.T) {
 	fake := &fakeClient{
+		claimResp:     core.ClaimResponse{LeaseToken: "fixture-token", LeaseGeneration: 1},
 		heartbeatResp: "2026-11-27T20:00:00Z",
 		heartbeatSignal: core.ControlSignal{Control: core.ControlPause, Reason: "maintenance",
 			Ref: &core.ControlRef{ControlTarget: core.ControlTarget{Kind: "global"}, Revision: 42}},
 	}
 	s := NewServer(fake, "worker", "fixture")
+	handle := mcpClaim(t, s, "demo-1").LeaseHandle
 	result, err := s.callTool(t.Context(), toolCallParams{Name: "heartbeat_issue", Arguments: json.RawMessage(
-		`{"issue_id":"demo-1","lease_token":"fixture","lease_generation":1,"ttl_seconds":600}`)})
+		`{"issue_id":"demo-1","lease_handle":"` + handle + `","lease_generation":1,"ttl_seconds":600}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,12 +517,14 @@ func TestMCPOperatorClaimIsSeparateFromStockClaim(t *testing.T) {
 			t.Fatalf("invalid tool request reached coordinator: %+v, %v", fake.lastClaimReq, err)
 		}
 	}
-	got, err := s.callTool(t.Context(), operator)
+	result := s.handleToolCall(t.Context(), rpcRequest{Params: json.RawMessage(`{"name":"operator_claim_issue","arguments":` + string(operator.Arguments) + `}`)})
+	got := result.Result.(map[string]any)
+	assertClaimChannels(t, got, "fixture-lease")
 	want := core.ClaimRequest{Holder: "owner-label", TTLSeconds: 73, SessionID: "fixture",
 		InvocationMode: "scheduled", OperationID: "operator-claim-test",
 		OperatorOverride: true, OverrideReason: "inspect"}
-	if err != nil || fake.lastIssueID != "demo-1" || fake.lastClaimReq != want {
-		t.Fatalf("operator claim result=%v req=%+v err=%v", got, fake.lastClaimReq, err)
+	if fake.lastIssueID != "demo-1" || fake.lastClaimReq != want {
+		t.Fatalf("operator claim result=%v req=%+v", got, fake.lastClaimReq)
 	}
 }
 

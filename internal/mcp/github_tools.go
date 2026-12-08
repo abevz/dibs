@@ -149,7 +149,7 @@ func (s *Server) publishIssue(ctx context.Context, raw json.RawMessage) (any, er
 	if err != nil {
 		return nil, &publishOutcomeError{Issue: shortID, Result: ghsync.Failure(err)}
 	}
-	result, err := ghsync.Publish(ctx, s.client, s.github, args.IssueID)
+	result, err := ghsync.PublishWithSessionLeases(ctx, s.client, s.github, args.IssueID, s.leases.tokens()...)
 	if err != nil {
 		return nil, &publishOutcomeError{Issue: shortID, Result: ghsync.Failure(err)}
 	}
