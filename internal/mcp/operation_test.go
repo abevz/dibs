@@ -61,6 +61,7 @@ func TestMCPOperationIDSchemas(t *testing.T) {
 	want := map[string]bool{
 		"create_issue": true, "claim_issue": true, "heartbeat_issue": true,
 		"release_issue": true, "update_issue": true, "handoff_issue": true, "close_issue": true,
+		"record_correction": true,
 	}
 	for _, tool := range tools {
 		name := tool["name"].(string)

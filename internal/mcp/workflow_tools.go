@@ -33,6 +33,33 @@ func workflowValidationError(message string) error {
 func (s *Server) callWorkflowTool(ctx context.Context, params toolCallParams) (any, error) {
 	ok := map[string]string{"status": "ok"}
 	switch params.Name {
+	case "record_correction":
+		var args struct {
+			IssueID string `json:"issue_id"`
+			core.CreateCorrectionRequest
+		}
+		if err := unmarshalArgs(params.Arguments, &args); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(args.IssueID) == "" {
+			return nil, workflowValidationError("issue_id is required")
+		}
+		req := args.CreateCorrectionRequest
+		actor, err := s.resolveActor(req.Actor, "")
+		if err != nil {
+			return nil, workflowValidationError(err.Error())
+		}
+		req.Actor = actor
+		if err := core.ValidateCreateCorrection(req); err != nil {
+			return nil, workflowValidationError(err.Error())
+		}
+		id, err := toolOperationID(req.OperationID)
+		if err != nil {
+			return nil, err
+		}
+		req.OperationID = id
+		event, err := s.client.RecordCorrection(ctx, args.IssueID, req)
+		return operationOutcome(id, map[string]core.Event{"event": event}, err)
 	case "add_dependency", "remove_dependency":
 		var args struct {
 			IssueID   string `json:"issue_id"`
@@ -156,6 +183,15 @@ func (s *Server) workflowTools() []map[string]any {
 	artifactRepo.required = true
 	artifact := schemaField{name: "artifact", fieldType: "string", description: "Artifact ID or relative path.", required: true}
 	return []map[string]any{
+		toolDefinition("record_correction", "Append a correction to a note or event on the same issue.", objectSchema([]schemaField{
+			issue,
+			{name: "target_kind", fieldType: "string", description: "Kind of audit entry being corrected.", required: true,
+				enum: []string{core.CorrectionTargetNote, core.CorrectionTargetEvent}},
+			{name: "target_id", fieldType: "string", description: "Note or event ID.", required: true},
+			{name: "reason", fieldType: "string", description: "Why the entry is being corrected.", required: true},
+			{name: "body", fieldType: "string", description: "Corrected audit text.", required: true},
+			addActor, invocationModeField(), operationIDField(),
+		})),
 		toolDefinition("add_dependency", "Add a dependency from an issue to a blocker or target.", objectSchema([]schemaField{issue, target, kind, addActor})),
 		toolDefinition("remove_dependency", "Remove a typed dependency edge.", objectSchema([]schemaField{issue, target, kind, actor})),
 		toolDefinition("list_artifact_roots", "List registered artifact roots, optionally by repository.", objectSchema([]schemaField{repo})),

@@ -227,6 +227,10 @@ func (s *Store) CreateNote(ctx context.Context, issueID string, req core.CreateN
 	return CreateNote(ctx, s.db, issueID, req)
 }
 
+func (s *Store) RecordCorrection(ctx context.Context, issueID string, req core.CreateCorrectionRequest) (core.Event, error) {
+	return RecordCorrection(ctx, s.db, issueID, req)
+}
+
 func (s *Store) ListNotes(ctx context.Context, issueID string) ([]core.Note, error) {
 	return ListNotes(ctx, s.db, issueID)
 }

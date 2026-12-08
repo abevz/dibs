@@ -85,7 +85,7 @@ func RenderOnce(snapshot Snapshot, now time.Time) string {
 	lines = append(lines, "", fmt.Sprintf("RECENT EVENTS (%d)", len(snapshot.Events)))
 	for i := len(snapshot.Events) - 1; i >= 0; i-- {
 		event := snapshot.Events[i]
-		lines = append(lines, fmt.Sprintf("  %s %s %s %s", event.CreatedAt, snapshot.IssueNames[event.IssueID], event.EventType, event.Actor))
+		lines = append(lines, fmt.Sprintf("  %s %s %s %s", event.CreatedAt, snapshot.IssueNames[event.IssueID], eventLabel(event), event.Actor))
 	}
 	return strings.Join(lines, "\n")
 }

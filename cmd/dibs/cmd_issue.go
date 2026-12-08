@@ -18,7 +18,7 @@ import (
 
 // ─── Issue ───────────────────────────────────────────────────────────────────
 
-const issueUsage = "Usage: dibs issue <create|create-form|import|publish|get|list|ready|claim|heartbeat|release|handoff|run|edit|update|close|operator-close|operator-reopen|operator-release|operator-reset-attempts|cancel|link|unlink|dependency|note|tag|events>"
+const issueUsage = "Usage: dibs issue <create|create-form|import|publish|get|list|ready|claim|heartbeat|release|handoff|run|edit|update|close|operator-close|operator-reopen|operator-release|operator-reset-attempts|cancel|link|unlink|dependency|note|tag|events|correct>"
 
 // hasHelpFlag reports whether args requests help before a -- separator.
 // Arguments after the separator belong to a child command, not dibs.
@@ -127,6 +127,8 @@ func runIssue(ctx context.Context, c *client.Client, args []string) error {
 		return runIssueUnlink(ctx, c, args[1:])
 	case "dependency":
 		return runIssueDependency(ctx, c, args[1:])
+	case "correct":
+		return runIssueCorrect(ctx, c, args[1:])
 	case "note":
 		return runIssueNote(ctx, c, args[1:])
 	case "tag":
@@ -2221,7 +2223,8 @@ func writeIssueNotes(out *strings.Builder, notes []core.Note) {
 		if i > 0 {
 			out.WriteByte('\n')
 		}
-		fmt.Fprintf(out, "Note ID:    %s\nAuthor:     %s\nBody:       %s\nCreated At: %s\n", n.ID, n.Author, n.Body, n.CreatedAt)
+		fmt.Fprintf(out, "Note ID:    %s%s\nAuthor:     %s\nBody:       %s\nCreated At: %s\n", n.ID, supersededMarker(n.Superseded), n.Author, n.Body, n.CreatedAt)
+		writeSupersedingCorrections(out, n.SupersededBy)
 	}
 }
 
@@ -2404,8 +2407,10 @@ func runIssueEventsList(ctx context.Context, c *client.Client, args []string) er
 	}
 	var text strings.Builder
 	for _, e := range events {
-		fmt.Fprintf(&text, "Event ID:    %s\nActor:       %s\nType:        %s\nPayload:     %s\nCreated At:  %s\n\n",
-			e.ID, e.Actor, e.EventType, e.PayloadJSON, e.CreatedAt)
+		fmt.Fprintf(&text, "Event ID:    %s%s\nActor:       %s\nType:        %s\nPayload:     %s\nCreated At:  %s\n",
+			e.ID, supersededMarker(e.Superseded), e.Actor, e.EventType, e.PayloadJSON, e.CreatedAt)
+		writeSupersedingCorrections(&text, e.SupersededBy)
+		text.WriteByte('\n')
 	}
 	fmt.Println(untrusted.Wrap(text.String()))
 	return nil

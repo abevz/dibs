@@ -1,12 +1,14 @@
 package watch
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/abevz/dibs/internal/core"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -100,7 +102,7 @@ func Render(snapshot Snapshot, refreshErr error, now time.Time, width, height in
 		if issue == "" {
 			issue = "·"
 		}
-		return fmt.Sprintf("%-8s %-12s %-22s %s", when, issue, event.EventType, event.Actor)
+		return fmt.Sprintf("%-8s %-12s %-22s %s", when, issue, eventLabel(event), event.Actor)
 	}, len(snapshot.Events))
 	for len(lines) < height-1 {
 		lines = append(lines, "")
@@ -140,4 +142,19 @@ func remaining(expiresAt string, now time.Time) string {
 		return "expired"
 	}
 	return left.Round(time.Second).String()
+}
+
+func eventLabel(event core.Event) string {
+	if event.EventType == core.EventTypeCorrectionRecorded {
+		var payload core.CorrectionPayload
+		if json.Unmarshal([]byte(event.PayloadJSON), &payload) == nil {
+			switch payload.TargetKind {
+			case core.CorrectionTargetNote:
+				return "corrected note"
+			case core.CorrectionTargetEvent:
+				return "corrected event"
+			}
+		}
+	}
+	return event.EventType
 }

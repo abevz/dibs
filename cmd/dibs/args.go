@@ -66,6 +66,7 @@ var commandRoutes = map[string]argRoute{
 	"issue link":             {"--artifact --path --repo --kind --relation", 1}, "issue unlink": {"--path --artifact --relation", 1},
 	"issue dependency add":    {"--depends-on --kind --blocked-by --blocks", 1},
 	"issue dependency remove": {"--depends-on --kind --blocked-by --blocks", 1},
+	"issue correct":           {"--target-kind --target-id --reason --body --actor --invocation-mode --operation-id", 1},
 	"issue note add":          {"--author --actor --body --invocation-mode", 1}, "issue note list": {"", 1},
 	"issue tag add": {"--tag", 1}, "issue tag remove": {"--tag", 1}, "issue tag list": {"", 1},
 	"issue events list": {"", 1},
@@ -91,6 +92,7 @@ var requiredCommandFlags = map[string]string{
 	"issue operator-close":   "--resolution --reason",
 	"issue operator-reopen":  "--reason",
 	"issue operator-release": "--reason",
+	"issue correct":          "--target-kind --target-id --reason --body",
 	"issue note add":         "--body",
 	"issue tag add":          "--tag",
 	"issue tag remove":       "--tag",
@@ -309,6 +311,10 @@ func validateCommandArgs(args []string) error {
 
 func validateFlagValue(command, flag, value string) error {
 	switch flag {
+	case "--target-kind":
+		if value != core.CorrectionTargetNote && value != core.CorrectionTargetEvent {
+			return argumentError("--target-kind must be note or event")
+		}
 	case "--operation-id":
 		if err := core.ValidateOperationID(value); err != nil {
 			return argumentError(err.Error())

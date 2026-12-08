@@ -2528,12 +2528,15 @@ func ListNotes(ctx context.Context, db *sql.DB, issueID string) ([]core.Note, er
 		return nil, fmt.Errorf("iterate notes: %w", err)
 	}
 	if notes == nil {
-		notes = []core.Note{}
+		return []core.Note{}, nil
+	}
+	if err := enrichNoteCorrections(ctx, db, issueID, notes); err != nil {
+		return nil, err
 	}
 	return notes, nil
 }
 
-// ListEvents returns all events for an issue, ordered by creation time.
+// ListEvents returns all events for an issue, ordered by sequence.
 func ListEvents(ctx context.Context, db *sql.DB, issueID string) ([]core.Event, error) {
 	// Verify issue exists.
 	if _, _, err := GetIssue(ctx, db, issueID); err != nil {
@@ -2566,6 +2569,9 @@ func ListEvents(ctx context.Context, db *sql.DB, issueID string) ([]core.Event, 
 	}
 	if events == nil {
 		events = []core.Event{}
+	}
+	if err := enrichEventCorrections(events); err != nil {
+		return nil, err
 	}
 	return events, nil
 }
