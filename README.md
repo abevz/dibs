@@ -138,13 +138,12 @@ and acceptance criteria.
 
 ## Documentation and development
 
-- [Installation and first use](docs/install.md)
-- [Agent protocol](docs/agent-protocol-v1.md)
-- [Operations and service setup](docs/operations.md)
-- [Architecture](docs/architecture-v1.md)
-- [SDD workflow](docs/sdd-workflow-v1.md) and [spec packets](docs/specs/)
-- [API](docs/api-v1.md) and [MCP wrapper](docs/mcp-server-v1.md)
-- [Roadmap](docs/roadmap.md)
+Start at the [documentation index](docs/README.md) for installation, the
+agent protocol, operations, API and architecture. The
+[parallel runner recipe](contrib/examples/parallel-run.sh) runs worker
+commands in per-issue Git worktrees. See the [parallel execution guide](docs/parallel-agents.md)
+and the [Claude Code](docs/guides/claude-code.md), [Codex](docs/guides/codex.md),
+and [plain CLI and tmux](docs/guides/cli-tmux.md) setups.
 
 For a source checkout, use the Go version in [go.mod](go.mod), then run
 `make preflight`, `make build`, and `make test`. Release packaging and manual

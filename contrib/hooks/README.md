@@ -1,5 +1,10 @@
 # One-shot Claude Code and Codex integration
 
+See the [documentation index](../../docs/README.md) and the
+[Claude Code](../../docs/guides/claude-code.md),
+[Codex](../../docs/guides/codex.md), and
+[plain CLI and tmux](../../docs/guides/cli-tmux.md) guides for parallel sessions.
+
 Requires a `dibs` build containing `dibs hooks` and a registered repository (`dibs init`). Install the project SessionStart hook once:
 
 ```sh
@@ -17,7 +22,7 @@ dibs issue run afc-123 --require-complete -- claude -p 'Work on afc-123. Read it
 dibs issue run afc-124 --require-complete -- codex exec 'Work on afc-124. Read its acceptance criteria. When all criteria pass, run dibs hooks complete, then finish successfully. Otherwise explain remaining work and exit.'
 ```
 
-Use the actual IDs and instructions for your tasks. Set `DIBS_ACTOR` to a distinct value per agent when your environment does not infer it. `issue run` claims atomically and heartbeats while the child runs. A second session cannot claim the same issue. A command that fails or exits without `dibs hooks complete` records `HANDOFF:` and releases the lease. Lease loss stops the child; a dead session's lease expires and becomes reclaimable. Do not call `dibs hooks complete` before the work meets the issue's acceptance criteria.
+Use the actual IDs and instructions for your tasks. Set `DIBS_ACTOR` to a distinct value per agent when your environment does not infer it. `issue run` claims atomically and heartbeats while the child runs. A second session cannot claim the same issue. A command that fails or exits without `dibs hooks complete` records a `HANDOFF:` recovery note and retains the lease until TTL. Lease loss stops the child; a dead session's lease expires and becomes reclaimable. Do not call `dibs hooks complete` before the work meets the issue's acceptance criteria.
 
 If your agent's login shell finds an older `dibs` on PATH, use the absolute binary path shown by the SessionStart hook when calling `hooks complete`.
 
@@ -45,10 +50,7 @@ dibs issue run app-8 --require-complete --publish -- \
 
 Codex needs network access inside its sandbox to push the branch and open
 the PR, hence `-s workspace-write -c sandbox_workspace_write.network_access=true`
-(checked with codex-cli 0.157.1, which no longer accepts `--full-auto`). When
-`codex exec` runs from a script, cron, or anything else without a terminal on
-stdin, add `< /dev/null`: otherwise it waits for more prompt input on stdin and
-the run never finishes. Claude Code needs its tools allowed for a
+(checked with codex-cli 0.157.1, which no longer accepts `--full-auto`). Use `< /dev/null` for scripted runs to keep prompt input independent of stdin. Claude Code needs its tools allowed for a
 non-interactive run, for example
 `--allowedTools "Bash(git:*)" "Bash(gh:*)" "Bash(dibs:*)" Read Write Edit`.
 

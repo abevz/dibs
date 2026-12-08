@@ -11,7 +11,7 @@ The [delivery plan](implementation-plan.md) records the latest owner direction:
 Linux/macOS installation and first use come first; positioning uses dibs' own
 workflows; attachments and GitHub integration follow; Jira is a possible future
 adapter/plugin, with no instance available for validation. A usable preview
-does not wait for swarm or a fixed number of testers.
+uses the independent launch demo and requires no fixed tester count.
 
 Implementation is deferred to a later session. Read the plan's resume checklist
 before acting on the earlier delivery waves below; reconcile the affected
@@ -44,8 +44,8 @@ before implementation rather than treating this historical table as live status.
 | Wave | Scope | Gate |
 | --- | --- | --- |
 | A | `afc-137` `dibs`/`dibsd` rename; `afc-128` release path; `afc-129` init and first-use daemon start; `afc-130` read-only watch; `afc-131` newcomer README | Can proceed alongside `afc-102`; `afc-137` blocks `afc-128` and `afc-129`. Public tag and README claims wait for verified release and clean-machine path. |
-| B | `afc-132` Claude Code/Codex hooks; `afc-133` swarm with isolated worktrees | Wait for `afc-102` and `afc-120`–`afc-122` to be complete and verified. |
-| C | `afc-158` README race demo; `afc-134` launch post | After hooks (`afc-132`) and the race demo re-run against released binaries; swarm (`afc-133`) is not a prerequisite. Owner writes and publishes final text. |
+| B | `afc-132` Claude Code/Codex hooks; `afc-133` parallel runner recipe and harness guides | Wait for `afc-102` and `afc-120`–`afc-122` to be complete and verified. |
+| C | `afc-158` README race demo; `afc-134` launch post | After hooks (`afc-132`) and the race demo re-run against released binaries. The runner has its own verification. Owner writes and publishes final text. |
 
 `requirements.md` states acceptance, `design.md` records boundaries and owner
 decisions, `tasks.md` maps the existing child issues to slices, and `review.md`
