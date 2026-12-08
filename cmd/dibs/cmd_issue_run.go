@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -13,8 +14,10 @@ import (
 	"time"
 
 	"github.com/abevz/dibs/internal/client"
+	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/operatorcontrol"
+	"github.com/abevz/dibs/internal/runoutput"
 )
 
 const issueRunUsage = "Usage: dibs issue run <issue-id> [--actor <name>] [--ttl <seconds>] [--require-complete] [--operator-control] [--operator-override --reason <text>] [--close-resolution done|cancelled] [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note <text>] [--invocation-mode interactive|scheduled|unknown] [--publish] -- <command> [args...]\n" + lifecycleHint +
@@ -128,6 +131,10 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	}
 	if ttl <= 0 {
 		return usageErr(issueRunUsage, "--ttl must be positive")
+	}
+	redactExtra, err := runoutput.CompileRedactRegex(config.EnvOrDefault("DIBS_REDACT_REGEX", ""))
+	if err != nil {
+		return argumentError("invalid DIBS_REDACT_REGEX: expected a valid Go regular expression")
 	}
 	operatorToken, err := claimOperatorToken(operatorOverride, overrideReason)
 	if err != nil {
@@ -273,11 +280,14 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 
 	cmd := exec.CommandContext(childCtx, cmdArgs[0], cmdArgs[1:]...)
 	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
+	stdoutTail := runoutput.NewTailBuffer(runoutput.DefaultMaxStreamBytes)
+	stderrTail := runoutput.NewTailBuffer(runoutput.DefaultMaxStreamBytes)
+	stdoutDest := os.Stdout
 	if jsonOutput {
-		cmd.Stdout = os.Stderr
+		stdoutDest = os.Stderr
 	}
-	cmd.Stderr = os.Stderr
+	cmd.Stdout = io.MultiWriter(stdoutDest, stdoutTail)
+	cmd.Stderr = io.MultiWriter(os.Stderr, stderrTail)
 	// Isolate the launched workload from dibs's own process group. Cancelling
 	// only the shell leader can otherwise leave its current child running and
 	// prevent the shell from observing SIGTERM until WaitDelay kills it.
@@ -360,6 +370,7 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	}
 
 	background := context.Background()
+	childExitedCleanly := runErr == nil
 
 	if runErr == nil && requireComplete {
 		marker, markerErr := os.ReadFile(completionFile)
@@ -422,12 +433,26 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	}
 	// Child failure is not an intentional release. Preserve the bounded lease
 	// so another ready-loop cannot overtake the holder's real handoff.
-	handoffNote += "\nRecovery pending; lease retained until TTL; heartbeat stopped." + runWorkContext()
+	secrets := map[string]string{
+		"DIBS_LEASE_TOKEN":    claim.LeaseToken,
+		"DIBS_OPERATOR_TOKEN": config.EnvOrDefault("DIBS_OPERATOR_TOKEN", ""),
+	}
+	handoffNote += "\nRecovery pending; lease retained until TTL; heartbeat stopped."
+	handoffNote += runoutput.RedactSecrets(runWorkContext(), secrets, redactExtra)
+	noteBody := handoffNote
+	childExitCode := exitCode
+	if childExitedCleanly {
+		childExitCode = 0
+	}
+	if tail := runoutput.FormatFailureTail(childExitCode, stdoutTail, stderrTail,
+		runoutput.DefaultMaxStreamBytes, runoutput.DefaultMaxStreamLines, secrets, redactExtra); tail != "" {
+		noteBody = strings.TrimRight(handoffNote, "\n") + "\n\n" + tail
+	}
 	tokenPath, recoveryErr := saveRunRecovery(issueID, claim)
 	if recoveryErr != nil {
 		fmt.Fprintf(os.Stderr, "issue run: could not save private recovery token: %v\n", recoveryErr)
 	}
-	if _, noteErr := c.CreateNoteWithMode(background, issueID, holder, handoffNote, invocationMode); noteErr != nil {
+	if _, noteErr := c.CreateNoteWithMode(background, issueID, holder, noteBody, invocationMode); noteErr != nil {
 		fmt.Fprintf(os.Stderr, "issue run: could not record recovery note: %v\n", noteErr)
 	}
 	fmt.Fprintf(os.Stderr, "issue run: command failed; lease retained until TTL (no further heartbeats). %s\n", handoffNote)

@@ -81,44 +81,8 @@ func TestDispatchCLIWithScratchDaemon(t *testing.T) {
 		}
 	}
 
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec("PRAGMA foreign_keys=ON"); err != nil {
-		t.Fatal(err)
-	}
-	if err := sqlite.Migrate(t.Context(), db, migrations.FS); err != nil {
-		t.Fatal(err)
-	}
-	st := sqlite.NewStore(db)
-	cfg := config.Default()
-	ctx, cancel := context.WithCancel(t.Context())
-	serverDone := make(chan error, 1)
-	go func() {
-		serverDone <- api.RunDaemon(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg, st)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-serverDone; err != nil {
-			t.Error(err)
-		}
-	})
-	startup, stop := context.WithTimeout(ctx, 5*time.Second)
-	defer stop()
-	c := client.New(cfg.SocketPath)
-	for {
-		if _, err := c.Health(startup); err == nil {
-			break
-		}
-		select {
-		case <-startup.Done():
-			t.Fatal("scratch daemon did not start")
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
+	st := startScratchCLIDaemon(t)
+	ctx := t.Context()
 
 	if _, err := st.CreateProject(ctx, "demo", "Demo", ""); err != nil {
 		t.Fatal(err)
@@ -342,4 +306,47 @@ func TestAttemptCapCLIArguments(t *testing.T) {
 	if code := mapExitCode(core.ErrAttemptCapReached); code != 7 {
 		t.Fatalf("cap exit=%d, want 7", code)
 	}
+}
+
+func startScratchCLIDaemon(t *testing.T) *sqlite.Store {
+	t.Helper()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA foreign_keys=ON"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlite.Migrate(t.Context(), db, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	st := sqlite.NewStore(db)
+	cfg := config.Default()
+	ctx, cancel := context.WithCancel(t.Context())
+	serverDone := make(chan error, 1)
+	go func() {
+		serverDone <- api.RunDaemon(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg, st)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-serverDone; err != nil {
+			t.Error(err)
+		}
+	})
+	startup, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	c := client.New(cfg.SocketPath)
+	for {
+		if _, err := c.Health(startup); err == nil {
+			break
+		}
+		select {
+		case <-startup.Done():
+			t.Fatal("scratch daemon did not start")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	return st
 }
