@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,5 +119,28 @@ func TestDaemonReportsOperatorTokenAbsentWithoutExposingValue(t *testing.T) {
 			t.Fatalf("daemon did not start: %v", err)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestDaemonRejectsInvalidAttemptCapAtStartup(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "dibsd")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build dibsd: %v: %s", err, out)
+	}
+	scratch := t.TempDir()
+	dbPath := filepath.Join(scratch, "scratch.db")
+	t.Setenv("HOME", scratch)
+	t.Setenv("DIBS_DB", dbPath)
+	t.Setenv("DIBS_SOCKET", filepath.Join(scratch, "scratch.sock"))
+	t.Setenv("DIBS_INTERNAL_AUTOSTART", "")
+	t.Setenv("DIBS_MAX_AUTO_ATTEMPTS", "-2")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "DIBS_MAX_AUTO_ATTEMPTS must be a non-negative integer") {
+		t.Fatalf("daemon startup err=%v output=%s", err, out)
+	}
+	if _, err := os.Stat(dbPath); !os.IsNotExist(err) {
+		t.Fatalf("invalid startup touched database: %v", err)
 	}
 }

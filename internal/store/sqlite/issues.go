@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/evidence"
 	"github.com/google/uuid"
@@ -212,7 +213,10 @@ func ResolveIssueID(ctx context.Context, db *sql.DB, idOrShortID string) (string
 // GetIssue retrieves an issue by ID (UUID), along with its optional active lease.
 // Callers should use ResolveIssueID first to resolve short_id to UUID.
 func GetIssue(ctx context.Context, db *sql.DB, id string) (core.Issue, *core.IssueLease, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	return getIssue(ctx, db, id, time.Now().UTC().Format(time.RFC3339))
+}
+
+func getIssue(ctx context.Context, db queryContext, id, now string) (core.Issue, *core.IssueLease, error) {
 
 	row := db.QueryRowContext(ctx,
 		`SELECT i.id, i.short_id, i.project_id, i.repository_id, i.worktree_id, i.scope_kind,
@@ -229,7 +233,7 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (core.Issue, *core.Iss
 	}
 
 	// Look up the lease (separate query for token/expiry detail).
-	lease, err := getActiveLease(ctx, db, issue.ID)
+	lease, err := getActiveLease(ctx, db, issue.ID, now)
 	if err != nil {
 		return core.Issue{}, nil, err
 	}
@@ -258,7 +262,7 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (core.Issue, *core.Iss
 		return core.Issue{}, nil, err
 	}
 
-	populated, err = populateDispatchBlocks(ctx, db, []core.Issue{issue})
+	populated, err = populateDispatchBlocks(ctx, db, []core.Issue{issue}, now)
 	if err != nil {
 		return core.Issue{}, nil, err
 	}
@@ -268,7 +272,8 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (core.Issue, *core.Iss
 // ListIssues returns issues matching the given filters.
 func ListIssues(ctx context.Context, db *sql.DB, params core.IssueListParams) ([]core.Issue, error) {
 	var where []string
-	args := []interface{}{time.Now().UTC().Format(time.RFC3339)}
+	now := time.Now().UTC().Format(time.RFC3339)
+	args := []interface{}{now}
 	projectKeys := issueListFilterValues(params.Projects, params.Project)
 	projectIDs := make([]string, 0, len(projectKeys))
 
@@ -376,7 +381,7 @@ func ListIssues(ctx context.Context, db *sql.DB, params core.IssueListParams) ([
 			return nil, err
 		}
 	}
-	return populateDispatchBlocks(ctx, db, issues)
+	return populateDispatchBlocks(ctx, db, issues, now)
 }
 
 func issueListFilterValues(values []string, fallback string) []string {
@@ -398,21 +403,20 @@ func appendIssueListInFilter(where *[]string, args *[]interface{}, column string
 	*where = append(*where, column+" IN ("+strings.Join(placeholders, ", ")+")")
 }
 
-// readyIssueEligibilityPredicate is the shared executable-state contract used
-// by both the advisory ready view and the authoritative claim transaction.
-// Lease availability is checked separately because claim must distinguish an
-// active owner from a dependency/status conflict without ever returning that
-// owner's secret token.
+// Ready lists require executable status. An operator claim may separately
+// bypass a capped blocked status, but both paths enforce dependencies.
 const readyIssueEligibilityPredicate = `
 	            i.status IN ('open', 'in_progress')
 	            AND i.issue_type != 'epic'
-	            AND NOT EXISTS (
-	                SELECT 1 FROM dependencies d
-	                JOIN issues blocker ON blocker.id = d.depends_on_issue_id
-	                WHERE d.issue_id = i.id
-	                  AND d.kind = 'blocks'
-	                  AND blocker.status NOT IN ('done', 'cancelled')
-	            )`
+	            AND ` + noUnfinishedBlockersPredicate
+
+const noUnfinishedBlockersPredicate = `NOT EXISTS (
+	SELECT 1 FROM dependencies d
+	JOIN issues blocker ON blocker.id = d.depends_on_issue_id
+	WHERE d.issue_id = i.id
+	  AND d.kind = 'blocks'
+	  AND blocker.status NOT IN ('done', 'cancelled')
+)`
 
 // ListReadyIssues returns executable, unleased issues without unfinished
 // blocking dependencies or a dispatch block. Tags filters to issues carrying
@@ -462,7 +466,7 @@ func ListReadyIssues(ctx context.Context, db *sql.DB, projectID, repoID string, 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate ready issues: %w", err)
 	}
-	issues, err = populateDispatchBlocks(ctx, db, issues)
+	issues, err = populateDispatchBlocks(ctx, db, issues, now)
 	if err != nil {
 		return nil, err
 	}
@@ -620,7 +624,7 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 		}
 	}
 
-	// Check issue exists and is open.
+	// Load the issue and check non-dispatchable issue types and statuses.
 	issue := core.Issue{ID: issueID}
 	var version int
 	var currentGeneration int64
@@ -637,7 +641,7 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 		return core.ClaimResponse{}, core.NewAPIError(core.ErrValidationFailed,
 			"epics cannot be claimed; claim their child issues instead")
 	}
-	if issue.Status != "open" && issue.Status != "in_progress" {
+	if isTerminalStatus(issue.Status) || issue.Status == "deferred" {
 		return core.ClaimResponse{}, core.NewAPIError(core.ErrConflict,
 			"issue cannot be claimed from status: "+issue.Status)
 	}
@@ -654,18 +658,35 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 		return core.ClaimResponse{}, err
 	}
 
-	// Re-evaluate the exact ready eligibility predicate inside the claim
-	// transaction. Ready-list output is advisory and may be stale immediately;
-	// this check is authoritative for dependencies and executable state.
-	var eligible int
+	max, err := config.MaxAutoAttempts()
+	if err != nil {
+		return core.ClaimResponse{}, err
+	}
+	var capState attemptCapState
+	if max > 0 {
+		capState, err = issueAttemptCapState(ctx, tx, issueID, nowStr)
+		if err != nil {
+			return core.ClaimResponse{}, err
+		}
+	}
+	if issue.Status == "blocked" {
+		if !capState.capped(max) {
+			return core.ClaimResponse{}, core.NewAPIError(core.ErrConflict, "issue cannot be claimed from status: blocked")
+		}
+		if !req.OperatorOverride {
+			return core.ClaimResponse{}, rejectCappedClaim(ctx, tx, issueID, capState, max, nowStr)
+		}
+	}
+
+	var eligible bool
 	err = tx.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM issues i WHERE i.id = ? AND `+readyIssueEligibilityPredicate+`)`,
+		`SELECT EXISTS (SELECT 1 FROM issues i WHERE i.id = ? AND `+noUnfinishedBlockersPredicate+`)`,
 		issueID,
 	).Scan(&eligible)
 	if err != nil {
 		return core.ClaimResponse{}, fmt.Errorf("check claim eligibility: %w", err)
 	}
-	if eligible != 1 {
+	if !eligible {
 		return core.ClaimResponse{}, core.NewAPIError(core.ErrIssueNotReady,
 			"issue is not ready: unfinished blocks dependency")
 	}
@@ -674,42 +695,19 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 	if err != nil {
 		return core.ClaimResponse{}, err
 	}
-	if err := checkDispatchEligibility(ctx, tx, issue, actual, req.OperatorOverride); err != nil {
+	block, err := checkDispatchEligibility(ctx, tx, issue, actual, capState, max, req.OperatorOverride)
+	if err != nil {
 		return core.ClaimResponse{}, err
 	}
-
-	// A row that did not pass the active-lease query is an expired attempt.
-	// Record its terminal outcome before replacing it, so the event stream
-	// remains the complete attempt history.
-	var expiredAttemptID, expiredSessionID, expiredAt, expiredLastHeartbeat string
-	var expiredGeneration int64
-	var expiredHeartbeats int64
-	err = tx.QueryRowContext(ctx,
-		`SELECT attempt_id, session_id, expires_at, lease_generation, heartbeat_count, last_heartbeat_at FROM leases WHERE issue_id = ? AND expires_at <= ?`,
-		issueID, nowStr,
-	).Scan(&expiredAttemptID, &expiredSessionID, &expiredAt, &expiredGeneration, &expiredHeartbeats, &expiredLastHeartbeat)
-	if err != nil && err != sql.ErrNoRows {
-		return core.ClaimResponse{}, fmt.Errorf("select expired lease: %w", err)
-	}
-	if err == nil {
-		payload := map[string]any{
-			"attempt_id":        expiredAttemptID,
-			"lease_generation":  expiredGeneration,
-			"end_reason":        "expired",
-			"expired_at":        expiredAt,
-			"session_id":        expiredSessionID,
-			"heartbeat_count":   expiredHeartbeats,
-			"last_heartbeat_at": expiredLastHeartbeat,
+	if block != nil {
+		if block.Code == core.DispatchBlockOperatorControl {
+			return core.ClaimResponse{}, core.NewAPIError(core.ErrControlRestricted, "claim blocked by operator control: "+block.Summary)
 		}
-		if err := insertEvent(ctx, tx, issueID, "system", "lease_expired", payload, nowStr); err != nil {
-			return core.ClaimResponse{}, err
-		}
+		return core.ClaimResponse{}, rejectCappedClaim(ctx, tx, issueID, capState, max, nowStr)
 	}
 
-	// Delete the expired attempt before inserting its replacement.
-	_, err = tx.ExecContext(ctx, `DELETE FROM leases WHERE issue_id = ?`, issueID)
-	if err != nil {
-		return core.ClaimResponse{}, fmt.Errorf("delete expired lease: %w", err)
+	if err := retireExpiredLeaseInTx(ctx, tx, issueID, nowStr); err != nil {
+		return core.ClaimResponse{}, err
 	}
 
 	// Generate lease and a separate non-secret attempt ID. The lease token is
@@ -1160,6 +1158,24 @@ func handoffLeaseInTx(ctx context.Context, tx *sql.Tx, issueID string, req core.
 		return core.HandoffResponse{}, err
 	}
 
+	if endReason == "handoff" {
+		max, err := config.MaxAutoAttempts()
+		if err != nil {
+			return core.HandoffResponse{}, err
+		}
+		if max > 0 {
+			state, err := issueAttemptCapState(ctx, tx, issueID, now)
+			if err != nil {
+				return core.HandoffResponse{}, err
+			}
+			if state.capped(max) && !state.capRecorded {
+				if err := applyAttemptCapInTx(ctx, tx, issueID, state, max, now, 0); err != nil {
+					return core.HandoffResponse{}, err
+				}
+			}
+		}
+	}
+
 	runCoordinationProofHook(ctx, coordinationProofHandoffBeforeCommit)
 	items, err := listEvidence(ctx, tx, issueID)
 	if err != nil {
@@ -1171,10 +1187,10 @@ func handoffLeaseInTx(ctx context.Context, tx *sql.Tx, issueID string, req core.
 	return core.HandoffResponse{Note: note, Evidence: items}, nil
 }
 
-func getActiveLease(ctx context.Context, db *sql.DB, issueID string) (*core.IssueLease, error) {
+func getActiveLease(ctx context.Context, db queryContext, issueID, now string) (*core.IssueLease, error) {
 	row := db.QueryRowContext(ctx,
 		`SELECT holder, lease_token, lease_generation, expires_at, attempt_id, session_id FROM leases WHERE issue_id = ? AND expires_at > ?`,
-		issueID, time.Now().UTC().Format(time.RFC3339),
+		issueID, now,
 	)
 	var lease core.IssueLease
 	err := row.Scan(&lease.Holder, &lease.LeaseToken, &lease.LeaseGeneration, &lease.ExpiresAt, &lease.AttemptID, &lease.SessionID)
@@ -1963,6 +1979,10 @@ func validateOperatorRequest(expectedVersion int, actor, reason string) error {
 	if expectedVersion <= 0 {
 		return core.NewAPIError(core.ErrValidationFailed, "expected_version is required")
 	}
+	return validateOperatorIdentity(actor, reason)
+}
+
+func validateOperatorIdentity(actor, reason string) error {
 	if strings.TrimSpace(actor) == "" {
 		return core.NewAPIError(core.ErrValidationFailed, "actor is required")
 	}

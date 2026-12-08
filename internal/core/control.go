@@ -36,12 +36,21 @@ type ControlSignal struct {
 	Ref     *ControlRef `json:"control_ref,omitempty"`
 }
 
-const DispatchBlockOperatorControl = "operator_control"
+const (
+	DispatchBlockOperatorControl = "operator_control"
+	DispatchBlockAttemptCap      = "attempt_cap"
+)
 
 type DispatchBlock struct {
-	Code    string         `json:"code"`
-	Summary string         `json:"summary"`
-	Control *ControlSignal `json:"control,omitempty"`
+	Code        string         `json:"code"`
+	Summary     string         `json:"summary"`
+	Control     *ControlSignal `json:"control,omitempty"`
+	Attempts    int            `json:"attempts,omitempty"`
+	MaxAttempts int            `json:"max_attempts,omitempty"`
+}
+
+func FormatAttemptCapSummary(attempts, max int) string {
+	return fmt.Sprintf("attempt cap reached (%d/%d)", attempts, max)
 }
 
 func FormatControlDispatchSummary(sig ControlSignal) string {

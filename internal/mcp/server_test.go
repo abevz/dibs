@@ -51,6 +51,7 @@ type fakeClient struct {
 	lastOperatorCloseReq   core.OperatorCloseIssueRequest
 	lastOperatorReopenReq  core.OperatorReopenIssueRequest
 	lastOperatorReleaseReq core.OperatorReleaseIssueRequest
+	lastOperatorResetReq   core.OperatorResetAttemptsRequest
 	lastAddTagReq          core.AddTagRequest
 	lastRemoveTagTag       string
 	lastRemoveTagActor     string
@@ -175,6 +176,11 @@ func (f *fakeClient) OperatorReleaseIssue(_ context.Context, issueID string, req
 	f.lastIssueID = issueID
 	f.lastOperatorReleaseReq = req
 	return f.operatorReleaseResp, nil
+}
+
+func (f *fakeClient) OperatorResetAttempts(_ context.Context, issueID string, req core.OperatorResetAttemptsRequest) (core.Issue, error) {
+	f.lastIssueID, f.lastOperatorResetReq = issueID, req
+	return core.Issue{ID: issueID, Status: "open"}, nil
 }
 
 func (f *fakeClient) AddTag(_ context.Context, issueID string, req core.AddTagRequest) error {
@@ -513,5 +519,44 @@ func TestMCPOperatorClaimIsSeparateFromStockClaim(t *testing.T) {
 		OperatorOverride: true, OverrideReason: "inspect"}
 	if err != nil || fake.lastIssueID != "demo-1" || fake.lastClaimReq != want {
 		t.Fatalf("operator claim result=%v req=%+v err=%v", got, fake.lastClaimReq, err)
+	}
+}
+
+func TestMCPOperatorAttemptReset(t *testing.T) {
+	fake := &fakeClient{}
+	s := NewServer(fake, "operator-label", "fixture")
+	const tool = "operator_reset_attempts"
+	exposed := func() bool {
+		for _, definition := range s.tools() {
+			if definition["name"] == tool {
+				return true
+			}
+		}
+		return false
+	}
+	params := toolCallParams{Name: tool, Arguments: json.RawMessage(
+		`{"issue_id":"demo-1","reason":"reviewed","operation_id":"reset-attempt-tool"}`)}
+	if exposed() {
+		t.Fatal("stock MCP advertised reset attempts")
+	}
+	if _, err := s.callTool(t.Context(), params); err == nil || fake.lastIssueID != "" {
+		t.Fatalf("stock MCP routed reset attempts: %v", err)
+	}
+	s.EnableOperatorControl()
+	if !exposed() {
+		t.Fatal("operator MCP omitted reset attempts")
+	}
+	for _, invalid := range []string{
+		`{"issue_id":"demo-1"}`, `{"reason":"reviewed"}`, `{"issue_id":"demo-1","reason":"reviewed","expected_version":0}`,
+	} {
+		if _, err := s.callTool(t.Context(), toolCallParams{Name: tool, Arguments: json.RawMessage(invalid)}); err == nil || fake.lastIssueID != "" {
+			t.Fatalf("invalid reset reached coordinator: %v", err)
+		}
+	}
+	out, err := s.callTool(t.Context(), params)
+	want := core.OperatorResetAttemptsRequest{Actor: "operator-label", Reason: "reviewed",
+		ExpectedVersion: core.LatestIssueVersion, OperationID: "reset-attempt-tool"}
+	if err != nil || fake.lastIssueID != "demo-1" || fake.lastOperatorResetReq != want {
+		t.Fatalf("reset outcome=%v req=%+v err=%v", out, fake.lastOperatorResetReq, err)
 	}
 }

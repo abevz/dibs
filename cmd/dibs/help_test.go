@@ -121,7 +121,7 @@ func TestCommandCatalogCoversRootGroupAndLeafHelp(t *testing.T) {
 
 func TestOperatorHelpNamesTokenSource(t *testing.T) {
 	root := rootHelp()
-	for _, command := range []string{"cancel", "operator-close", "operator-reopen", "operator-release"} {
+	for _, command := range []string{"cancel", "operator-close", "operator-reopen", "operator-release", "operator-reset-attempts"} {
 		key := "issue " + command
 		help, ok := leafHelp([]string{"issue", command})
 		if !ok || !strings.Contains(help, "Authorization: set DIBS_OPERATOR_TOKEN in the environment.") {

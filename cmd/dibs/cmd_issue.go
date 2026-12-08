@@ -17,7 +17,7 @@ import (
 
 // ─── Issue ───────────────────────────────────────────────────────────────────
 
-const issueUsage = "Usage: dibs issue <create|create-form|import|publish|get|list|ready|claim|heartbeat|release|handoff|run|edit|update|close|operator-close|operator-reopen|operator-release|cancel|link|unlink|dependency|note|tag|events>"
+const issueUsage = "Usage: dibs issue <create|create-form|import|publish|get|list|ready|claim|heartbeat|release|handoff|run|edit|update|close|operator-close|operator-reopen|operator-release|operator-reset-attempts|cancel|link|unlink|dependency|note|tag|events>"
 
 // hasHelpFlag reports whether args requests help before a -- separator.
 // Arguments after the separator belong to a child command, not dibs.
@@ -116,6 +116,8 @@ func runIssue(ctx context.Context, c *client.Client, args []string) error {
 		return runIssueOperatorReopen(ctx, c, args[1:])
 	case "operator-release":
 		return runIssueOperatorRelease(ctx, c, args[1:])
+	case "operator-reset-attempts":
+		return runIssueOperatorResetAttempts(ctx, c, args[1:])
 	case "cancel":
 		return runIssueCancel(ctx, c, args[1:])
 	case "link":
@@ -1576,6 +1578,79 @@ func runIssueOperatorRelease(ctx context.Context, c *client.Client, args []strin
 		return nil
 	}
 	fmt.Println("Issue lease force-released by operator; issue is open again.")
+	return nil
+}
+
+const issueOperatorResetAttemptsUsage = "Usage: dibs issue operator-reset-attempts <issue-id> [--expected-version N|latest] [--force] --reason <text> [--operation-id <id>]"
+
+func runIssueOperatorResetAttempts(ctx context.Context, c *client.Client, args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Println(issueOperatorResetAttemptsUsage)
+		return nil
+	}
+	if len(args) == 0 {
+		return usageErr(issueOperatorResetAttemptsUsage, "")
+	}
+
+	issueID := args[0]
+	req := core.OperatorResetAttemptsRequest{ExpectedVersion: core.LatestIssueVersion}
+	for i := 1; i < len(args); i++ {
+		flag := args[i]
+		switch flag {
+		case "--force":
+			req.ExpectedVersion = core.LatestIssueVersion
+		case "--expected-version", "--reason", "--operation-id":
+			if i+1 == len(args) {
+				return usageErr(issueOperatorResetAttemptsUsage, flag+" requires a value")
+			}
+			i++
+			value := args[i]
+			switch flag {
+			case "--expected-version":
+				if value == "latest" {
+					req.ExpectedVersion = core.LatestIssueVersion
+				} else {
+					version, err := strconv.Atoi(value)
+					if err != nil || version <= 0 {
+						return usageErr(issueOperatorResetAttemptsUsage, "--expected-version must be a positive integer or latest")
+					}
+					req.ExpectedVersion = version
+				}
+			case "--reason":
+				req.Reason = value
+			case "--operation-id":
+				req.OperationID = value
+			}
+		default:
+			return usageErr(issueOperatorResetAttemptsUsage, "unknown flag: "+flag)
+		}
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		return usageErr(issueOperatorResetAttemptsUsage, "--reason is required")
+	}
+	if err := core.ValidateOperationID(req.OperationID); err != nil {
+		return usageErr(issueOperatorResetAttemptsUsage, err.Error())
+	}
+	token := config.EnvOrDefault("DIBS_OPERATOR_TOKEN", "")
+	if token == "" {
+		return argumentError("DIBS_OPERATOR_TOKEN is required in the operator environment")
+	}
+	actor, err := resolveActor("")
+	if err != nil {
+		return usageErr(issueOperatorResetAttemptsUsage, err.Error())
+	}
+	req.Actor = actor
+
+	c.SetOperatorToken(token)
+	issue, err := c.OperatorResetAttempts(ctx, issueID, req)
+	c.SetOperatorToken("")
+	if err != nil {
+		return err
+	}
+	if jsonOutput {
+		return json.NewEncoder(os.Stdout).Encode(issue)
+	}
+	fmt.Printf("Reset automatic dispatch attempts for %s (status %s).\n", issue.ShortID, issue.Status)
 	return nil
 }
 

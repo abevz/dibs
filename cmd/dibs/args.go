@@ -69,6 +69,8 @@ var commandRoutes = map[string]argRoute{
 	"issue note add":          {"--author --actor --body --invocation-mode", 1}, "issue note list": {"", 1},
 	"issue tag add": {"--tag", 1}, "issue tag remove": {"--tag", 1}, "issue tag list": {"", 1},
 	"issue events list": {"", 1},
+
+	"issue operator-reset-attempts": {"--expected-version --force? --reason --operation-id", 1},
 }
 
 var requiredCommandFlags = map[string]string{
@@ -92,6 +94,8 @@ var requiredCommandFlags = map[string]string{
 	"issue note add":         "--body",
 	"issue tag add":          "--tag",
 	"issue tag remove":       "--tag",
+
+	"issue operator-reset-attempts": "--reason",
 }
 
 // validateCommandArgs checks the whole route before main's revision probe or

@@ -173,6 +173,9 @@ func issueRow(snapshot Snapshot, issue core.Issue, now time.Time) string {
 	if stale, ok := staleIssue(issue, now); ok {
 		lane = "STALE " + age(stale.Since, now) + " " + stale.Reason
 	}
+	if block := issue.DispatchBlock; block != nil && block.Code == core.DispatchBlockAttemptCap {
+		lane = fmt.Sprintf("CAPPED (%d/%d)", block.Attempts, block.MaxAttempts)
+	}
 	return fmt.Sprintf("%-12s %-20s %s", issue.ShortID, lane, issue.Title)
 }
 

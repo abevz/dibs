@@ -482,6 +482,17 @@ func (c *Client) OperatorReleaseIssue(ctx context.Context, issueID string, req c
 	return result.Issue, nil
 }
 
+// OperatorResetAttempts starts a new automatic dispatch attempt window.
+func (c *Client) OperatorResetAttempts(ctx context.Context, issueID string, req core.OperatorResetAttemptsRequest) (core.Issue, error) {
+	var result struct {
+		Issue core.Issue `json:"issue"`
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/issues/"+issueID+"/operator-reset-attempts", req, &result); err != nil {
+		return core.Issue{}, err
+	}
+	return result.Issue, nil
+}
+
 // LinkArtifact sends a POST /v1/issues/{issueID}/links request.
 func (c *Client) LinkArtifact(ctx context.Context, issueID string, req core.LinkArtifactRequest) error {
 	return c.doJSON(ctx, http.MethodPost, "/v1/issues/"+issueID+"/links", req, nil)

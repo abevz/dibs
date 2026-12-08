@@ -393,6 +393,14 @@ type OperatorReopenIssueRequest struct {
 	Reason          string `json:"reason"`
 }
 
+// OperatorResetAttemptsRequest starts a new automatic dispatch attempt window.
+type OperatorResetAttemptsRequest struct {
+	Actor           string `json:"actor"`
+	Reason          string `json:"reason"`
+	ExpectedVersion int    `json:"expected_version"`
+	OperationID     string `json:"operation_id,omitempty"`
+}
+
 // OperatorReleaseIssueRequest force-clears a stuck in_progress lease through
 // the explicit local operator path, returning the issue to open without
 // closing it. It never accepts a lease token — that is the point: it is the

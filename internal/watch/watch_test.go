@@ -479,3 +479,29 @@ func TestControlChangeDuringRefreshStillWakesWatch(t *testing.T) {
 		t.Fatalf("watch missed change during snapshot reads: changed=%v err=%v", changed, err)
 	}
 }
+
+func TestAttemptCapWatchViews(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	const summary = "attempt cap reached (3/3)"
+	issue := core.Issue{ID: "issue", ShortID: "demo-1", ProjectID: "project", Status: "blocked", Title: "Capped issue",
+		DispatchBlock: &core.DispatchBlock{Code: core.DispatchBlockAttemptCap, Summary: summary, Attempts: 3, MaxAttempts: 3}}
+	fixture := &sourceFixture{projects: []core.Project{{ID: "project", Key: "demo"}}, issues: []core.Issue{issue}}
+	snapshot, err := New(fixture, "demo").Refresh(t.Context(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Suppressed) != 1 || snapshot.Suppressed[0].Code != core.DispatchBlockAttemptCap {
+		t.Fatalf("suppressed=%+v", snapshot.Suppressed)
+	}
+	for _, render := range []string{Render(snapshot, nil, now, 100, 28), RenderOnce(snapshot, now)} {
+		if !strings.Contains(render, "DISPATCH SUPPRESSED (1)") || !strings.Contains(render, summary) {
+			t.Fatalf("missing cap section:\n%s", render)
+		}
+	}
+	if nav := RenderNavigation(snapshot, nil, now, 100, 20, 0); !strings.Contains(nav, "CAPPED (3/3)") {
+		t.Fatalf("missing cap lane:\n%s", nav)
+	}
+	if detail := RenderDetail(Detail{Issue: issue}, nil, false, 100, 20, 0); !strings.Contains(detail, "Dispatch: blocked — "+summary) {
+		t.Fatalf("missing cap detail:\n%s", detail)
+	}
+}

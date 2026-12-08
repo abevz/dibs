@@ -41,6 +41,11 @@ func main() {
 		Level: cfg.SlogLevel(),
 	}))
 
+	if _, err := config.MaxAutoAttempts(); err != nil {
+		logger.Error("invalid attempt cap configuration", "error", err)
+		os.Exit(1)
+	}
+
 	// Ensure database directory exists before opening.
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o700); err != nil {
 		logger.Error("failed to create database directory", "error", err)

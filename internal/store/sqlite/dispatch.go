@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/core"
 )
 
@@ -88,63 +89,80 @@ func effectiveControlFromMap(active map[core.ControlTarget]core.ControlSignal, t
 	return effective
 }
 
-func evaluateDispatchBlockFromState(issue core.Issue, worktreeRepo string, actual controlWorktree, active map[core.ControlTarget]core.ControlSignal) *core.DispatchBlock {
-	if issue.Status == "done" || issue.Status == "cancelled" || len(active) == 0 {
+func evaluateDispatchBlockFromState(issue core.Issue, worktreeRepo string, actual controlWorktree, active map[core.ControlTarget]core.ControlSignal, state attemptCapState, max int) *core.DispatchBlock {
+	if isTerminalStatus(issue.Status) {
 		return nil
 	}
-	signal := effectiveControlFromMap(active, issueControlTargets(issue, worktreeRepo, actual))
-	if signal.Ref == nil {
-		return nil
+	if len(active) > 0 {
+		signal := effectiveControlFromMap(active, issueControlTargets(issue, worktreeRepo, actual))
+		if signal.Ref != nil {
+			return &core.DispatchBlock{
+				Code: core.DispatchBlockOperatorControl, Summary: core.FormatControlDispatchSummary(signal), Control: &signal,
+			}
+		}
 	}
-	return &core.DispatchBlock{
-		Code: core.DispatchBlockOperatorControl, Summary: core.FormatControlDispatchSummary(signal), Control: &signal,
+	if state.capped(max) {
+		return &core.DispatchBlock{
+			Code: core.DispatchBlockAttemptCap, Summary: core.FormatAttemptCapSummary(state.count, max),
+			Attempts: state.count, MaxAttempts: max,
+		}
 	}
+	return nil
 }
 
-func populateDispatchBlocks(ctx context.Context, q queryContext, issues []core.Issue) ([]core.Issue, error) {
+func populateDispatchBlocks(ctx context.Context, q queryContext, issues []core.Issue, now string) ([]core.Issue, error) {
 	if len(issues) == 0 {
 		return issues, nil
+	}
+	max, err := config.MaxAutoAttempts()
+	if err != nil {
+		return nil, err
 	}
 	active, err := activeControlMap(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-	if len(active) == 0 {
-		return issues, nil
-	}
-	var worktreeIDs []string
+	var issueIDs, worktreeIDs []string
 	for _, issue := range issues {
-		if issue.WorktreeID != "" {
+		if isTerminalStatus(issue.Status) {
+			continue
+		}
+		if max > 0 {
+			issueIDs = append(issueIDs, issue.ID)
+		}
+		if len(active) > 0 && issue.WorktreeID != "" {
 			worktreeIDs = append(worktreeIDs, issue.WorktreeID)
 		}
+	}
+	states, err := attemptCapMap(ctx, q, issueIDs, now)
+	if err != nil {
+		return nil, err
 	}
 	repos, err := worktreeRepoMap(ctx, q, worktreeIDs)
 	if err != nil {
 		return nil, err
 	}
 	for i := range issues {
-		issues[i].DispatchBlock = evaluateDispatchBlockFromState(issues[i], repos[issues[i].WorktreeID], controlWorktree{}, active)
+		issue := &issues[i]
+		issue.DispatchBlock = evaluateDispatchBlockFromState(*issue, repos[issue.WorktreeID], controlWorktree{}, active, states[issue.ID], max)
 	}
 	return issues, nil
 }
 
-func checkDispatchEligibility(ctx context.Context, tx *sql.Tx, issue core.Issue, actual controlWorktree, operatorOverride bool) error {
+func checkDispatchEligibility(ctx context.Context, tx *sql.Tx, issue core.Issue, actual controlWorktree, state attemptCapState, max int, operatorOverride bool) (*core.DispatchBlock, error) {
 	if operatorOverride {
-		return nil
+		return nil, nil
 	}
 	active, err := activeControlMap(ctx, tx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var repo string
 	if len(active) > 0 && issue.WorktreeID != "" {
 		err := tx.QueryRowContext(ctx, `SELECT repository_id FROM worktrees WHERE id = ?`, issue.WorktreeID).Scan(&repo)
 		if err != nil && err != sql.ErrNoRows {
-			return err
+			return nil, err
 		}
 	}
-	if block := evaluateDispatchBlockFromState(issue, repo, actual, active); block != nil {
-		return core.NewAPIError(core.ErrControlRestricted, "claim blocked by operator control: "+block.Summary)
-	}
-	return nil
+	return evaluateDispatchBlockFromState(issue, repo, actual, active, state, max), nil
 }

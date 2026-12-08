@@ -69,6 +69,35 @@ place, including tool and finalization restrictions for enrolled sessions.
 operator token. In the operator MCP session, `operator_claim_issue` takes
 `issue_id` and `reason`.
 
+## Automatic attempt cap
+
+Set `DIBS_MAX_AUTO_ATTEMPTS` in the daemon environment. The default is three.
+A positive integer sets the cap, and zero disables enforcement. Each holder
+handoff or lease expiry counts once per lease generation. Voluntary and
+operator releases and operator stops leave the count unchanged. A close
+starts a fresh window if the issue is reopened later.
+
+Capped issues leave `issue ready`. `issue get` and `watch` show the attempt
+count. The cap sets the issue to `blocked` and writes an audit note and
+event on the final handoff or the first eligible claim after the final
+expiry. Claim returns `attempt_cap_reached` with CLI exit code 7. A
+materialized block needs operator recovery even if the configured cap is
+later disabled.
+
+After reviewing the attempts, start a fresh window with the operator CLI
+or use `operator_reset_attempts` in the operator MCP session.
+
+```sh
+dibs issue operator-reset-attempts demo-1 --expected-version latest --reason "Recovery reviewed"
+```
+
+Reset records a reason, preserves an active lease, and reopens a capped
+`blocked` issue without an active lease. Pass the same `--operation-id` and
+arguments to replay a reset after a lost response. An authenticated
+`issue claim --operator-override --reason <text>` can dispatch a single
+attempt without resetting the count. Active leases and unfinished blocking
+dependencies still prevent a new claim.
+
 ## Claude Code setup
 
 Install matching dibs CLI and daemon versions, register the checkout, and use
