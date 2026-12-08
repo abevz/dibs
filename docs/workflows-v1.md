@@ -46,6 +46,13 @@ If a manual command is unavoidable, set `DIBS_LEASE_TOKEN_FILE` to a private
 token in argv. A long manual TTL that is forgotten blocks the issue until it
 expires.
 
+A failed `issue run` retains its lease until TTL. When the child writes
+output, the recovery `HANDOFF:` note includes its exit code and up to
+2 KiB and 40 lines per stream. The saved tail masks lease and operator
+tokens. Set `DIBS_REDACT_REGEX` to a Go regular expression for additional
+redaction. Successful runs attach no output tail. See
+[failed runs and durable evidence](agent-protocol-v1.md#failed-runs-and-durable-evidence-afc-185-afc-186).
+
 ## Switching away mid-task
 
 Three exits, in order of preference:

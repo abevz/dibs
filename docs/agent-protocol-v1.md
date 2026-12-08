@@ -289,10 +289,9 @@ commands are for recovery or workloads that cannot fit that process boundary.
    `DIBS_ISSUE_ID`, and `DIBS_EXPECTED_VERSION` if it needs to make its own
    coordinator calls.
    Exit `0` closes with `--close-resolution` (default `done`, forwarding
-   `--branch`/`--pr-url`/`--commit-sha`/`--note`); any other exit, or
-   Ctrl-C, hands the lease off with an auto-generated `HANDOFF:` note
-   instead of closing, and `issue run`'s own exit code mirrors the
-   command's.
+   `--branch`/`--pr-url`/`--commit-sha`/`--note`). Failure and Ctrl-C retain
+   the lease until TTL and record a `HANDOFF:` recovery note. Normal nonzero
+   exits are mirrored by `issue run`.
 
    For anything that doesn't fit a single subprocess, fall back to manual
    `claim`/`heartbeat`/`close`: persist `lease_token` privately after
@@ -488,6 +487,14 @@ an explicit recovery action. There is no background renewal after run exits.
 A failed note write or private recovery-file write does not release the lease.
 For very short TTLs, expiry may precede manual recovery; choose a TTL that allows
 handoff. Manual `issue handoff` continues to release immediately and atomically.
+
+When a failed run produces output, its `HANDOFF:` note includes the child
+exit code and up to 2 KiB and 40 lines from each of stdout and stderr. The
+saved tail masks `DIBS_LEASE_TOKEN` and the parent `DIBS_OPERATOR_TOKEN`.
+Set `DIBS_REDACT_REGEX` to a Go regular expression to mask additional
+matches in the retained output. An invalid expression stops the run before
+claim. Successful runs attach no output tail. Child output still streams
+live, and redaction applies to the saved recovery text.
 
 `issue get`, successful `issue claim`, and `issue handoff` include evidence;
 get and claim also include the latest HANDOFF note. `issue run` displays this
