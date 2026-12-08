@@ -8,11 +8,13 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/abevz/dibs/internal/client"
+	"github.com/abevz/dibs/internal/untrusted"
 	"github.com/abevz/dibs/internal/watch"
 )
 
@@ -53,7 +55,7 @@ func runWatch(ctx context.Context, c *client.Client, args []string) error {
 		if jsonOutput {
 			return json.NewEncoder(os.Stdout).Encode(snapshot)
 		}
-		fmt.Fprintln(os.Stdout, watch.RenderOnce(snapshot, time.Now()))
+		fmt.Fprintln(os.Stdout, untrusted.Wrap(watch.RenderOnce(snapshot, time.Now())))
 		if line := updateNotice(true); line != "" {
 			fmt.Fprintln(os.Stderr, line)
 		}
@@ -348,24 +350,53 @@ func (m watchModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m watchModel) View() string {
-	height := m.height
-	if m.footer != "" && height > 1 {
+	id := untrusted.NewID()
+	emptyBlock := untrusted.WrapWithID("", id)
+	closing := emptyBlock[strings.LastIndexByte(emptyBlock, '\n')+1:]
+	if m.width < len(closing) {
+		return ansi.Truncate("Enlarge terminal to show the board.", m.width, "…")
+	}
+
+	// Reserve the notice and tags before rendering the content. The terminal
+	// renderer otherwise crops the opening tag when the frame is too tall.
+	height := m.height - strings.Count(ansi.Hardwrap(emptyBlock, m.width, true), "\n")
+	if m.footer != "" {
 		height--
 	}
-	foot := func(s string) string {
-		if m.footer != "" {
-			return s + "\n" + ansi.Truncate(m.footer, m.width, "…")
-		}
-		return s
+	if height < 5 {
+		return "Enlarge terminal to show the board."
 	}
+
+	var view string
 	if m.detailID != "" {
-		return foot(watch.RenderDetail(m.detail, m.detailErr, m.detailLoading, m.width, height, m.detailOffset))
+		view = watch.RenderDetail(m.detail, m.detailErr, m.detailLoading, m.width, height, m.detailOffset)
+	} else {
+		snapshot := m.snapshot
+		if snapshot.Issues != nil {
+			snapshot = snapshot.At(m.now)
+		}
+		view = watch.RenderNavigation(snapshot, m.lastErr, m.now, m.width, height, m.selected)
 	}
-	snapshot := m.snapshot
-	if snapshot.Issues != nil {
-		snapshot = snapshot.At(m.now)
+
+	// Format the sanitized frame to fit before adding its outer delimiters.
+	// Stored terminal controls must not move or erase the delimiting lines.
+	view = strings.Map(func(r rune) rune {
+		if r != '\n' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, ansi.Strip(view))
+	lines := strings.Split(untrusted.Sanitize(view), "\n")
+	if len(lines) > height {
+		lines = lines[:height]
 	}
-	return foot(watch.RenderNavigation(snapshot, m.lastErr, m.now, m.width, height, m.selected))
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, m.width, "…")
+	}
+	if m.footer != "" {
+		lines = append(lines, ansi.Truncate(m.footer, m.width, "…"))
+	}
+	return ansi.Hardwrap(untrusted.WrapWithID(strings.Join(lines, "\n"), id), m.width, true)
 }
 
 func (m watchModel) rowCount() int {

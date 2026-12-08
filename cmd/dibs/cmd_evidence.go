@@ -12,6 +12,7 @@ import (
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/evidence"
+	"github.com/abevz/dibs/internal/untrusted"
 )
 
 func evidenceFlags(args []string) map[string]string {
@@ -59,7 +60,7 @@ func printEvidence(items []core.Evidence) {
 }
 func printRecoveryContext(note *core.Note, items []core.Evidence) {
 	if note != nil {
-		fmt.Fprintf(os.Stderr, "Prior handoff (%s, %s):\n%s\n", note.Author, note.CreatedAt, note.Body)
+		fmt.Fprintf(os.Stderr, "Prior handoff (%s, %s):\n%s\n", oneLineIssueTitle(untrusted.Sanitize(note.Author)), note.CreatedAt, untrusted.Wrap(note.Body))
 	}
 	// Use stderr: issue run stdout belongs to the child or its JSON result.
 	for _, e := range items {

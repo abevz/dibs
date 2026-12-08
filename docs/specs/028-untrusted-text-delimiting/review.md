@@ -1,0 +1,27 @@
+# Review
+
+afc-192 is implemented on `e0a45be`. The output boundaries in the design
+inventory delimit text with fresh IDs and neutralize embedded tag prefixes.
+Binary invocation, GitHub import storage, HTTP JSON, CLI JSON, and MCP
+structured values retain their established contracts.
+
+## Verification
+
+- `gofmt -w .` passed.
+- `go build ./...` passed.
+- `TMPDIR=/tmp go test ./...` passed. Tests cover matching and mixed-case
+  tag lookalikes, fresh IDs, trusted hook guidance, publication errors, CLI
+  issue and note text, the watch snapshot layout, bounded interactive frames,
+  and lossless JSON results.
+- The CLI and MCP wire tests used scratch sockets and databases. The
+  protocol's canonical and embedded copies match.
+- `git diff --cached --check` passed.
+
+## Scope
+
+Delimiter handling is an output transformation. The full issue view groups
+notes and event payloads in one block, including prior handoffs. Structured
+metadata and ordinary status tool responses retain their existing formats.
+Interactive watch removes terminal controls from data and preserves complete
+marker lines within the available frame. Operator and isolation gates enforce
+permissions.

@@ -15,6 +15,7 @@ import (
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/ghsync"
 	"github.com/abevz/dibs/internal/github"
+	"github.com/abevz/dibs/internal/untrusted"
 	"github.com/google/uuid"
 )
 
@@ -227,7 +228,7 @@ func (s *Server) handleToolCall(ctx context.Context, req rpcRequest) *rpcRespons
 	if err != nil {
 		return s.resultResponse(req.ID, toolErrorResult(err))
 	}
-	return s.resultResponse(req.ID, toolSuccessResult(result))
+	return s.resultResponse(req.ID, toolSuccessResult(params.Name, result))
 }
 
 func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, error) {
@@ -942,12 +943,35 @@ func (s *Server) errorResponse(id json.RawMessage, code int, message string) *rp
 	}
 }
 
-func toolSuccessResult(payload any) map[string]any {
+func toolReturnsUntrustedText(name string) bool {
+	switch name {
+	case "get_issue", "list_ready_issues", "list_issues", "create_issue", "update_issue",
+		"close_issue", "claim_issue", "operator_claim_issue", "handoff_issue",
+		"add_note", "list_notes", "list_issue_events", "import_issue", "publish_issue",
+		"operator_reset_attempts", "operator_close_issue", "operator_reopen_issue", "operator_release_issue",
+		"list_projects", "list_repositories", "list_worktrees":
+		return true
+	default:
+		return false
+	}
+}
+
+func toolSuccessResult(toolName string, payload any) map[string]any {
+	delimit := toolReturnsUntrustedText(toolName)
 	text := "{}"
 	if payload != nil {
-		if data, err := json.MarshalIndent(payload, "", "  "); err == nil {
-			text = string(data)
+		var buf bytes.Buffer
+		encoder := json.NewEncoder(&buf)
+		encoder.SetIndent("", "  ")
+		// In the model-facing block the delimiter sanitizer handles angle brackets.
+		// The separate structured result keeps the original payload.
+		encoder.SetEscapeHTML(!delimit)
+		if err := encoder.Encode(payload); err == nil {
+			text = strings.TrimSuffix(buf.String(), "\n")
 		}
+	}
+	if delimit {
+		text = untrusted.Wrap(text)
 	}
 	return map[string]any{
 		"content": []map[string]string{
@@ -1001,12 +1025,9 @@ func toolErrorResult(err error) map[string]any {
 		payload := map[string]any{"issue": publication.Issue}
 		data, _ := json.Marshal(publication.Result)
 		_ = json.Unmarshal(data, &payload)
-		text, _ := json.MarshalIndent(payload, "", "  ")
-		return map[string]any{
-			"content":           []map[string]string{{"type": "text", "text": string(text)}},
-			"structuredContent": payload,
-			"isError":           true,
-		}
+		result := toolSuccessResult("publish_issue", payload)
+		result["isError"] = true
+		return result
 	}
 	payload := map[string]any{"message": err.Error()}
 	var clientErr *client.ClientError
