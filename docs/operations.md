@@ -57,6 +57,26 @@ that unit is already active. While only the former daemon is active, it leaves
 the explicit switch below to the operator. It never starts an inactive unit.
 `dibs doctor` detects a daemon running an older revision.
 
+### Doctor diagnostics
+
+`dibs doctor` checks the MCP binary next to the running CLI and uses `PATH`
+when there is no executable sibling. It compares release versions and known
+development revisions with the CLI and reachable daemon. Use
+`dibs-mcp --version` to see the MCP build directly. Doctor also reports
+differing copies of `dibs-mcp` in `PATH`.
+
+Registered worktree warnings include missing paths and repository-scoped
+`dibs worktree prune --repo <repo>` commands. Inspect missing main
+worktrees or paths occupied by files separately because prune skips them.
+Stale lease warnings identify in-progress issues with no active lease.
+Inspect them with `dibs watch` before reclaiming or using operator recovery.
+
+Doctor groups stale `AGENTS.md` integration blocks by repository. Each
+warning identifies the primary checkout to refresh with `dibs init` and
+the number of other stale worktrees. Use `dibs doctor --json` for the
+complete paths and issue IDs in the relevant checks' `details` fields.
+Doctor reports these findings without mutating coordinator state.
+
 ## macOS LaunchAgent
 
 Build the binaries and stage the daemon as a user LaunchAgent:
