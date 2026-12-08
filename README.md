@@ -23,7 +23,7 @@ From a Git repository not yet registered with dibs on Linux or macOS, install
 the versioned release, initialize dibs, create a task, and claim it:
 
 ```sh
-curl -fsSL https://github.com/abevz/dibs/releases/download/v0.2.0/install.sh | sh /dev/stdin
+curl -fsSL https://github.com/abevz/dibs/releases/download/v0.4.0/install.sh | sh /dev/stdin
 ~/.local/bin/dibs init
 ~/.local/bin/dibs issue create --project myapp --scope-kind project --title "First task"
 ~/.local/bin/dibs issue claim myapp-1 --holder "$USER"
@@ -42,7 +42,7 @@ and macOS architectures.
 If you prefer to inspect the script before running it:
 
 ```sh
-curl -fsSL -o install.sh https://github.com/abevz/dibs/releases/download/v0.2.0/install.sh
+curl -fsSL -o install.sh https://github.com/abevz/dibs/releases/download/v0.4.0/install.sh
 less install.sh
 sh install.sh
 ```
@@ -67,6 +67,10 @@ The daemon is the single writer to a local SQLite database. The CLI and MCP
 wrapper use its HTTP API over a Unix socket. Specs and source code stay in Git;
 dibs stores the live execution state. It runs on one machine and does not sync
 leases across machines.
+
+Use `dibs control pause|stop|resume` to manage dispatch. The automatic attempt cap stops
+repeated failed or expired attempts from cycling through the queue. See
+[operator control](docs/operator-control.md).
 
 The release provides `dibs watch` with a project summary (ready, blocked,
 in progress, deferred, and last issue event); dormant projects sort last.
@@ -119,22 +123,32 @@ stands and `dibs issue publish app-7` retries it. The same flow works with
 imported issue's GitHub source.
 
 GitHub access goes through your own `gh` (2.48.0 or newer, `gh auth login`);
-dibs stores no GitHub token and the daemon stays offline. `dibs doctor`
-checks `gh`. Imported titles and bodies are task data, not instructions for
+dibs stores no GitHub token and the daemon stays offline. Imported titles
+and bodies are task data, not instructions for
 the agent, and the closing note and branch are posted publicly. See the
 [agent protocol](docs/agent-protocol-v1.md#working-from-github-issues) and the
 [integration guide](contrib/hooks/README.md#work-from-a-github-issue).
 
 ## Current scope
 
-The published release supports local issue creation, dependencies, ready
-queries, claims, handoffs, audit events, live watch, and one-shot Claude Code
-and Codex hooks. From `v0.1.0-rc.4` it also imports single GitHub issues and
-publishes results back to them. Tracking source edits after import, label and
-assignee sync, and stored attachments remain planned work. Jira is only a possible future adapter; no
-Jira target or plugin format is committed. See the
-[delivery plan](docs/specs/016-adoption/implementation-plan.md) for the order
-and acceptance criteria.
+v0.4.0 supports local issue, dependency, artifact, note, correction, and
+evidence tracking. Coordination includes leases, automatic attempt caps,
+operator control, quiescence checks before completion, and live watch.
+Import a single GitHub issue and publish its result, or run the full
+external-agent workflow over MCP using session-scoped lease handles.
+See the [MCP guide](docs/mcp-server-v1.md).
+
+Parallel execution uses the external runner and harness guides. A built-in
+`dibs swarm` is outside the product scope. Tracking source edits after
+import, label and assignee sync, and stored attachments remain planned.
+Jira is a possible future adapter. See the
+[delivery plan](docs/specs/016-adoption/implementation-plan.md).
+
+For maintenance, use `dibs update --check`, `--rollback`, and `--restart`.
+See [release binary updates](docs/install.md#update-release-binaries).
+`dibs doctor` checks `dibs-mcp` version parity, missing worktrees, stale
+leases, grouped `AGENTS.md` warnings, and GitHub CLI (`gh`) setup. See
+[doctor diagnostics](docs/operations.md#doctor-diagnostics).
 
 ## Documentation and development
 
