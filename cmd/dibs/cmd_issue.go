@@ -13,6 +13,7 @@ import (
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/core"
+	"github.com/abevz/dibs/internal/untrusted"
 )
 
 // ─── Issue ───────────────────────────────────────────────────────────────────
@@ -389,10 +390,11 @@ func runIssueGet(ctx context.Context, c *client.Client, args []string) error {
 
 	if fullView {
 		printIssueFull(issue, lease, events, notes, links)
+		printRecoveryContext(nil, issue.Evidence)
 	} else {
 		printIssueDetailed(issue, lease)
+		printRecoveryContext(issue.LastHandoff, issue.Evidence)
 	}
-	printRecoveryContext(issue.LastHandoff, issue.Evidence)
 	return nil
 }
 
@@ -2176,11 +2178,10 @@ func runIssueNoteAdd(ctx context.Context, c *client.Client, args []string) error
 		json.NewEncoder(os.Stdout).Encode(note)
 		return nil
 	}
-	fmt.Printf("Note ID:    %s\n", note.ID)
-	fmt.Printf("Issue ID:   %s\n", note.IssueID)
-	fmt.Printf("Author:     %s\n", note.Author)
-	fmt.Printf("Body:       %s\n", note.Body)
-	fmt.Printf("Created At: %s\n", note.CreatedAt)
+	var text strings.Builder
+	fmt.Fprintf(&text, "Issue ID:   %s\n", note.IssueID)
+	writeIssueNotes(&text, []core.Note{note})
+	fmt.Println(untrusted.Wrap(text.String()))
 	return nil
 }
 
@@ -2209,13 +2210,19 @@ func runIssueNoteList(ctx context.Context, c *client.Client, args []string) erro
 		fmt.Println("No notes found.")
 		return nil
 	}
-	for _, n := range notes {
-		fmt.Printf("Note ID:    %s\n", n.ID)
-		fmt.Printf("Author:     %s\n", n.Author)
-		fmt.Printf("Body:       %s\n", n.Body)
-		fmt.Printf("Created At: %s\n\n", n.CreatedAt)
-	}
+	var text strings.Builder
+	writeIssueNotes(&text, notes)
+	fmt.Println(untrusted.Wrap(text.String()))
 	return nil
+}
+
+func writeIssueNotes(out *strings.Builder, notes []core.Note) {
+	for i, n := range notes {
+		if i > 0 {
+			out.WriteByte('\n')
+		}
+		fmt.Fprintf(out, "Note ID:    %s\nAuthor:     %s\nBody:       %s\nCreated At: %s\n", n.ID, n.Author, n.Body, n.CreatedAt)
+	}
 }
 
 // ─── Issue Tags ────────────────────────────────────────────────────────────
@@ -2395,12 +2402,11 @@ func runIssueEventsList(ctx context.Context, c *client.Client, args []string) er
 		fmt.Println("No events found.")
 		return nil
 	}
+	var text strings.Builder
 	for _, e := range events {
-		fmt.Printf("Event ID:    %s\n", e.ID)
-		fmt.Printf("Actor:       %s\n", e.Actor)
-		fmt.Printf("Type:        %s\n", e.EventType)
-		fmt.Printf("Payload:     %s\n", e.PayloadJSON)
-		fmt.Printf("Created At:  %s\n\n", e.CreatedAt)
+		fmt.Fprintf(&text, "Event ID:    %s\nActor:       %s\nType:        %s\nPayload:     %s\nCreated At:  %s\n\n",
+			e.ID, e.Actor, e.EventType, e.PayloadJSON, e.CreatedAt)
 	}
+	fmt.Println(untrusted.Wrap(text.String()))
 	return nil
 }

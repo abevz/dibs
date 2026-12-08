@@ -5,6 +5,9 @@ registered worktree, or a single daemon. This guide covers the reference
 Claude Code integration and dispatch suppression. See the [session control design](specs/025-operator-control/design.md)
 and [dispatch design](specs/026-control-dispatch-suppression/design.md).
 
+The [untrusted text design](specs/028-untrusted-text-delimiting/design.md)
+covers the data boundary used in agent-facing output.
+
 ## Operator setup
 
 Configure `DIBS_OPERATOR_TOKEN` for the daemon and for your separate operator

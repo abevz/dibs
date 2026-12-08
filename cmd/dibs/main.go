@@ -20,6 +20,7 @@ import (
 	"github.com/abevz/dibs/internal/firstuse"
 	"github.com/abevz/dibs/internal/ghsync"
 	"github.com/abevz/dibs/internal/github"
+	"github.com/abevz/dibs/internal/untrusted"
 )
 
 var jsonOutput bool
@@ -482,7 +483,7 @@ func printIssueDetailed(i core.Issue, l *core.IssueLease) {
 		fmt.Printf("Dispatch:    blocked — %s\n", i.DispatchBlock.Summary)
 	}
 	fmt.Printf("Type:       %s\n", i.IssueType)
-	fmt.Printf("Title:      %s\n", i.Title)
+	fmt.Println(untrusted.Wrap(fmt.Sprintf("Title:      %s", i.Title)))
 	if i.ExternalKey != "" {
 		fmt.Printf("External:   %s\n", i.ExternalKey)
 	}
@@ -520,15 +521,16 @@ func printIssueFull(i core.Issue, l *core.IssueLease, events []core.Event, notes
 		fmt.Printf("Dispatch:       blocked — %s\n", i.DispatchBlock.Summary)
 	}
 	fmt.Printf("Type:          %s\n", i.IssueType)
-	fmt.Printf("Title:         %s\n", i.Title)
+	var body strings.Builder
+	fmt.Fprintf(&body, "Title:         %s\n", i.Title)
 	if i.ExternalKey != "" {
 		fmt.Printf("External Key:  %s\n", i.ExternalKey)
 	}
 	if i.Description != "" {
-		fmt.Printf("Description:   %s\n", i.Description)
+		fmt.Fprintf(&body, "Description:   %s\n", i.Description)
 	}
 	if i.AcceptanceCriteria != "" {
-		fmt.Printf("Acceptance:    %s\n", i.AcceptanceCriteria)
+		fmt.Fprintf(&body, "Acceptance:    %s\n", i.AcceptanceCriteria)
 	}
 	fmt.Printf("Priority:      %d\n", i.Priority)
 	if i.Assignee != "" {
@@ -608,29 +610,27 @@ func printIssueFull(i core.Issue, l *core.IssueLease, events []core.Event, notes
 		}
 	}
 
+	if len(notes) > 0 {
+		body.WriteString("\nNotes:\n")
+		writeIssueNotes(&body, notes)
+	}
+
 	if len(events) > 0 {
-		fmt.Printf("\nHistory:\n")
+		fmt.Println("\nHistory:")
+		hasPayloads := false
 		for _, e := range events {
 			fmt.Printf("  [%s] %s by %s\n", e.CreatedAt, e.EventType, e.Actor)
-
-			// If it's a note_added event, try to find and print the note body.
-			if e.EventType == "note_added" {
-				var noteBody string
-				for _, n := range notes {
-					// Correlate note with event by timestamp and actor
-					if n.CreatedAt == e.CreatedAt && n.Author == e.Actor {
-						noteBody = n.Body
-						break
-					}
+			if e.EventType != "note_added" && e.PayloadJSON != "" && e.PayloadJSON != "{}" {
+				if !hasPayloads {
+					body.WriteString("\nEvent payloads:\n")
+					hasPayloads = true
 				}
-				if noteBody != "" {
-					fmt.Printf("    Note: %s\n", noteBody)
-				}
-			} else if e.PayloadJSON != "" && e.PayloadJSON != "{}" {
-				fmt.Printf("    %s\n", e.PayloadJSON)
+				fmt.Fprintf(&body, "  [%s] %s: %s\n", e.CreatedAt, e.EventType, e.PayloadJSON)
 			}
 		}
 	}
+	fmt.Println()
+	fmt.Println(untrusted.Wrap(body.String()))
 }
 
 // issueColumn is one selectable column of the issue table: its --columns key,
@@ -743,12 +743,16 @@ func printIssuesTable(issues []core.Issue, columns []string) {
 	fmt.Printf(rowFormat, headerArgs...)
 	fmt.Printf(rowFormat, dashArgs...)
 
+	var rows strings.Builder
 	for _, i := range issues {
 		rowArgs := make([]interface{}, 0, len(selected)*2)
 		for _, col := range selected {
 			rowArgs = append(rowArgs, col.width, col.value(i))
 		}
-		fmt.Printf(rowFormat, rowArgs...)
+		fmt.Fprintf(&rows, rowFormat, rowArgs...)
+	}
+	if rows.Len() > 0 {
+		fmt.Println(untrusted.Wrap(rows.String()))
 	}
 }
 
