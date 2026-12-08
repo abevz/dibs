@@ -105,25 +105,30 @@ func runControlChange(ctx context.Context, c *client.Client, args []string) erro
 }
 
 func localControlGate(c *client.Client) (operatorcontrol.Gate, error) {
+	cache, err := localControlCache()
+	if err != nil {
+		return operatorcontrol.Gate{}, err
+	}
+	return operatorcontrol.Gate{Client: c, Cache: cache, Timeout: controlLookupTimeout}, nil
+}
+
+func localControlCache() (operatorcontrol.Cache, error) {
 	stateDir := os.Getenv("XDG_STATE_HOME")
 	if stateDir == "" {
 		homeDir, err := os.UserHomeDir()
 		if err != nil {
-			return operatorcontrol.Gate{}, err
+			return operatorcontrol.Cache{}, err
 		}
 		stateDir = filepath.Join(homeDir, ".local", "state")
 	}
 	if !filepath.IsAbs(stateDir) {
-		return operatorcontrol.Gate{}, fmt.Errorf("control state directory must be absolute")
+		return operatorcontrol.Cache{}, fmt.Errorf("control state directory must be absolute")
 	}
 	socket, err := filepath.Abs(config.Default().SocketPath)
 	if err != nil {
-		return operatorcontrol.Gate{}, err
+		return operatorcontrol.Cache{}, err
 	}
-	return operatorcontrol.Gate{
-		Client: c, Cache: operatorcontrol.NewCache(filepath.Join(stateDir, "dibs", "control"), socket),
-		Timeout: controlLookupTimeout,
-	}, nil
+	return operatorcontrol.NewCache(filepath.Join(stateDir, "dibs", "control"), socket), nil
 }
 
 func controlRequest(ctx context.Context, cwd string) (core.ControlStatusRequest, error) {

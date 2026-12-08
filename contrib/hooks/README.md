@@ -26,6 +26,14 @@ Use the actual IDs and instructions for your tasks. Set `DIBS_ACTOR` to a distin
 
 If your agent's login shell finds an older `dibs` on PATH, use the absolute binary path shown by the SessionStart hook when calling `hooks complete`.
 
+## Background commands and subagents
+
+Normal completion refuses while a lease attempt has reported running
+work. The [Claude Code reference hooks](claude-code/README.md#activity-reporting-before-completion)
+record activity in the same local cache used by the operator gate. Other
+integrations can report starts and stops with `dibs hooks activity`. Wait
+for the work to stop before completing the issue.
+
 ## Work from a GitHub issue
 
 Run `dibs doctor` first. GitHub import and publication need `gh` 2.48.0 or

@@ -316,6 +316,25 @@ commands are for recovery or workloads that cannot fit that process boundary.
    `EXIT` trap that calls `issue release` so a crash after the token is
    captured still frees the lease right away.
 
+## Quiescence before normal completion
+
+Before writing a completion marker or closing as the lease holder, dibs
+checks the operator safe point for that lease generation. All reported
+background commands and subagents must have stopped. The supervisor checks
+again before its final close, including after a child has written a marker.
+If work remains, a supervised run records the refusal in a `HANDOFF:` note
+and retains the lease until TTL.
+
+With the [Claude Code reference hooks](../contrib/hooks/claude-code/README.md),
+the harness reports activity automatically at supported boundaries. Other
+integrations can use `dibs hooks activity start --kind background_command --id <id>`
+or `--kind subagent`, then `dibs hooks activity stop --id <id>` once the
+item has finished. Use `dibs --json hooks activity status` to see the
+reported work. If a stop was missed, use `dibs hooks activity clear --reason "<why>"`
+only after verifying that all recorded work has stopped. Unreported detached
+work requires verification by the caller. Operator close and release remain
+separate recovery operations.
+
 ## Structured note conventions
 
 Two note formats carry machine-readable meaning. Everything else in a note

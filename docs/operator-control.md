@@ -159,6 +159,23 @@ The demo uses that limited setup. In other sessions, let the operator verify
 quiescence and use explicit recovery if needed. Automatic drain is tracked in
 afc-193.
 
+## Verified safe point before completion
+
+Normal `dibs hooks complete`, holder `dibs issue close`, and the supervisor's
+final close reuse the [afc-189 safe point](specs/025-operator-control/design.md).
+The current lease generation must have no reported background commands or
+subagents. An operator stop acknowledgement still requires a trusted
+quiescence assertion. The shared cache keeps a stop pending when recorded work
+remains, even if the driver supplied `--serial`.
+
+Wait for listed work to stop and inspect the cache with
+`dibs --json hooks activity status`. If a reporter missed a stop, verify
+that the work is finished and use `dibs hooks activity stop --id <id>` or
+`dibs hooks activity clear --reason "<why>"`. These commands reconcile
+records. They do not terminate jobs. The supervisor retains the lease
+until TTL and records a recovery note when it refuses auto-close.
+`operator-close` and `operator-release` remain available for owner recovery.
+
 ## Outages and recovery
 
 A cached restriction keeps blocking during a daemon outage until an explicit

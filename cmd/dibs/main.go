@@ -186,6 +186,9 @@ func commandNeedsDaemon(args []string) bool {
 }
 
 func shouldCheckDaemonRevision(args []string) bool {
+	if len(args) > 1 && args[0] == "hooks" && args[1] != "session-start" {
+		return false
+	}
 	if len(args) == 0 || args[0] == "init" || args[0] == "protocol" || args[0] == "version" || args[0] == "watch" || args[0] == "update" || args[0] == "control" {
 		return false
 	}

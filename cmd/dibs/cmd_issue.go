@@ -1291,6 +1291,9 @@ func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 			return err
 		}
 	}
+	if err := checkCompletionSafePoint(ctx, c, issueID, req.LeaseGeneration); err != nil {
+		return err
+	}
 	result, err := c.CloseIssue(ctx, issueID, req)
 	if err != nil {
 		fail(err)

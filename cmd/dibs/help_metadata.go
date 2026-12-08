@@ -28,6 +28,8 @@ var flagHelpText = map[string]flagHelp{
 	"--issue":             {"issue-id", "Issue owning the evidence."},
 	"--file":              {"path", "Local regular evidence source copied to durable state."},
 	"--commit":            {"sha", "Full Git commit object ID for evidence."},
+	"--id":                {"id", "Stable ID of a reported work item."},
+	"--detail":            {"text", "Short activity label without credentials."},
 	"--diff-hash":         {"sha256", "SHA-256 of the final diff bound to evidence."},
 	"--require-evidence":  {"kinds", "Comma-separated required evidence kinds; review requires PASS."},
 	"--days":              {"N", "Retain terminal evidence for this many days (default 30)."},
@@ -105,6 +107,13 @@ var flagHelpText = map[string]flagHelp{
 }
 
 var commandFlagHelpText = map[string]map[string]flagHelp{
+	"hooks activity start": {
+		"--kind":  {"background_command|subagent", "Kind of running work."},
+		"--issue": {"issue-id", "Issue ID or short ID. Defaults to DIBS_ISSUE_ID."},
+	},
+	"hooks activity clear": {
+		"--reason": {"text", "Why activity records need explicit reconciliation."},
+	},
 	"issue correct": {
 		"--reason": {"text", "Why the audit entry is being corrected."},
 		"--body":   {"text", "Corrected audit text."},
