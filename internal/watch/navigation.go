@@ -35,6 +35,14 @@ func staleRow(row StaleIssue, now time.Time) string {
 }
 
 // RenderOnce emits every row, without terminal padding or clipping.
+func suppressedHeading(rows []SuppressedIssue) string {
+	return fmt.Sprintf("DISPATCH SUPPRESSED (%d)", len(rows))
+}
+
+func suppressedRow(row SuppressedIssue) string {
+	return fmt.Sprintf("%s  %s  %s", row.Issue.ShortID, row.Summary, row.Issue.Title)
+}
+
 func RenderOnce(snapshot Snapshot, now time.Time) string {
 	snapshot = snapshot.At(now)
 	project := snapshot.Project
@@ -51,6 +59,12 @@ func RenderOnce(snapshot Snapshot, now time.Time) string {
 	lines = append(lines, "", fmt.Sprintf("STALE (%d)", len(snapshot.Stale)))
 	for _, row := range snapshot.Stale {
 		lines = append(lines, "  "+staleRow(row, now))
+	}
+	if len(snapshot.Suppressed) > 0 {
+		lines = append(lines, "", suppressedHeading(snapshot.Suppressed))
+		for _, row := range snapshot.Suppressed {
+			lines = append(lines, "  "+suppressedRow(row))
+		}
 	}
 	lines = append(lines, "", fmt.Sprintf("READY (%d)", len(snapshot.Ready)))
 	for _, issue := range snapshot.Ready {
@@ -82,6 +96,10 @@ func RenderNavigation(snapshot Snapshot, refreshErr error, now time.Time, width,
 		return Render(snapshot, refreshErr, now, width, height)
 	}
 	header := strings.Split(Render(snapshot, refreshErr, now, width, height), "\n")[:2]
+	if len(snapshot.Suppressed) > 0 {
+		suffix := fmt.Sprintf(" · SUPPRESSED %d", len(snapshot.Suppressed))
+		header[0] = clip(header[0], width-runewidth.StringWidth(suffix)) + suffix
+	}
 	lines := append(header, "")
 	var rows []string
 	if snapshot.Project == "" {
@@ -136,6 +154,17 @@ func issueRow(snapshot Snapshot, issue core.Issue, now time.Time) string {
 			lane = "BLOCKED"
 		}
 	}
+	if block := issue.DispatchBlock; block != nil {
+		lane = "SUPPRESSED"
+		if signal := block.Control; signal != nil && signal.Ref != nil {
+			switch signal.Control {
+			case core.ControlPause:
+				lane = "PAUSED (" + signal.Ref.Kind + ")"
+			case core.ControlStop:
+				lane = "STOPPED (" + signal.Ref.Kind + ")"
+			}
+		}
+	}
 	for _, row := range snapshot.Active {
 		if row.ID == issue.ID {
 			lane = "ACTIVE " + remaining(row.LeaseExpiresAt, now)
@@ -162,7 +191,11 @@ func RenderDetail(detail Detail, detailErr error, loading bool, width, height, o
 	if detailErr != nil {
 		body = append(body, "ERROR · "+detailErr.Error())
 	}
-	body = append(body, "Status: "+detail.Issue.Status, "", "DESCRIPTION", detail.Issue.Description, "", "DEPENDENCIES")
+	body = append(body, "Status: "+detail.Issue.Status)
+	if block := detail.Issue.DispatchBlock; block != nil {
+		body = append(body, "Dispatch: blocked — "+block.Summary)
+	}
+	body = append(body, "", "DESCRIPTION", detail.Issue.Description, "", "DEPENDENCIES")
 	for _, dep := range detail.Issue.Dependencies {
 		body = append(body, fmt.Sprintf("%s %s", dep.Kind, dep.DependsOnShortID))
 	}

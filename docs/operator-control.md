@@ -2,8 +2,8 @@
 
 Dibs can pause covered tool calls or request a stop for an issue, repository,
 registered worktree, or a single daemon. This guide covers the reference
-Claude Code integration. See the [contract](specs/025-operator-control/design.md)
-for how scope, lease ownership, and compatibility work.
+Claude Code integration and dispatch suppression. See the [session control design](specs/025-operator-control/design.md)
+and [dispatch design](specs/026-control-dispatch-suppression/design.md).
 
 ## Operator setup
 
@@ -13,7 +13,8 @@ credentials work with these commands. Keep the bearer and operator MCP
 configuration in an operator-owned environment or config that agent
 processes never load. Run ordinary `dibs-mcp` for agents. An operator-only
 MCP session can run `dibs-mcp --operator` with the bearer in its separate
-environment to expose `control_pause`, `control_stop`, and `control_resume`.
+environment to expose `control_pause`, `control_stop`, `control_resume`, and
+`operator_claim_issue`.
 The daemon records the actor label for auditing and returns `set_by: operator`.
 Credentials and trusted hook files must be outside agent reach on deployments
 that allow untrusted shell commands. Same-UID cooperative deployments depend
@@ -33,6 +34,40 @@ and `--global` (this daemon). Resume applies to the selected target. Keep an
 reason codes are `operator_requested` (the default), `operator_review`, and
 `maintenance`. Put explanations in issue notes. The signal cannot carry
 instructions. The `ask_owner` value is reserved for a later release.
+
+## Dispatch suppression
+
+An active pause or stop removes covered issues from `dibs issue ready` and
+the ready counts in `dibs stats`. Schedulers using the ready API get the same
+filtered work. A new claim checks again in its lease transaction. Control
+applies at issue, registered worktree, repository, and daemon scope. A
+worktree-scoped issue inherits its repository's restrictions. `dibs issue run`
+also checks the registered worktree and repository for its current Git
+checkout, including when the issue itself is project-scoped. Resume clears
+the selected scope. Other active restrictions continue to apply.
+
+`dibs issue get` shows the effective dispatch block. JSON issue reads and lists
+include `dispatch_block` when present. `dibs watch` shows suppressed issues
+and refreshes when the daemon emits a `control_changed` event. A claim blocked
+by control returns HTTP 409 with `control_restricted`, which the CLI maps to
+exit code 7. A refused `issue run` leaves its child unstarted.
+
+From the operator environment, pass a reason to override the dispatch check
+for one claim.
+
+```sh
+dibs issue claim demo-1 --operator-override --reason "Verify recovery"
+dibs issue run demo-1 --operator-override --reason "Verify recovery" -- <command>
+```
+
+The daemon authenticates `DIBS_OPERATOR_TOKEN` and records the reason on
+`issue_claimed`. The override applies only to dispatch control. Lease,
+dependency, and status checks still apply. The flag leaves active controls in
+place, including tool and finalization restrictions for enrolled sessions.
+`issue run` omits the operator token from the child environment. An exact
+`issue claim --retry-last` reuses the saved override and still requires the
+operator token. In the operator MCP session, `operator_claim_issue` takes
+`issue_id` and `reason`.
 
 ## Claude Code setup
 
@@ -90,7 +125,7 @@ Use it only in an operator-controlled serial session whose tool policy
 precludes background commands, parallel tool execution, and subagents.
 The demo uses that limited setup. In other sessions, let the operator verify
 quiescence and use explicit recovery if needed. Automatic drain is tracked in
-afc-193. Dispatch gating is tracked in afc-194.
+afc-193.
 
 ## Outages and recovery
 

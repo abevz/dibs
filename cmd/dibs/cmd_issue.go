@@ -563,12 +563,26 @@ func runIssueReady(ctx context.Context, c *client.Client, args []string) error {
 	return nil
 }
 
-const issueClaimUsage = "Usage: dibs issue claim <issue-id> [--holder <name>|--actor <name>] [--ttl <seconds>] [--session-id <id>] [--invocation-mode interactive|scheduled|unknown] [--operation-id <id>] [--retry-last]\n" +
+const issueClaimUsage = "Usage: dibs issue claim <issue-id> [--holder <name>|--actor <name>] [--ttl <seconds>] [--session-id <id>] [--invocation-mode interactive|scheduled|unknown] [--operation-id <id>] [--retry-last] [--operator-override --reason <text>]\n" +
 	"\n" +
 	"  --operation-id  reuse an explicit idempotency key; an exact retry returns the\n" +
 	"                  original claim outcome instead of claiming again\n" +
 	"  --retry-last    retry the previous claim for this issue using its journaled\n" +
 	"                  operation ID; use this when a claim's response was lost\n" + lifecycleHint
+
+func claimOperatorToken(override bool, reason string) (string, error) {
+	if override != (strings.TrimSpace(reason) != "") {
+		return "", argumentError("--operator-override and a non-empty --reason are required together")
+	}
+	if !override {
+		return "", nil
+	}
+	token := config.EnvOrDefault("DIBS_OPERATOR_TOKEN", "")
+	if token == "" {
+		return "", argumentError("DIBS_OPERATOR_TOKEN is required in the operator environment")
+	}
+	return token, nil
+}
 
 func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
@@ -586,6 +600,8 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 	invocationMode := ""
 	operationID := ""
 	retryLast := false
+	operatorOverride := false
+	overrideReason := ""
 	holderSet, ttlSet, sessionSet, modeSet := false, false, false, false
 
 	for i := 1; i < len(args); i++ {
@@ -617,6 +633,13 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 		case "--operation-id":
 			if i+1 < len(args) {
 				operationID = args[i+1]
+				i++
+			}
+		case "--operator-override":
+			operatorOverride = true
+		case "--reason":
+			if i+1 < len(args) {
+				overrideReason = args[i+1]
 				i++
 			}
 		case "--retry-last":
@@ -666,6 +689,10 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 				return usageErr(issueClaimUsage, "--invocation-mode differs from the journaled claim")
 			}
 		}
+		if operatorOverride && (!saved.OperatorOverride || overrideReason != saved.OverrideReason) {
+			return usageErr(issueClaimUsage, "override flags differ from the journaled claim")
+		}
+		operatorOverride, overrideReason = saved.OperatorOverride, saved.OverrideReason
 		holder, ttl, sessionID, invocationMode = saved.Holder, saved.TTLSeconds, saved.SessionID, saved.InvocationMode
 	} else {
 		var err error
@@ -681,13 +708,19 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 	if operationID == "" {
 		operationID = newOperationID()
 	}
+	token, err := claimOperatorToken(operatorOverride, overrideReason)
+	if err != nil {
+		return err
+	}
+	req := core.ClaimRequest{
+		Holder: holder, TTLSeconds: ttl, SessionID: sessionID,
+		InvocationMode: invocationMode, OperationID: operationID,
+		OperatorOverride: operatorOverride, OverrideReason: overrideReason,
+	}
 	previousOperationID := ""
 	journaled := false
 	if !replaySaved {
-		path, previous, jerr := journalClaimOperation(issueID, core.ClaimRequest{
-			Holder: holder, TTLSeconds: ttl, SessionID: sessionID,
-			InvocationMode: invocationMode, OperationID: operationID,
-		})
+		path, previous, jerr := journalClaimOperation(issueID, req)
 		if jerr != nil {
 			return fmt.Errorf("%s", jerr)
 		}
@@ -696,13 +729,11 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 		journaled = true
 	}
 
-	resp, err := c.ClaimIssueWithRequest(ctx, issueID, core.ClaimRequest{
-		Holder:         holder,
-		TTLSeconds:     ttl,
-		SessionID:      sessionID,
-		InvocationMode: invocationMode,
-		OperationID:    operationID,
-	})
+	if operatorOverride {
+		c.SetOperatorToken(token)
+		defer c.SetOperatorToken("")
+	}
+	resp, err := c.ClaimIssueWithRequest(ctx, issueID, req)
 	if err != nil {
 		// A typed error means the daemon answered: the claim definitively did
 		// not commit, so this operation ID is worthless and must not keep

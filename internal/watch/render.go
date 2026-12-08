@@ -59,6 +59,11 @@ func Render(snapshot Snapshot, refreshErr error, now time.Time, width, height in
 			sectionRows = 2
 		}
 	}
+	if len(snapshot.Suppressed) > 0 {
+		lines = appendSection(lines, suppressedHeading(snapshot.Suppressed), sectionRows, width, func(i int) string {
+			return suppressedRow(snapshot.Suppressed[i])
+		}, len(snapshot.Suppressed))
+	}
 	if len(snapshot.Stale) > 0 {
 		lines = appendSection(lines, fmt.Sprintf("STALE (%d)", len(snapshot.Stale)), 2, width, func(i int) string { return staleRow(snapshot.Stale[i], now) }, len(snapshot.Stale))
 	}

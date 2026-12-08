@@ -67,6 +67,14 @@ func (s *Store) ChangeControl(ctx context.Context, req core.ControlChangeRequest
 	if err != nil {
 		return core.ControlChange{}, err
 	}
+	issueID := sql.NullString{String: req.ID, Valid: req.Kind == "issue"}
+	if err := insertEventWithIssue(ctx, tx, issueID, req.Actor, "control_changed", map[string]any{
+		"target_kind": req.Kind, "target_id": req.ID, "action": req.Action,
+		"reason": req.Reason, "revision": out.Revision, "set_by": out.SetBy,
+	}, out.SetAt); err != nil {
+		return core.ControlChange{}, err
+	}
+
 	if operationID != "" {
 		if err := recordOperation(ctx, tx, operationID, controlChangeOperation, key, req.Actor, fingerprint, out, now); err != nil {
 			return core.ControlChange{}, err

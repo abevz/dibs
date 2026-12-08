@@ -417,7 +417,7 @@ Commands with `--json` succeed or fail with typed exit codes so the caller can r
 | 4 | `lease_expired` | Stop the child; reconcile before any new claim |
 | 5 | `not_found` | Check issue ID |
 | 6 | `dependency_cycle` | Fix dependency graph |
-| 7 | `issue_not_ready` | Reread dependencies; pick ready work |
+| 7 | `issue_not_ready`, `control_restricted` | Reread dependencies or dispatch control in `issue get`; pick ready work |
 
 ## Scope rules
 

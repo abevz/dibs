@@ -138,6 +138,8 @@ type Issue struct {
 	// issue. They never carry state: status, lease, and version stay
 	// first-class fields above (see ValidateTag / ADR-029).
 	Tags []string `json:"tags,omitempty"`
+
+	DispatchBlock *DispatchBlock `json:"dispatch_block,omitempty"`
 }
 
 // Dependency represents a relationship to another issue.
@@ -237,6 +239,10 @@ type ClaimRequest struct {
 	// or listings, and holder/session_id can neither substitute for it nor
 	// override it.
 	OperationID string `json:"operation_id,omitempty"`
+
+	WorktreePath     string `json:"worktree_path,omitempty"`
+	OperatorOverride bool   `json:"operator_override,omitempty"`
+	OverrideReason   string `json:"override_reason,omitempty"`
 }
 
 // ClaimFingerprintFields returns the canonical request arguments that define a
@@ -253,13 +259,21 @@ type ClaimRequest struct {
 // The resolved issue ID is used so that a short ID and its UUID do not look
 // like two different operations.
 func ClaimFingerprintFields(issueID string, req ClaimRequest, invocationMode string) map[string]string {
-	return map[string]string{
+	fields := map[string]string{
 		"issue_id":        issueID,
 		"holder":          req.Holder,
 		"ttl_seconds":     strconv.Itoa(req.TTLSeconds),
 		"session_id":      req.SessionID,
 		"invocation_mode": invocationMode,
 	}
+	if req.WorktreePath != "" {
+		fields["worktree_path"] = req.WorktreePath
+	}
+	if req.OperatorOverride {
+		fields["operator_override"] = "true"
+		fields["override_reason"] = req.OverrideReason
+	}
+	return fields
 }
 
 // ClaimResponse is returned on successful claim.

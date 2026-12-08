@@ -475,3 +475,43 @@ func TestMCPHeartbeatKeepsControlReference(t *testing.T) {
 		t.Fatalf("heartbeat result = %v", result)
 	}
 }
+
+func TestMCPOperatorClaimIsSeparateFromStockClaim(t *testing.T) {
+	fake := &fakeClient{claimResp: core.ClaimResponse{LeaseToken: "fixture-lease"}}
+	s := NewServer(fake, "owner-label", "fixture")
+	exposed := func(name string) bool {
+		for _, tool := range s.tools() {
+			if tool["name"] == name {
+				return true
+			}
+		}
+		return false
+	}
+	operator := toolCallParams{Name: "operator_claim_issue", Arguments: json.RawMessage(
+		`{"issue_id":"demo-1","reason":"inspect","ttl_seconds":73,"session_id":"fixture","invocation_mode":"scheduled","operation_id":"operator-claim-test"}`)}
+	if exposed(operator.Name) {
+		t.Fatal("stock MCP advertised operator claim")
+	}
+	if _, err := s.callTool(t.Context(), operator); err == nil {
+		t.Fatal("stock MCP routed operator claim")
+	}
+	s.EnableOperatorControl()
+	if !exposed(operator.Name) {
+		t.Fatal("operator MCP omitted operator claim")
+	}
+	for _, params := range []toolCallParams{
+		{Name: "claim_issue", Arguments: json.RawMessage(`{"issue_id":"demo-1","operator_override":true}`)},
+		{Name: "operator_claim_issue", Arguments: json.RawMessage(`{"issue_id":"demo-1","reason":"  "}`)},
+	} {
+		if _, err := s.callTool(t.Context(), params); err == nil || fake.lastClaimReq != (core.ClaimRequest{}) {
+			t.Fatalf("invalid tool request reached coordinator: %+v, %v", fake.lastClaimReq, err)
+		}
+	}
+	got, err := s.callTool(t.Context(), operator)
+	want := core.ClaimRequest{Holder: "owner-label", TTLSeconds: 73, SessionID: "fixture",
+		InvocationMode: "scheduled", OperationID: "operator-claim-test",
+		OperatorOverride: true, OverrideReason: "inspect"}
+	if err != nil || fake.lastIssueID != "demo-1" || fake.lastClaimReq != want {
+		t.Fatalf("operator claim result=%v req=%+v err=%v", got, fake.lastClaimReq, err)
+	}
+}

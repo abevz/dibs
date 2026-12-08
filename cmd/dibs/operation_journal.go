@@ -13,11 +13,13 @@ import (
 )
 
 type claimJournalRecord struct {
-	OperationID    string `json:"operation_id"`
-	Holder         string `json:"holder,omitempty"`
-	TTLSeconds     int    `json:"ttl_seconds,omitempty"`
-	SessionID      string `json:"session_id"`
-	InvocationMode string `json:"invocation_mode,omitempty"`
+	OperatorOverride bool   `json:"operator_override,omitempty"`
+	OverrideReason   string `json:"override_reason,omitempty"`
+	OperationID      string `json:"operation_id"`
+	Holder           string `json:"holder,omitempty"`
+	TTLSeconds       int    `json:"ttl_seconds,omitempty"`
+	SessionID        string `json:"session_id"`
+	InvocationMode   string `json:"invocation_mode,omitempty"`
 }
 
 // journalClaimOperation records the complete replay fingerprint before send.
@@ -38,6 +40,7 @@ func journalClaimOperation(target string, req core.ClaimRequest) (string, string
 	payload, err := json.Marshal(claimJournalRecord{
 		OperationID: req.OperationID, Holder: req.Holder, TTLSeconds: req.TTLSeconds,
 		SessionID: req.SessionID, InvocationMode: req.InvocationMode,
+		OperatorOverride: req.OperatorOverride, OverrideReason: req.OverrideReason,
 	})
 	if err != nil {
 		return "", "", err
@@ -78,6 +81,9 @@ func readJournaledClaimOperation(target string) (claimJournalRecord, string, err
 	}
 	if record.Holder == "" || record.TTLSeconds <= 0 {
 		return claimJournalRecord{}, path, fmt.Errorf("incomplete claim operation journal: %s", path)
+	}
+	if record.OperatorOverride != (strings.TrimSpace(record.OverrideReason) != "") {
+		return claimJournalRecord{}, path, fmt.Errorf("invalid claim override in operation journal: %s", path)
 	}
 	return record, path, nil
 }

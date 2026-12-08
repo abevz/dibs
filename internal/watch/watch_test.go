@@ -385,3 +385,97 @@ func TestNextLeaseExpiry(t *testing.T) {
 		})
 	}
 }
+
+func TestDispatchSuppressionSnapshotAndViews(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		action string
+		badge  string
+	}{
+		{core.ControlPause, "PAUSED (repo)"},
+		{core.ControlStop, "STOPPED (repo)"},
+		{core.ControlAskOwner, "SUPPRESSED"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			signal := core.ControlSignal{Control: tc.action, Reason: "maintenance",
+				Ref: &core.ControlRef{ControlTarget: core.ControlTarget{Kind: "repo"}}}
+			block := &core.DispatchBlock{Code: core.DispatchBlockOperatorControl, Summary: core.FormatControlDispatchSummary(signal), Control: &signal}
+			issue := core.Issue{ID: "issue", ShortID: "demo-1", ProjectID: "project", Status: "open", Title: "Dispatch candidate", DispatchBlock: block}
+			terminal := core.Issue{ID: "terminal", ProjectID: "project", Status: "done", DispatchBlock: block}
+			fixture := &sourceFixture{projects: []core.Project{{ID: "project", Key: "demo"}}, issues: []core.Issue{issue, terminal}}
+			snapshot, err := New(fixture, "demo").Refresh(t.Context(), now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := snapshot.At(now.Add(time.Hour)).Suppressed
+			if len(rows) != 1 || rows[0].Issue.ID != issue.ID || rows[0].Code != block.Code || rows[0].Summary != block.Summary {
+				t.Fatalf("suppressed rows %+v", rows)
+			}
+			for _, rendered := range []string{Render(snapshot, nil, now, 120, 35), RenderOnce(snapshot, now)} {
+				if !strings.Contains(rendered, "DISPATCH SUPPRESSED (1)") ||
+					!strings.Contains(rendered, "demo-1  "+block.Summary+"  Dispatch candidate") {
+					t.Fatalf("missing suppression section:\n%s", rendered)
+				}
+			}
+			nav := RenderNavigation(snapshot, nil, now, 100, 20, 0)
+			if !strings.Contains(nav, " · SUPPRESSED 1") || !strings.Contains(nav, tc.badge) {
+				t.Fatalf("missing navigation suppression:\n%s", nav)
+			}
+			if compact := RenderNavigation(snapshot, nil, now, 38, 12, 0); !strings.Contains(compact, " · SUPPRESSED 1") {
+				t.Fatalf("compact navigation omitted suppression:\n%s", compact)
+			}
+			detail := RenderDetail(Detail{Issue: issue}, nil, false, 100, 20, 0)
+			if !strings.Contains(detail, "Status: open\nDispatch: blocked — "+block.Summary) {
+				t.Fatalf("missing detail suppression:\n%s", detail)
+			}
+
+			issue.DispatchBlock = nil
+			fixture.issues = []core.Issue{issue}
+			empty, err := New(fixture, "demo").Refresh(t.Context(), now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rendered := range []string{Render(empty, nil, now, 100, 28), RenderOnce(empty, now),
+				RenderNavigation(empty, nil, now, 100, 20, 0), RenderDetail(Detail{Issue: issue}, nil, false, 100, 20, 0)} {
+				if strings.Contains(rendered, "SUPPRESSED") || strings.Contains(rendered, "Dispatch: blocked") {
+					t.Fatalf("rendered empty suppression:\n%s", rendered)
+				}
+			}
+		})
+	}
+}
+
+type concurrentControlSource struct {
+	sourceFixture
+	changed bool
+}
+
+func (f *concurrentControlSource) ListIssuesWithFilters(context.Context, core.IssueListParams) ([]core.Issue, error) {
+	f.changed = true
+	return f.issues, nil
+}
+
+func (f *concurrentControlSource) RecentEvents(context.Context, int) (core.EventPage, error) {
+	if f.changed {
+		return core.EventPage{NextSince: "after-control"}, nil
+	}
+	return core.EventPage{NextSince: "before-control"}, nil
+}
+
+func (f *concurrentControlSource) WatchEvents(_ context.Context, cursor string, _, _ int) (core.EventPage, error) {
+	if f.changed && cursor == "before-control" {
+		return core.EventPage{Events: []core.Event{{EventType: "control_changed"}}, NextSince: "after-control"}, nil
+	}
+	return core.EventPage{NextSince: cursor}, nil
+}
+
+func TestControlChangeDuringRefreshStillWakesWatch(t *testing.T) {
+	service := New(&concurrentControlSource{}, "")
+	if _, err := service.Refresh(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := service.WaitForEvents(t.Context(), service.Cursor(), time.Second)
+	if err != nil || !changed {
+		t.Fatalf("watch missed change during snapshot reads: changed=%v err=%v", changed, err)
+	}
+}
