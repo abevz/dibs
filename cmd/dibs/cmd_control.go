@@ -155,7 +155,7 @@ func controlCheckoutRoot(ctx context.Context, cwd string) (string, error) {
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		switch key {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR":
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "DIBS_OPERATOR_TOKEN":
 			continue
 		}
 		cmd.Env = append(cmd.Env, entry)

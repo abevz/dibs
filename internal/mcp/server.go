@@ -367,38 +367,12 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 	case "publish_issue":
 		return s.publishIssue(ctx, params.Arguments)
 	case "claim_issue":
-		var args struct {
-			IssueID        string `json:"issue_id"`
-			Holder         string `json:"holder"`
-			Actor          string `json:"actor"`
-			TTLSeconds     int    `json:"ttl_seconds"`
-			SessionID      string `json:"session_id"`
-			InvocationMode string `json:"invocation_mode"`
-			OperationID    string `json:"operation_id"`
+		return s.claimIssue(ctx, params, false)
+	case "operator_claim_issue":
+		if !s.operatorControl {
+			return nil, fmt.Errorf("operator control requires a separate operator-only MCP instance")
 		}
-		if err := unmarshalArgs(params.Arguments, &args); err != nil {
-			return nil, err
-		}
-		if args.IssueID == "" {
-			return nil, fmt.Errorf("issue_id is required")
-		}
-		holder, err := s.resolveActor(args.Holder, args.Actor)
-		if err != nil {
-			return nil, err
-		}
-		mode, err := core.NormalizeInvocationMode(args.InvocationMode)
-		if err != nil {
-			return nil, err
-		}
-		id, err := toolOperationID(args.OperationID)
-		if err != nil {
-			return nil, err
-		}
-		claim, err := s.client.ClaimIssueWithRequest(ctx, args.IssueID, core.ClaimRequest{
-			Holder: holder, TTLSeconds: args.TTLSeconds, SessionID: args.SessionID,
-			InvocationMode: mode, OperationID: id,
-		})
-		return operationOutcome(id, claim, err)
+		return s.claimIssue(ctx, params, true)
 	case "control_pause", "control_stop", "control_resume":
 		if !s.operatorControl {
 			return nil, fmt.Errorf("operator control requires a separate operator-only MCP instance")
@@ -821,15 +795,7 @@ func (s *Server) tools() []map[string]any {
 		toolDefinition("publish_issue", "Publish a closed dibs issue result, note, and branch publicly as a GitHub comment. Requires gh >= 2.48.0 on this MCP process PATH.", objectSchema([]schemaField{
 			{name: "issue_id", fieldType: "string", description: "Closed dibs issue UUID or short ID.", required: true},
 		})),
-		toolDefinition("claim_issue", "Claim an issue and acquire a lease token.", objectSchema([]schemaField{
-			{name: "issue_id", fieldType: "string", description: "Issue UUID or short id.", required: true},
-			{name: "holder", fieldType: "string", description: "Optional holder name; falls back to actor or DIBS_ACTOR."},
-			{name: "actor", fieldType: "string", description: "Optional actor fallback for the holder field."},
-			{name: "ttl_seconds", fieldType: "integer", description: "Optional lease TTL in seconds; daemon default applies when omitted."},
-			{name: "session_id", fieldType: "string", description: "Optional non-secret caller session correlation ID."},
-			invocationModeField(),
-			operationIDField(),
-		})),
+		toolDefinition("claim_issue", "Claim an issue and acquire a lease token.", objectSchema(claimToolFields())),
 		toolDefinition("heartbeat_issue", "Extend an active lease. Exact operation_id replay returns historical expiry; use a new ID to prove current ownership.", objectSchema([]schemaField{
 			{name: "issue_id", fieldType: "string", description: "Issue UUID or short id.", required: true},
 			{name: "lease_token", fieldType: "string", description: "Current lease token.", required: true},

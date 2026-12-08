@@ -13,6 +13,7 @@ var flagHelpText = map[string]flagHelp{
 	"--global":            {"", "Target this daemon globally."},
 	"--serial":            {"", "Trusted assertion that no in-flight/background tools or subagents exist at the gate."},
 	"--operator-control":  {"", "Enroll the child in operator control for a registered checkout."},
+	"--operator-override": {"", "Override dispatch control for this claim. Requires --reason and DIBS_OPERATOR_TOKEN."},
 	"--check":             {"", "Check installed vs latest release; exits 0 current, 10 available, 1 failed."},
 	"--rollback":          {"", "Restore the previous binary set without network or database changes."},
 	"--prerelease":        {"", "Include prereleases (automatic when the installed version is a prerelease)."},

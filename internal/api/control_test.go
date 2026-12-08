@@ -108,3 +108,111 @@ func TestControlAuthorizationAndHeartbeatDelivery(t *testing.T) {
 		t.Fatalf("live clear = %+v, err = %v", status, err)
 	}
 }
+
+func TestDispatchSuppressionHTTP(t *testing.T) {
+	t.Setenv("DIBS_OPERATOR_TOKEN", "dispatch-owner-token")
+	srv, db := newTestServer(t)
+	st := storedb.NewStore(db)
+	ctx := t.Context()
+	if _, err := st.CreateProject(ctx, "dispatch", "Dispatch", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{core.ControlPause, core.ControlStop} {
+		t.Run(action, func(t *testing.T) {
+			issue, err := st.CreateIssue(ctx, "dispatch", core.CreateIssueRequest{
+				ScopeKind: "project", Title: "Dispatch candidate",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.ChangeControl(ctx, core.ControlChangeRequest{
+				ControlTarget: core.ControlTarget{Kind: "issue", ID: issue.ID},
+				Action:        action, Reason: "maintenance", Actor: "owner",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for _, endpoint := range []string{"/v1/issues/ready", "/v1/issues", "/v1/issues/" + issue.ShortID} {
+				resp, err := srv.Client().Get(srv.URL + endpoint)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if resp.StatusCode != http.StatusOK {
+					resp.Body.Close()
+					t.Fatalf("GET %s: %d", endpoint, resp.StatusCode)
+				}
+				result := decodeJSON[struct {
+					Issue  core.Issue   `json:"issue"`
+					Issues []core.Issue `json:"issues"`
+				}](t, resp)
+				if endpoint == "/v1/issues/ready" {
+					for _, row := range result.Issues {
+						if row.ID == issue.ID {
+							t.Fatalf("ready included suppressed issue %+v", row)
+						}
+					}
+					continue
+				}
+				found := false
+				for _, row := range append(result.Issues, result.Issue) {
+					if row.ID != issue.ID {
+						continue
+					}
+					found = true
+					block := row.DispatchBlock
+					if block == nil || block.Code != core.DispatchBlockOperatorControl || block.Control == nil || block.Control.Control != action {
+						t.Fatalf("GET %s: dispatch block %+v", endpoint, block)
+					}
+				}
+				if !found {
+					t.Fatalf("GET %s omitted %s", endpoint, issue.ShortID)
+				}
+			}
+
+			for _, tc := range []struct {
+				name, bearer, fields string
+				status               int
+				code                 string
+			}{
+				{"ordinary", "", "", http.StatusConflict, core.ErrControlRestricted},
+				{"missing token", "", `,"operator_override":true,"override_reason":"inspect"`, http.StatusForbidden, core.ErrForbidden},
+				{"wrong token", "wrong", `,"operator_override":true,"override_reason":"inspect"`, http.StatusForbidden, core.ErrForbidden},
+				{"reason without override", "", `,"override_reason":"inspect"`, http.StatusBadRequest, core.ErrValidationFailed},
+				{"missing reason", "dispatch-owner-token", `,"operator_override":true`, http.StatusBadRequest, core.ErrValidationFailed},
+				{"authorized", "dispatch-owner-token", `,"operator_override":true,"override_reason":"inspect"`, http.StatusOK, ""},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					path := srv.URL + "/v1/issues/" + issue.ShortID + "/claim"
+					req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(`{"holder":"worker"`+tc.fields+`}`))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if tc.bearer != "" {
+						req.Header.Set("Authorization", "Bearer "+tc.bearer)
+					}
+					resp, err := srv.Client().Do(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if resp.StatusCode != tc.status {
+						body, _ := io.ReadAll(resp.Body)
+						resp.Body.Close()
+						t.Fatalf("claim HTTP %d, want %d: %s", resp.StatusCode, tc.status, body)
+					}
+					if tc.code == "" {
+						if claim := decodeJSON[core.ClaimResponse](t, resp); claim.LeaseToken == "" {
+							t.Fatal("authorized claim returned no lease")
+						}
+						return
+					}
+					envelope := decodeJSON[struct {
+						Error core.APIError `json:"error"`
+					}](t, resp)
+					if envelope.Error.Code != tc.code ||
+						(tc.code == core.ErrControlRestricted && !strings.Contains(envelope.Error.Message, "maintenance")) {
+						t.Fatalf("claim error %+v, want %s", envelope.Error, tc.code)
+					}
+				})
+			}
+		})
+	}
+}

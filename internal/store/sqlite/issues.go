@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -256,7 +258,11 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (core.Issue, *core.Iss
 		return core.Issue{}, nil, err
 	}
 
-	return issue, lease, nil
+	populated, err = populateDispatchBlocks(ctx, db, []core.Issue{issue})
+	if err != nil {
+		return core.Issue{}, nil, err
+	}
+	return populated[0], lease, nil
 }
 
 // ListIssues returns issues matching the given filters.
@@ -370,7 +376,7 @@ func ListIssues(ctx context.Context, db *sql.DB, params core.IssueListParams) ([
 			return nil, err
 		}
 	}
-	return issues, nil
+	return populateDispatchBlocks(ctx, db, issues)
 }
 
 func issueListFilterValues(values []string, fallback string) []string {
@@ -408,9 +414,9 @@ const readyIssueEligibilityPredicate = `
 	                  AND blocker.status NOT IN ('done', 'cancelled')
 	            )`
 
-// ListReadyIssues returns issues that are actionable (not terminal), not currently leased,
-// and not blocked by an unfinished blocks dependency. tags filters to
-// issues carrying every listed tag (AND semantics).
+// ListReadyIssues returns executable, unleased issues without unfinished
+// blocking dependencies or a dispatch block. Tags filters to issues carrying
+// every listed tag (AND semantics).
 func ListReadyIssues(ctx context.Context, db *sql.DB, projectID, repoID string, tags []string) ([]core.Issue, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	args := []interface{}{now}
@@ -456,6 +462,11 @@ func ListReadyIssues(ctx context.Context, db *sql.DB, projectID, repoID string, 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate ready issues: %w", err)
 	}
+	issues, err = populateDispatchBlocks(ctx, db, issues)
+	if err != nil {
+		return nil, err
+	}
+	issues = slices.DeleteFunc(issues, func(issue core.Issue) bool { return issue.DispatchBlock != nil })
 	if issues == nil {
 		issues = []core.Issue{}
 	} else {
@@ -570,6 +581,12 @@ func activeLeaseConflict(ctx context.Context, q claimConflictQueryer, issueID, n
 }
 
 func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core.ClaimRequest) (core.ClaimResponse, error) {
+	if req.OperatorOverride != (strings.TrimSpace(req.OverrideReason) != "") {
+		return core.ClaimResponse{}, core.NewAPIError(core.ErrValidationFailed, "operator_override and a non-empty override_reason are required together")
+	}
+	if req.WorktreePath != "" && !filepath.IsAbs(req.WorktreePath) {
+		return core.ClaimResponse{}, core.NewAPIError(core.ErrValidationFailed, "worktree_path must be absolute")
+	}
 	holder := req.Holder
 	ttlSeconds := req.TTLSeconds
 	sessionID := req.SessionID
@@ -604,23 +621,25 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 	}
 
 	// Check issue exists and is open.
-	var status, issueType string
+	issue := core.Issue{ID: issueID}
 	var version int
 	var currentGeneration int64
-	err = tx.QueryRowContext(ctx, `SELECT status, issue_type, version, lease_generation FROM issues WHERE id = ?`, issueID).Scan(&status, &issueType, &version, &currentGeneration)
+	err = tx.QueryRowContext(ctx, `SELECT status, issue_type, version, lease_generation,
+		COALESCE(repository_id, ''), COALESCE(worktree_id, '') FROM issues WHERE id = ?`, issueID).
+		Scan(&issue.Status, &issue.IssueType, &version, &currentGeneration, &issue.RepositoryID, &issue.WorktreeID)
 	if err == sql.ErrNoRows {
 		return core.ClaimResponse{}, core.NewAPIError(core.ErrNotFound, "issue not found: "+issueID)
 	}
 	if err != nil {
 		return core.ClaimResponse{}, fmt.Errorf("select issue: %w", err)
 	}
-	if issueType == "epic" {
+	if issue.IssueType == "epic" {
 		return core.ClaimResponse{}, core.NewAPIError(core.ErrValidationFailed,
 			"epics cannot be claimed; claim their child issues instead")
 	}
-	if status != "open" && status != "in_progress" {
+	if issue.Status != "open" && issue.Status != "in_progress" {
 		return core.ClaimResponse{}, core.NewAPIError(core.ErrConflict,
-			"issue cannot be claimed from status: "+status)
+			"issue cannot be claimed from status: "+issue.Status)
 	}
 
 	now := time.Now().UTC()
@@ -649,6 +668,14 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 	if eligible != 1 {
 		return core.ClaimResponse{}, core.NewAPIError(core.ErrIssueNotReady,
 			"issue is not ready: unfinished blocks dependency")
+	}
+
+	actual, err := lookupControlWorktree(ctx, tx, req.WorktreePath)
+	if err != nil {
+		return core.ClaimResponse{}, err
+	}
+	if err := checkDispatchEligibility(ctx, tx, issue, actual, req.OperatorOverride); err != nil {
+		return core.ClaimResponse{}, err
 	}
 
 	// A row that did not pass the active-lease query is an expired attempt.
@@ -726,6 +753,10 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 		"expires_at":       expiresAt,
 		"session_id":       sessionID,
 		"invocation_mode":  invocationMode,
+	}
+	if req.OperatorOverride {
+		payload["operator_override"] = true
+		payload["override_reason"] = req.OverrideReason
 	}
 	if err := insertEvent(ctx, tx, issueID, holder, "issue_claimed", payload, nowStr); err != nil {
 		return core.ClaimResponse{}, err
@@ -2014,6 +2045,10 @@ func terminalEventPayload(fromStatus, resolution, externalKey string) map[string
 }
 
 func insertEvent(ctx context.Context, tx *sql.Tx, issueID, actor, eventType string, payload map[string]any, now string) error {
+	return insertEventWithIssue(ctx, tx, sql.NullString{String: issueID, Valid: true}, actor, eventType, payload, now)
+}
+
+func insertEventWithIssue(ctx context.Context, tx *sql.Tx, issueID sql.NullString, actor, eventType string, payload map[string]any, now string) error {
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("marshal %s payload: %w", eventType, err)

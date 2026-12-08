@@ -243,13 +243,14 @@ func TestControlPauseAndStopLifecycle(t *testing.T) {
 		t.Fatalf("missing generated stop handoff: %v", notes)
 	}
 
-	// Dispatch eligibility is unchanged. A replacement generation can claim
-	// even before the remaining worktree control is cleared.
-	replacement, err := s.ClaimIssue(ctx, issue.ID, "replacement", 3600)
+	replacementRequest := core.ClaimRequest{Holder: "replacement", TTLSeconds: 3600, WorktreePath: sibling.AbsolutePath}
+	_, err = s.ClaimIssueWithOperation(ctx, issue.ID, replacementRequest)
+	requireCoordinationErrorCode(t, err, core.ErrControlRestricted)
+	applyControl(t, s, "worktree", sibling.ID, core.ControlResume)
+	replacement, err := s.ClaimIssueWithOperation(ctx, issue.ID, replacementRequest)
 	if err != nil || replacement.LeaseGeneration <= claim.LeaseGeneration {
 		t.Fatalf("replacement claim = generation %d, err = %v", replacement.LeaseGeneration, err)
 	}
-	applyControl(t, s, "worktree", sibling.ID, core.ControlResume)
 	_, err = s.ControlStatus(ctx, req, false)
 	requireCoordinationErrorCode(t, err, core.ErrControlStopped)
 }
@@ -302,6 +303,7 @@ func TestControlRejectsExpiredOrForceReleasedAcknowledgement(t *testing.T) {
 			}
 			_, err := s.AcknowledgeControl(ctx, core.ControlAckRequest{ControlStatusRequest: req, Revision: stop.Revision, Quiescent: true})
 			requireCoordinationErrorCode(t, err, core.ErrLeaseExpired)
+			applyControl(t, s, "issue", issue.ID, core.ControlResume)
 			if _, err := s.ClaimIssue(ctx, issue.ID, "replacement", 3600); err != nil {
 				t.Fatal(err)
 			}

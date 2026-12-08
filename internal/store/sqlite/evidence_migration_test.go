@@ -50,13 +50,19 @@ func TestEvidenceMigrationPreservesLegacyDataAndRejectsOldBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// These SQL inserts only seed the isolated prior-schema fixture; current
-	// GetIssue now requires migration 12, just as production startup does.
+	// Seed the prior schema directly. The current issue read and claim
+	// paths expect the same migrations required by daemon startup.
 	const timestamp = "2026-11-01T00:00:00Z"
 	if _, err = db.Exec(`INSERT INTO notes(id,issue_id,author,body,created_at) VALUES('legacy-note',?,'owner','HANDOFF: existing work',?)`, issue.ID, timestamp); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ClaimIssue(ctx, db, issue.ID, "legacy-owner", 900); err != nil {
+	if _, err = db.ExecContext(ctx, `UPDATE issues SET status='in_progress', version=version+1,
+		lease_generation=1, claimed_at=?, updated_at=? WHERE id=?`, timestamp, timestamp, issue.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, `INSERT INTO leases(issue_id,holder,lease_token,expires_at,
+		attempt_id,lease_generation,created_at,updated_at)
+		VALUES(?,'legacy-owner','legacy-token','2026-11-01T00:15:00Z','legacy-attempt',1,?,?)`, issue.ID, timestamp, timestamp); err != nil {
 		t.Fatal(err)
 	}
 	before := legacyTableSnapshot(t, db, nil)

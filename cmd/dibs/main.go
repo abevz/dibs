@@ -279,7 +279,7 @@ func mapExitCode(code string) int {
 		return 4
 	case core.ErrConflict:
 		return 2
-	case core.ErrIssueNotReady:
+	case core.ErrIssueNotReady, core.ErrControlRestricted:
 		return 7
 	case core.ErrDependencyCycle:
 		return 6
@@ -478,6 +478,9 @@ func printIssueDetailed(i core.Issue, l *core.IssueLease) {
 	fmt.Printf("ID:         %s\n", i.ID)
 	fmt.Printf("Short ID:   %s\n", i.ShortID)
 	fmt.Printf("Status:     %s %s\n", statusSymbol(i.Status), i.Status)
+	if i.DispatchBlock != nil {
+		fmt.Printf("Dispatch:    blocked — %s\n", i.DispatchBlock.Summary)
+	}
 	fmt.Printf("Type:       %s\n", i.IssueType)
 	fmt.Printf("Title:      %s\n", i.Title)
 	if i.ExternalKey != "" {
@@ -513,6 +516,9 @@ func printIssueFull(i core.Issue, l *core.IssueLease, events []core.Event, notes
 	fmt.Printf("ID:            %s\n", i.ID)
 	fmt.Printf("Short ID:      %s\n", i.ShortID)
 	fmt.Printf("Status:        %s %s\n", statusSymbol(i.Status), i.Status)
+	if i.DispatchBlock != nil {
+		fmt.Printf("Dispatch:       blocked — %s\n", i.DispatchBlock.Summary)
+	}
 	fmt.Printf("Type:          %s\n", i.IssueType)
 	fmt.Printf("Title:         %s\n", i.Title)
 	if i.ExternalKey != "" {

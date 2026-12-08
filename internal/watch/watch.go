@@ -34,6 +34,12 @@ type BlockedIssue struct {
 	BlockedBy []string   `json:"blocked_by"`
 }
 
+type SuppressedIssue struct {
+	Issue   core.Issue `json:"issue"`
+	Code    string     `json:"code"`
+	Summary string     `json:"summary"`
+}
+
 type ProjectSummary struct {
 	Key string `json:"key"`
 	report.ProjectStats
@@ -51,6 +57,7 @@ type Detail struct {
 }
 
 type Snapshot struct {
+	Suppressed []SuppressedIssue `json:"suppressed"`
 	Projects   []ProjectSummary  `json:"projects"`
 	Stale      []StaleIssue      `json:"stale"`
 	Issues     []core.Issue      `json:"issues"`
@@ -78,6 +85,34 @@ func New(source Source, project string) *Service {
 // Refresh reads a new snapshot and advances the event cursor only after every
 // API call succeeds. A failed refresh leaves the last complete view intact.
 func (s *Service) Refresh(ctx context.Context, now time.Time) (Snapshot, error) {
+	// Capture the cursor before reading issue state so a control change
+	// concurrent with those reads can still wake the next refresh.
+	cursor := s.cursor
+	var newEvents []core.Event
+	catchingUp := false
+	for pageNumber := 0; pageNumber < maxEventPages; pageNumber++ {
+		var page core.EventPage
+		var err error
+		if cursor == "" {
+			page, err = s.source.RecentEvents(ctx, eventPageSize)
+		} else {
+			page, err = s.source.WatchEvents(ctx, cursor, eventPageSize, 0)
+		}
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("list recent events: %w", err)
+		}
+		newEvents = append(newEvents, page.Events...)
+		if page.NextSince != "" {
+			cursor = page.NextSince
+		}
+		if len(page.Events) < eventPageSize || s.cursor == "" {
+			break
+		}
+		if pageNumber == maxEventPages-1 {
+			catchingUp = true
+		}
+	}
+
 	issues, err := s.source.ListIssuesWithFilters(ctx, core.IssueListParams{})
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("list issues: %w", err)
@@ -131,6 +166,7 @@ func (s *Service) Refresh(ctx context.Context, now time.Time) (Snapshot, error) 
 
 	snapshot := Snapshot{
 		Project:    s.project,
+		Suppressed: []SuppressedIssue{},
 		Projects:   summaries,
 		Stale:      []StaleIssue{},
 		Issues:     []core.Issue{},
@@ -140,6 +176,7 @@ func (s *Service) Refresh(ctx context.Context, now time.Time) (Snapshot, error) 
 		Events:     []core.Event{},
 		IssueNames: names,
 		UpdatedAt:  now,
+		CatchingUp: catchingUp,
 	}
 	for _, issue := range ready {
 		if projectID == "" || issue.ProjectID == projectID {
@@ -154,6 +191,11 @@ func (s *Service) Refresh(ctx context.Context, now time.Time) (Snapshot, error) 
 			continue
 		}
 		snapshot.Issues = append(snapshot.Issues, issue)
+		if block := issue.DispatchBlock; block != nil {
+			snapshot.Suppressed = append(snapshot.Suppressed, SuppressedIssue{
+				Issue: issue, Code: block.Code, Summary: block.Summary,
+			})
+		}
 		if stale, ok := staleIssue(issue, now); ok {
 			snapshot.Stale = append(snapshot.Stale, stale)
 		}
@@ -175,38 +217,17 @@ func (s *Service) Refresh(ctx context.Context, now time.Time) (Snapshot, error) 
 		}
 	}
 
-	cursor := s.cursor
 	events := append([]core.Event(nil), s.events...)
-	for pageNumber := 0; pageNumber < maxEventPages; pageNumber++ {
-		var page core.EventPage
-		if cursor == "" {
-			page, err = s.source.RecentEvents(ctx, eventPageSize)
-		} else {
-			page, err = s.source.WatchEvents(ctx, cursor, eventPageSize, 0)
-		}
-		if err != nil {
-			return Snapshot{}, fmt.Errorf("list recent events: %w", err)
-		}
-		for _, event := range page.Events {
-			if projectID != "" {
-				issue, ok := byID[event.IssueID]
-				if !ok || issue.ProjectID != projectID {
-					continue
-				}
-			}
-			events = append(events, event)
-			if len(events) > maxRecent {
-				events = events[len(events)-maxRecent:]
+	for _, event := range newEvents {
+		if projectID != "" {
+			issue, ok := byID[event.IssueID]
+			if !ok || issue.ProjectID != projectID {
+				continue
 			}
 		}
-		if page.NextSince != "" {
-			cursor = page.NextSince
-		}
-		if len(page.Events) < eventPageSize || s.cursor == "" {
-			break
-		}
-		if pageNumber == maxEventPages-1 {
-			snapshot.CatchingUp = true
+		events = append(events, event)
+		if len(events) > maxRecent {
+			events = events[len(events)-maxRecent:]
 		}
 	}
 	s.cursor = cursor

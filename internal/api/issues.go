@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/abevz/dibs/internal/config"
@@ -188,14 +189,22 @@ func parseListPage(raw, name string, max int) (int, error) {
 
 func handleClaimIssue(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		var req core.ClaimRequest
+		decodeErr := json.NewDecoder(r.Body).Decode(&req)
+		if decodeErr == nil && req.OperatorOverride && !checkOperatorToken(w, r) {
+			return
+		}
+
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
 			return
 		}
-
-		var req core.ClaimRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if decodeErr != nil {
 			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+			return
+		}
+		if req.OperatorOverride != (strings.TrimSpace(req.OverrideReason) != "") {
+			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "operator_override and a non-empty override_reason are required together")
 			return
 		}
 
@@ -228,8 +237,8 @@ func handleClaimIssue(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 				case core.ErrLeaseHeld:
 					writeAPIError(w, http.StatusConflict, apiErr)
 					return
-				case core.ErrIssueNotReady:
-					writeError(w, http.StatusConflict, core.ErrIssueNotReady, apiErr.Message)
+				case core.ErrIssueNotReady, core.ErrControlRestricted:
+					writeError(w, http.StatusConflict, apiErr.Code, apiErr.Message)
 					return
 				case core.ErrNotFound:
 					writeError(w, http.StatusNotFound, core.ErrNotFound, apiErr.Message)

@@ -36,6 +36,30 @@ type ControlSignal struct {
 	Ref     *ControlRef `json:"control_ref,omitempty"`
 }
 
+const DispatchBlockOperatorControl = "operator_control"
+
+type DispatchBlock struct {
+	Code    string         `json:"code"`
+	Summary string         `json:"summary"`
+	Control *ControlSignal `json:"control,omitempty"`
+}
+
+func FormatControlDispatchSummary(sig ControlSignal) string {
+	var summary string
+	switch sig.Control {
+	case ControlPause:
+		summary = "paused by operator"
+	case ControlStop:
+		summary = "stopped by operator"
+	case ControlAskOwner:
+		summary = "owner attention requested by operator"
+	}
+	if sig.Ref != nil {
+		return fmt.Sprintf("%s (%s, %s)", summary, sig.Ref.Kind, sig.Reason)
+	}
+	return summary
+}
+
 type ControlChangeRequest struct {
 	ControlTarget
 	Action      string `json:"action"`

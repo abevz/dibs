@@ -17,7 +17,7 @@ import (
 	"github.com/abevz/dibs/internal/operatorcontrol"
 )
 
-const issueRunUsage = "Usage: dibs issue run <issue-id> [--actor <name>] [--ttl <seconds>] [--require-complete] [--operator-control] [--close-resolution done|cancelled] [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note <text>] [--invocation-mode interactive|scheduled|unknown] [--publish] -- <command> [args...]\n" + lifecycleHint +
+const issueRunUsage = "Usage: dibs issue run <issue-id> [--actor <name>] [--ttl <seconds>] [--require-complete] [--operator-control] [--operator-override --reason <text>] [--close-resolution done|cancelled] [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note <text>] [--invocation-mode interactive|scheduled|unknown] [--publish] -- <command> [args...]\n" + lifecycleHint +
 	"\nOwns claim -> heartbeat -> close/handoff around a single subprocess; the child receives the lease token in its environment, never in argv. On exit 0, closes with --close-resolution (default done). On any other exit, Ctrl-C, or missing explicit completion, records recovery context and retains the lease until its TTL; deliberate handoff remains an explicit action. On confirmed lease ownership loss (heartbeat rejected with lease_expired, or the lease window closing without proof), the child is terminated and the CLI exits non-zero with lease_expired without sending a close request."
 
 // runIssueRun claims issueID, execs the given command with the lease
@@ -61,6 +61,8 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	requireComplete := false
 	publish := false
 	controlEnabled := false
+	operatorOverride := false
+	overrideReason := ""
 
 	for i := 1; i < len(flagArgs); i++ {
 		switch flagArgs[i] {
@@ -108,6 +110,13 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 			requireComplete = true
 		case "--operator-control":
 			controlEnabled = true
+		case "--operator-override":
+			operatorOverride = true
+		case "--reason":
+			if i+1 < len(flagArgs) {
+				overrideReason = flagArgs[i+1]
+				i++
+			}
 		case "--publish":
 			publish = true
 		default:
@@ -120,9 +129,12 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	if ttl <= 0 {
 		return usageErr(issueRunUsage, "--ttl must be positive")
 	}
+	operatorToken, err := claimOperatorToken(operatorOverride, overrideReason)
+	if err != nil {
+		return err
+	}
 	completionDir := ""
 	completionFile := ""
-	var err error
 	if requireComplete {
 		completionDir, err = os.MkdirTemp("", "dibs-run-*")
 		if err != nil {
@@ -150,14 +162,13 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 
 	var gate operatorcontrol.Gate
 	var controlReq core.ControlStatusRequest
+	cwd, checkoutErr := os.Getwd()
+	if checkoutErr == nil {
+		controlReq.WorktreePath, checkoutErr = controlCheckoutRoot(ctx, cwd)
+	}
 	if controlEnabled {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		controlReq.WorktreePath, err = controlCheckoutRoot(ctx, cwd)
-		if err != nil {
-			return err
+		if checkoutErr != nil {
+			return checkoutErr
 		}
 		if controlReq.WorktreePath == "" {
 			return argumentError("--operator-control requires a registered Git checkout")
@@ -174,7 +185,16 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	if host, hostErr := os.Hostname(); hostErr == nil {
 		sessionID = fmt.Sprintf("dibs-run:v1:%s:%d", host, os.Getpid())
 	}
-	claim, err := c.ClaimIssueWithSessionAndMode(ctx, issueID, holder, ttl, sessionID, invocationMode)
+	if operatorOverride {
+		c.SetOperatorToken(operatorToken)
+	}
+	claim, err := c.ClaimIssueWithRequest(ctx, issueID, core.ClaimRequest{
+		Holder: holder, TTLSeconds: ttl, SessionID: sessionID, InvocationMode: invocationMode,
+		WorktreePath: controlReq.WorktreePath, OperatorOverride: operatorOverride, OverrideReason: overrideReason,
+	})
+	if operatorOverride {
+		c.SetOperatorToken("")
+	}
 	if err != nil {
 		return err
 	}
