@@ -138,6 +138,16 @@ func (s *Server) operatorResetAttempts(ctx context.Context, params toolCallParam
 	return operationOutcome(id, out, err)
 }
 
+func isOperatorTool(name string) bool {
+	switch name {
+	case "operator_claim_issue", "operator_reset_attempts", "control_pause", "control_stop", "control_resume",
+		"operator_close_issue", "operator_reopen_issue", "operator_release_issue":
+		return true
+	default:
+		return false
+	}
+}
+
 func operatorControlTools() []map[string]any {
 	common := []schemaField{
 		{name: "target_kind", fieldType: "string", description: "issue, repo, worktree, or global.", required: true},
@@ -160,5 +170,25 @@ func operatorControlTools() []map[string]any {
 		toolDefinition("control_pause", "Pause covered tool calls while the lease renews. Operator only.", objectSchema(restrict)),
 		toolDefinition("control_stop", "Block new tool calls and request a safe handoff. Operator only.", objectSchema(restrict)),
 		toolDefinition("control_resume", "Clear the restriction at this target. Operator only.", objectSchema(common)),
+		toolDefinition("operator_close_issue", "Explicit local operator closure for unclaimable or administratively managed work; it never accepts a lease token.", objectSchema([]schemaField{
+			{name: "issue_id", fieldType: "string", description: "Issue UUID or short id.", required: true},
+			{name: "resolution", fieldType: "string", description: "Resolution: done or cancelled.", required: true},
+			{name: "expected_version", fieldType: "integer", description: "Current issue version.", required: true},
+			{name: "reason", fieldType: "string", description: "Why an operator is closing the work.", required: true},
+			{name: "actor", fieldType: "string", description: "Optional operator identity; falls back to DIBS_ACTOR."},
+			invocationModeField(),
+		})),
+		toolDefinition("operator_reopen_issue", "Explicit local operator reopen for terminal work; it never accepts a lease token.", objectSchema([]schemaField{
+			{name: "issue_id", fieldType: "string", description: "Issue UUID or short id.", required: true},
+			{name: "expected_version", fieldType: "integer", description: "Current issue version.", required: true},
+			{name: "reason", fieldType: "string", description: "Why the terminal work is reopening.", required: true},
+			{name: "actor", fieldType: "string", description: "Optional operator identity; falls back to DIBS_ACTOR."},
+		})),
+		toolDefinition("operator_release_issue", "Explicit local operator recovery for a stuck in_progress issue whose lease token was lost before its TTL expired; force-clears the lease and returns the issue to open without closing it. Never accepts a lease token.", objectSchema([]schemaField{
+			{name: "issue_id", fieldType: "string", description: "Issue UUID or short id.", required: true},
+			{name: "expected_version", fieldType: "integer", description: "Current issue version.", required: true},
+			{name: "reason", fieldType: "string", description: "Why the lease is being force-cleared.", required: true},
+			{name: "actor", fieldType: "string", description: "Optional operator identity; falls back to DIBS_ACTOR."},
+		})),
 	}
 }

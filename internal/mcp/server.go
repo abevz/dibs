@@ -35,6 +35,14 @@ type CoordinatorClient interface {
 	ListRepos(ctx context.Context, project string) ([]core.Repository, error)
 	ListWorktrees(ctx context.Context, repo string) ([]core.Worktree, error)
 	ListIssuesWithFilters(ctx context.Context, params core.IssueListParams) ([]core.Issue, error)
+	AddDependency(ctx context.Context, issueID string, req core.AddDependencyRequest) error
+	RemoveDependency(ctx context.Context, issueID string, req core.RemoveDependencyRequest) error
+	ListArtifactRoots(ctx context.Context, repo string) ([]core.ArtifactRoot, error)
+	ListArtifacts(ctx context.Context, repo string) ([]core.Artifact, error)
+	CreateArtifact(ctx context.Context, req core.CreateArtifactRequest) (core.Artifact, error)
+	ListIssueLinks(ctx context.Context, issueID string) ([]core.ArtifactRef, error)
+	LinkArtifact(ctx context.Context, issueID string, req core.LinkArtifactRequest) error
+	UnlinkArtifact(ctx context.Context, issueID string, req core.UnlinkArtifactRequest) error
 	GetIssue(ctx context.Context, issueID string) (core.Issue, *core.IssueLease, error)
 	ListReadyIssues(ctx context.Context, project, repo string, tags []string) ([]core.Issue, error)
 	CreateIssue(ctx context.Context, req core.CreateIssueRequest) (core.Issue, error)
@@ -243,6 +251,9 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			}
 		}
 	}
+	if !s.operatorControl && isOperatorTool(params.Name) {
+		return nil, &client.ClientError{Code: core.ErrForbidden, Message: "operator tools require a separate operator-only MCP instance"}
+	}
 	switch params.Name {
 	case "health":
 		return s.client.Health(ctx)
@@ -330,10 +341,13 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 	case "list_issues":
 		var args struct {
 			Project     string   `json:"project"`
+			Projects    []string `json:"projects"`
 			Repo        string   `json:"repo"`
 			Worktree    string   `json:"worktree"`
 			Status      string   `json:"status"`
+			Statuses    []string `json:"statuses"`
 			IssueType   string   `json:"issue_type"`
+			IssueTypes  []string `json:"issue_types"`
 			Assignee    string   `json:"assignee"`
 			ExternalKey string   `json:"external_key"`
 			Tags        []string `json:"tags"`
@@ -350,8 +364,9 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			args.Limit = 50
 		}
 		issues, err := s.client.ListIssuesWithFilters(ctx, core.IssueListParams{
-			Project: args.Project, Repo: args.Repo, Worktree: args.Worktree,
-			Status: args.Status, IssueType: args.IssueType, Assignee: args.Assignee,
+			Project: args.Project, Projects: args.Projects, Repo: args.Repo, Worktree: args.Worktree,
+			Status: args.Status, Statuses: args.Statuses, IssueType: args.IssueType, IssueTypes: args.IssueTypes,
+			Assignee:    args.Assignee,
 			ExternalKey: args.ExternalKey, Tags: args.Tags, Limit: args.Limit, Offset: args.Offset,
 		})
 		return map[string]any{"issues": issues, "limit": args.Limit, "offset": args.Offset}, err
@@ -382,19 +397,10 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 	case "claim_issue":
 		return s.claimIssue(ctx, params, false)
 	case "operator_claim_issue":
-		if !s.operatorControl {
-			return nil, fmt.Errorf("operator control requires a separate operator-only MCP instance")
-		}
 		return s.claimIssue(ctx, params, true)
 	case "operator_reset_attempts":
-		if !s.operatorControl {
-			return nil, fmt.Errorf("operator control requires a separate operator-only MCP instance")
-		}
 		return s.operatorResetAttempts(ctx, params)
 	case "control_pause", "control_stop", "control_resume":
-		if !s.operatorControl {
-			return nil, fmt.Errorf("operator control requires a separate operator-only MCP instance")
-		}
 		return s.changeControl(ctx, params)
 
 	case "heartbeat_issue":
@@ -793,7 +799,7 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			Reason:          args.Reason,
 		})
 	default:
-		return nil, fmt.Errorf("unknown tool: %s", params.Name)
+		return s.callWorkflowTool(ctx, params)
 	}
 }
 
@@ -812,10 +818,13 @@ func (s *Server) tools() []map[string]any {
 		})),
 		toolDefinition("list_issues", "List up to 100 issues with filters and pagination.", objectSchema([]schemaField{
 			{name: "project", fieldType: "string", description: "Project key or ID."},
+			{name: "projects", fieldType: "array", itemType: "string", description: "Project keys or IDs (OR). Overrides project when nonempty."},
 			{name: "repo", fieldType: "string", description: "Repository name or ID."},
 			{name: "worktree", fieldType: "string", description: "Worktree path or ID."},
 			{name: "status", fieldType: "string", description: "Issue status."},
+			{name: "statuses", fieldType: "array", itemType: "string", description: "Issue statuses (OR). Overrides status when nonempty."},
 			{name: "issue_type", fieldType: "string", description: "Issue type."},
+			{name: "issue_types", fieldType: "array", itemType: "string", description: "Issue types (OR). Overrides issue_type when nonempty."},
 			{name: "assignee", fieldType: "string", description: "Exact assignee."},
 			{name: "external_key", fieldType: "string", description: "Exact external key."},
 			{name: "tags", fieldType: "array", itemType: "string", description: "Required tags (AND)."},
@@ -938,27 +947,8 @@ func (s *Server) tools() []map[string]any {
 			invocationModeField(),
 			operationIDField(),
 		})),
-		toolDefinition("operator_close_issue", "Explicit local operator closure for unclaimable or administratively managed work; it never accepts a lease token.", objectSchema([]schemaField{
-			{name: "issue_id", fieldType: "string", description: "Issue UUID or short id.", required: true},
-			{name: "resolution", fieldType: "string", description: "Resolution: done or cancelled.", required: true},
-			{name: "expected_version", fieldType: "integer", description: "Current issue version.", required: true},
-			{name: "reason", fieldType: "string", description: "Why an operator is closing the work.", required: true},
-			{name: "actor", fieldType: "string", description: "Optional operator identity; falls back to DIBS_ACTOR."},
-			invocationModeField(),
-		})),
-		toolDefinition("operator_reopen_issue", "Explicit local operator reopen for terminal work; it never accepts a lease token.", objectSchema([]schemaField{
-			{name: "issue_id", fieldType: "string", description: "Issue UUID or short id.", required: true},
-			{name: "expected_version", fieldType: "integer", description: "Current issue version.", required: true},
-			{name: "reason", fieldType: "string", description: "Why the terminal work is reopening.", required: true},
-			{name: "actor", fieldType: "string", description: "Optional operator identity; falls back to DIBS_ACTOR."},
-		})),
-		toolDefinition("operator_release_issue", "Explicit local operator recovery for a stuck in_progress issue whose lease token was lost before its TTL expired; force-clears the lease and returns the issue to open without closing it. Never accepts a lease token.", objectSchema([]schemaField{
-			{name: "issue_id", fieldType: "string", description: "Issue UUID or short id.", required: true},
-			{name: "expected_version", fieldType: "integer", description: "Current issue version.", required: true},
-			{name: "reason", fieldType: "string", description: "Why the lease is being force-cleared.", required: true},
-			{name: "actor", fieldType: "string", description: "Optional operator identity; falls back to DIBS_ACTOR."},
-		})),
 	}
+	tools = append(tools, s.workflowTools()...)
 	if s.operatorControl {
 		tools = append(tools, operatorControlTools()...)
 	}
@@ -1006,7 +996,8 @@ func toolReturnsUntrustedText(name string) bool {
 		"close_issue", "claim_issue", "operator_claim_issue", "handoff_issue",
 		"add_note", "list_notes", "list_issue_events", "import_issue", "publish_issue",
 		"operator_reset_attempts", "operator_close_issue", "operator_reopen_issue", "operator_release_issue",
-		"list_projects", "list_repositories", "list_worktrees":
+		"list_projects", "list_repositories", "list_worktrees",
+		"list_artifact_roots", "list_artifacts", "create_artifact", "list_issue_links":
 		return true
 	default:
 		return false
@@ -1114,10 +1105,11 @@ func asClientError(err error, target **client.ClientError) bool {
 }
 
 type schemaField struct {
-	name        string
-	fieldType   string
-	description string
-	required    bool
+	name         string
+	fieldType    string
+	description  string
+	defaultValue string
+	required     bool
 	// itemType is set for fieldType "array" to describe its element type.
 	itemType string
 	enum     []string
@@ -1155,6 +1147,9 @@ func objectSchema(fields []schemaField) map[string]any {
 		}
 		if len(field.enum) > 0 {
 			prop["enum"] = field.enum
+		}
+		if field.defaultValue != "" {
+			prop["default"] = field.defaultValue
 		}
 		props[field.name] = prop
 		if field.required {

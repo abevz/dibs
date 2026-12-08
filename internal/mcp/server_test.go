@@ -14,6 +14,14 @@ type fakeClient struct {
 	projectsResp           []core.Project
 	reposResp              []core.Repository
 	worktreesResp          []core.Worktree
+	artifactRootsResp      []core.ArtifactRoot
+	artifactsResp          []core.Artifact
+	issueLinksResp         []core.ArtifactRef
+	lastDependencyReq      core.AddDependencyRequest
+	lastDependencyRemoval  core.RemoveDependencyRequest
+	lastArtifactReq        core.CreateArtifactRequest
+	lastLinkReq            core.LinkArtifactRequest
+	lastUnlinkReq          core.UnlinkArtifactRequest
 	issuesResp             []core.Issue
 	healthResp             core.Health
 	getIssueResp           core.Issue
@@ -71,6 +79,36 @@ func (f *fakeClient) ListWorktrees(context.Context, string) ([]core.Worktree, er
 func (f *fakeClient) ListIssuesWithFilters(context.Context, core.IssueListParams) ([]core.Issue, error) {
 	return f.issuesResp, nil
 }
+func (f *fakeClient) AddDependency(_ context.Context, issueID string, req core.AddDependencyRequest) error {
+	f.lastIssueID, f.lastDependencyReq = issueID, req
+	return nil
+}
+func (f *fakeClient) RemoveDependency(_ context.Context, issueID string, req core.RemoveDependencyRequest) error {
+	f.lastIssueID, f.lastDependencyRemoval = issueID, req
+	return nil
+}
+func (f *fakeClient) ListArtifactRoots(context.Context, string) ([]core.ArtifactRoot, error) {
+	return f.artifactRootsResp, nil
+}
+func (f *fakeClient) ListArtifacts(context.Context, string) ([]core.Artifact, error) {
+	return f.artifactsResp, nil
+}
+func (f *fakeClient) CreateArtifact(_ context.Context, req core.CreateArtifactRequest) (core.Artifact, error) {
+	f.lastArtifactReq = req
+	return core.Artifact{Title: req.Title, RelativePath: req.RelativePath}, nil
+}
+func (f *fakeClient) ListIssueLinks(context.Context, string) ([]core.ArtifactRef, error) {
+	return f.issueLinksResp, nil
+}
+func (f *fakeClient) LinkArtifact(_ context.Context, issueID string, req core.LinkArtifactRequest) error {
+	f.lastIssueID, f.lastLinkReq = issueID, req
+	return nil
+}
+func (f *fakeClient) UnlinkArtifact(_ context.Context, issueID string, req core.UnlinkArtifactRequest) error {
+	f.lastIssueID, f.lastUnlinkReq = issueID, req
+	return nil
+}
+
 func (f *fakeClient) GetIssue(context.Context, string) (core.Issue, *core.IssueLease, error) {
 	return f.getIssueResp, f.getLeaseResp, nil
 }
@@ -380,6 +418,7 @@ func TestOperatorToolsUseExplicitTokenlessRequests(t *testing.T) {
 		operatorReleaseResp: core.Issue{Status: "open"},
 	}
 	s := NewServer(fake, "operator", "0055")
+	s.EnableOperatorControl()
 
 	for _, test := range []struct {
 		name string
