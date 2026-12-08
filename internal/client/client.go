@@ -216,7 +216,7 @@ func (c *Client) CreateArtifactRoot(ctx context.Context, req core.CreateArtifact
 func (c *Client) ListArtifactRoots(ctx context.Context, repo string) ([]core.ArtifactRoot, error) {
 	path := "/v1/artifact-roots"
 	if repo != "" {
-		path += "?repo=" + repo
+		path += "?repo=" + url.QueryEscape(repo)
 	}
 
 	var result struct {
@@ -243,7 +243,7 @@ func (c *Client) CreateArtifact(ctx context.Context, req core.CreateArtifactRequ
 func (c *Client) ListArtifacts(ctx context.Context, repo string) ([]core.Artifact, error) {
 	path := "/v1/artifacts"
 	if repo != "" {
-		path += "?repo=" + repo
+		path += "?repo=" + url.QueryEscape(repo)
 	}
 
 	var result struct {

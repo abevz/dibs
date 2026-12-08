@@ -28,7 +28,9 @@ func claimFromMCPResult(t *testing.T, result map[string]any) claimToolResult {
 }
 
 func TestInvocationModeToolSchemas(t *testing.T) {
-	resp := NewServer(&fakeClient{}, "test", "test").handleRequest(context.Background(), rpcRequest{
+	s := NewServer(&fakeClient{}, "test", "test")
+	s.EnableOperatorControl()
+	resp := s.handleRequest(context.Background(), rpcRequest{
 		JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/list",
 	})
 	tools := resp.Result.(map[string]any)["tools"].([]map[string]any)
@@ -170,6 +172,7 @@ func TestInvocationModeMCPAuditEvents(t *testing.T) {
 	}, false)
 	modeEvent(defaultIssue.ShortID, "issue_closed", "unknown")
 
+	s.EnableOperatorControl()
 	operatorIssue, err := c.CreateIssue(ctx, core.CreateIssueRequest{Project: "afc", ScopeKind: "project", Title: "operator mode", Actor: "test"})
 	if err != nil {
 		t.Fatal(err)

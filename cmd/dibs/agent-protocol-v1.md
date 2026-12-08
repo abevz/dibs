@@ -15,16 +15,21 @@ names or UUIDs; `--json` registration output exposes a top-level `id`.
 `dibs issue list`
 supports `--limit` (up to 1000) and `--offset` after filtering.
 
-MCP read-only discovery provides `list_projects`, `list_repositories`,
-`list_worktrees`, `list_issues`, and `list_ready_issues`. The issue tools default
-to 50 results and cap each page at 100; ready results include `project_key`.
-`create_issue` and `update_issue` require an explicit `actor` when
-`DIBS_ACTOR` is unset. CLI-only paths remain available for
-`project add`, `repo add`, `worktree register|unregister|prune`,
-`artifact-root add|list`, `artifact register|list`,
-`issue dependency add|remove`, `issue link|unlink`, `issue cancel`,
-`stats`, `export jsonl`, `init`, and `doctor`. Prefix these with `dibs` and
-inspect each leaf with `--help` first.
+MCP discovery includes `list_projects`, `list_repositories`, `list_worktrees`,
+`list_issues`, `list_ready_issues`, `list_artifact_roots`, `list_artifacts`,
+and `list_issue_links`. Issue lists default to 50 results and cap each page
+at 100. Ready results include `project_key`. Agents can create or import
+issues, add or remove dependencies, and register, link, or unlink artifacts
+over MCP. `create_issue`, `update_issue`, and `add_dependency` require
+an explicit `actor` when `DIBS_ACTOR` is unset.
+
+Operator recovery and control tools require a separate authenticated
+`dibs-mcp --operator` session. Project and repository setup, repository
+relocation, worktree registration and removal, artifact-root creation,
+evidence pruning, daemon start and stop, JSONL export, init, and doctor
+remain CLI workflows, along with `dibs issue cancel` and `dibs stats`.
+Inspect the relevant CLI command with `--help`. See the [MCP guide](mcp-server-v1.md#external-agent-workflow)
+for the tool inventory.
 
 The CLI is the primary agent interface; MCP is for clients without a shell.
 For lifecycle work use `dibs issue run <short_id> --ttl 900 -- <command>`.

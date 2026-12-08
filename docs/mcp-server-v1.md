@@ -44,32 +44,59 @@ command = "dibs-mcp"
 clients connect to the daemon through the existing socket; they do not need a
 daemon restart when `dibs-mcp` is rebuilt.
 
-## Exposed tools
+## External-agent workflow
 
-- `health`
-- `get_issue`
-- `list_projects`
-- `list_repositories`
-- `list_worktrees`
-- `list_issues`
-- `list_ready_issues`
-- `create_issue`
-- `import_issue`
-- `publish_issue`
-- `claim_issue`
-- `heartbeat_issue`
-- `release_issue`
-- `handoff_issue`
-- `add_note`
-- `list_notes`
-- `list_issue_events`
-- `update_issue`
-- `close_issue`
-- `operator_close_issue`
-- `operator_reopen_issue`
-- `operator_release_issue`
-- `add_tag`
-- `remove_tag`
+Discover projects and repositories, then create or import an issue. Register
+and link artifacts such as a spec, and add dependencies before claiming the
+issue. Claim returns the session handle used for heartbeat, update, and
+completion. Add notes or tags as needed. Release, hand off, or close the
+issue and publish the result when the source is on GitHub.
+
+| Ordinary MCP tools | Purpose |
+| --- | --- |
+| `health`, `list_projects`, `list_repositories`, `list_worktrees`, `list_issues`, `list_ready_issues`, `get_issue` | Discover coordinator state and eligible work. |
+| `create_issue`, `import_issue` | Create or import work. |
+| `add_dependency`, `remove_dependency` | Maintain dependency edges. |
+| `list_artifact_roots`, `list_artifacts`, `create_artifact`, `list_issue_links`, `link_artifact`, `unlink_artifact` | Discover, register, and link artifacts. |
+| `claim_issue`, `heartbeat_issue`, `update_issue`, `release_issue`, `handoff_issue`, `close_issue`, `publish_issue` | Work under a session lease and report the result. |
+| `add_note`, `list_notes`, `list_issue_events`, `add_tag`, `remove_tag` | Record and inspect work history and tags. |
+
+Run a separate `dibs-mcp --operator` with `DIBS_OPERATOR_TOKEN` to expose
+`operator_claim_issue`, `operator_reset_attempts`, `control_pause`,
+`control_stop`, `control_resume`, `operator_close_issue`,
+`operator_reopen_issue`, and `operator_release_issue`. The daemon
+authenticates these operations.
+
+Project creation, repository creation and relocation, artifact-root creation,
+worktree registration and deletion, JSONL export, evidence pruning, daemon
+start and stop, init, and doctor are CLI setup or operator workflows.
+
+### Dependency and artifact tools
+
+| Tool | Required arguments | Optional arguments and result |
+| --- | --- | --- |
+| `add_dependency` | `issue_id`, `depends_on`, and `actor` if `DIBS_ACTOR` is unset | `kind` defaults to `blocks`. Returns `{"status":"ok"}`. |
+| `remove_dependency` | `issue_id`, `depends_on` | `kind` defaults to `blocks`. `actor` falls back to `DIBS_ACTOR`. Returns `{"status":"ok"}`. |
+| `list_artifact_roots` | None | Filter with `repo`. Returns `artifact_roots`. |
+| `list_artifacts` | None | Filter with `repo`. Returns `artifacts`. |
+| `create_artifact` | `repo`, `kind`, `relative_path` | `worktree`, `artifact_root_id`, `title`, `external_key`, `status`. Returns `artifact`. |
+| `list_issue_links` | `issue_id` | Returns `links`. |
+| `link_artifact` | `issue_id`, `artifact` | `relation` defaults to `implements`. Returns `{"status":"ok"}`. |
+| `unlink_artifact` | `issue_id`, `artifact` | Omit `relation` to remove every relation to that artifact. `actor` falls back to `DIBS_ACTOR`. Returns `{"status":"ok"}`. |
+
+Issue references accept UUIDs or short IDs. Repository references accept
+logical names or UUIDs. An artifact reference is an ID or relative path.
+Dependency kinds are `blocks`, `parent`, `related`, and `discovered-from`.
+Artifact kinds are `requirements`, `design`, `tasks`, `review`, `adr`,
+`decision`, `spec`, `glossary`, `traceability`, `readme`, `schema`,
+`config`, `code`, `test`, `doc`, `sdd`, and `other`.
+
+These tools reject unknown arguments. Empty artifact and link lists return
+arrays. Stored artifact and link data are delimited in model-facing text.
+The structured channel retains field values subject to known credential
+redaction. The daemon reports `dependency_cycle` for circular blockers,
+`validation_failed` for cross-project dependencies, and `already_linked`
+for a duplicate relation.
 
 ### Session-scoped lease handles
 
@@ -117,7 +144,9 @@ expire or ask the operator to recover it with `operator_release_issue` or
 ### Discovery filters
 
 `list_issues` supports project, repository, worktree, status, type, assignee,
-external-key, and tag filters. Both issue-list tools default to 50 results
+external-key, and tag filters. A nonempty `projects`, `statuses`, or
+`issue_types` array matches any of its entries and takes precedence over
+the corresponding singular value. Tags require every listed tag. Both issue-list tools default to 50 results
 and accept `limit` (up to 100) and `offset`. `list_ready_issues` includes
 `project_key` on each item alongside `project_id`. It accepts an optional
 `tags` array; an issue must carry every listed tag to match (AND).
