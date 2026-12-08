@@ -10,8 +10,9 @@ The [delivery plan saved on 2026-09-25](specs/016-adoption/implementation-plan.m
 records the next sequence: Linux/macOS installation (`afc-128`), first-use setup
 (`afc-129`), everyday agent integration and visibility, then attachments and a
 GitHub adapter. Jira is a future adapter/plugin possibility; the owner has no
-Jira instance, and no implementation is committed. Swarm is an optional later
-extension and does not gate launch.
+Jira instance, and no implementation is committed. Parallel execution uses
+the [runner recipe and harness guides](parallel-agents.md). A built-in
+`dibs swarm` orchestrator is a non-goal.
 
 Next: [packet 018](specs/018-github-import/README.md) (approved) adds a thin
 GitHub slice for `v0.1.0-rc.4`: import an issue by URL and publish the closed

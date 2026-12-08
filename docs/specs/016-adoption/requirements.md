@@ -62,51 +62,51 @@
   start without claiming it. The agent or user chooses one issue explicitly.
   The RC2 mode is one agent command per `issue run --require-complete`; only an
   explicit `dibs hooks complete` inside that run permits closing as done.
-  Normal exit without completion and failed runs use the atomic `HANDOFF:`
-  path. Lease heartbeats, cancellation and ownership loss use `issue run`.
+  Normal exit without completion and failed runs retain the lease and
+  record a recovery `HANDOFF:` note. Explicit handoff releases atomically.
+  Lease heartbeats, cancellation and ownership loss use `issue run`.
   Two sessions must not work the same issue, and a lost session's lease must
-  become reclaimable. Auto-selection is deferred beyond RC2.
-- **R-08 Swarm.** `dibs swarm -n N -- <cmd>` launches an arbitrary configured
-  agent command in one separate worktree per claimed issue, supplies issue-run
-  context through its environment, and records a branch per issue. A built-in
-  Claude Code preset supports the one-line demo. Opening PRs is a later
-  opt-in `--pr`, never the default. Keep failed or incomplete worktrees; remove
-  only verified, merged, unreferenced worktrees via explicit cleanup. One
-  failed worker must not endanger other workers or leave false completion.
-  Document a short recipe per supported
-  harness and verify at least three harnesses end to end. The owner intends
-  to check the generic contract against claude, codex, agy, opencode,
-  deepseek harness, and codewhale, plus others.
+  become reclaimable. SessionStart remains read-only.
+- **R-08 Parallel runner recipe.** `afc-133` delivers
+  [`contrib/examples/parallel-run.sh`](../../../contrib/examples/parallel-run.sh)
+  over `dibs issue run` and integration guides for Claude Code, Codex, and
+  plain CLI/tmux. Each worker creates or reuses its issue worktree only after
+  claim. Failed or incomplete checkouts are retained for deliberate recovery
+  and explicit cleanup. A failed worker leaves other workers free to finish.
+  Verify claim uniqueness and failure isolation against a scratch daemon,
+  run a live CLI/tmux smoke, and record hook setup and harness CLI evidence.
 - **R-09 Demonstration and launch.** A reproducible recording shows several
   agents draining one ready queue on a demo repository: a contested claim has
-  exactly one owner, the agents complete distinct issues, and a failed attempt
-  returns its issue to the queue through `HANDOFF`. Before launch it is re-run
-  against the published release binaries. The owner approves the final
+  exactly one owner, the agents complete distinct issues, and a failed run
+  leaves a recovery note and retains its lease. The demo shows an explicit
+  handoff returning that issue to the queue before expiry. Before launch,
+  re-run the demo against the published release binaries. The owner approves the final
   packet, writes and publishes the launch post, and approves the public tag.
-  The `-n 3` swarm demonstration with failure isolation belongs to the swarm
-  release (R-08) and does not gate launch (owner decision, 2026-09-26).
+  The three-worker runner smoke belongs to R-08. Launch keeps its independent
+  verification gate (owner decision, 2026-09-26).
 
 ## Safety and release gates
 
-- **R-10 One authority.** Zero-config startup, watch, hooks, and swarm must
+- **R-10 One authority.** Zero-config startup, watch, hooks, and the runner recipe must
   preserve the single-writer daemon, atomic ready-qualified claims, token and
   generation fencing, daemon-time expiry, and retry reconciliation defined in
   packet 015. No launcher may keep doing work after confirmed lease loss.
-- **R-11 Wave B prerequisites.** Do not release hooks or swarm until `afc-102`
-  and `afc-120`–`afc-122` are complete and their safety evidence is reviewed.
+- **R-11 Wave B prerequisites.** Before releasing hooks or the runner, verify that `afc-102`
+  and `afc-120`–`afc-122` are complete and their safety evidence has been reviewed.
   In particular, MCP ownership schemas/propagation, invocation-mode audit,
   and fail-closed CLI parsing must match the daemon contract. A green isolated
   plugin test does not replace these gates.
 - **R-12 Verification.** New behavior below `internal/` ships with focused
   tests using production contracts; SQLite store tests use the embedded
   migrations. The first-use race, release installation, multi-session claim,
-  failure isolation, and three-harness demonstrations each have recorded
-  evidence. No implementation task is marked done from file presence alone.
+  failure isolation, CLI/tmux execution, and integration guide checks each have
+  recorded evidence. No implementation task is marked done from file presence alone.
 
 ## Non-goals
 
 No web UI, remote transport, daemon plugin system, multiple writable daemon
-instances, replacement storage engine, or automatic PR creation by default.
+instances, replacement storage engine, automatic PR creation by default,
+or built-in `dibs swarm` orchestrator.
 This packet does not implement its child issues.
 
 ## Repository relocation (afc-141)

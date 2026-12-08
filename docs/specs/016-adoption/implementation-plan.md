@@ -207,24 +207,22 @@ unverified adapter is an experiment, not advertised product support.
 
 ## 7. Add optional multi-agent launching
 
-Existing tasks: `afc-133` (swarm), `afc-136` (captured logs/results).
-
-After ordinary agent sessions work, add bounded parallel launching with distinct
-claims, worktrees, and branches. Preserve failed/incomplete work for inspection;
-cleanup is explicit and limited to verified merged, unreferenced worktrees.
-Attach logs/results after the attachment foundation is ready.
-
-Retain packet 016's isolated-failure and three-harness verification requirements
-for the swarm release. A three-worker demo must prove distinct work and safe
-handling of one failure. Swarm remains an independently releasable extension;
-it does not block the first preview or stable core v1.
+Update (2026-12-08): `afc-133` delivers the
+[parallel runner recipe and harness guides](../../parallel-agents.md).
+A built-in swarm orchestrator is a non-goal. The recipe isolates worktrees
+by issue after each successful claim, preserves failed and incomplete
+work for recovery, and leaves cleanup and PR creation to the caller.
+The three-worker scratch-daemon smoke proves distinct claims and failure
+isolation. CLI/tmux execution and harness configuration checks are recorded
+in the [verification review](review.md). `afc-136` supplies the bounded
+redacted failure logs. The recipe has an independent verification gate.
 
 ## Stable v1 and promotion
 
 A stable core v1 is bounded by verified installation and first use on the
 advertised platforms, useful agent integrations, task visibility, attachments,
 the GitHub workflow, and documented CLI/API/MCP compatibility, upgrade, and
-backup/restore behavior. Jira/plugins and swarm have independent completion
+backup/restore behavior. External adapters and the parallel recipe have independent completion
 gates and do not determine core v1 readiness. No remote coordination or factory
 rollout is implied.
 

@@ -12,7 +12,7 @@ newcomer: release install -> dibs init -> dibs issue create -> dibs issue claim
                             local dibsd --------> Unix socket API ------> SQLite
 
 agent: ready view -> selected issue -> issue run -> fenced lease lifecycle
-swarm: N isolated worktrees -> N issue-run children -> distinct branches
+recipe: N issue-run supervisors -> successful claim -> worktree and branch
 watch: daemon API -> read-only terminal view
 ```
 
@@ -54,22 +54,26 @@ ready items and does not claim. The selected issue enters the normal
 claim/heartbeat/cancel/close-or-handoff path. The one-shot agent command uses
 `issue run --require-complete`; its completion
 marker permits closing only after `dibs hooks complete`. An unfinished command
-exits without that marker, so `issue run` writes a `HANDOFF:` note through the atomic
-handoff path. Any hook unable to prove lease ownership must stop work; it must
+exits without that marker, so `issue run` writes a recovery `HANDOFF:` note
+and retains the lease until TTL. Any hook unable to prove lease ownership must stop work; it must
 not assume success from an absent response.
 
-`swarm` takes `-n N -- <cmd>` and launches at most N workers. Each worker gets
-one coordinator-selected, atomically claimed issue, one sibling Git worktree,
-and the canonical `issue run` environment (`DIBS_ISSUE_ID`, `DIBS_LEASE_TOKEN`,
-`DIBS_LEASE_GENERATION`, `DIBS_ATTEMPT_ID`, `DIBS_EXPECTED_VERSION`).
-These variables are process-private: never place
-lease tokens in logs, branches, PRs, or shared worktree metadata. The claim
-remains the authority; a directory or process existing is not ownership.
-Workers return issue/branch/result records. A Claude Code preset is an adapter
-to this generic command contract. A worker failure hands off according to the
-handoff lifecycle policy and does not close its issue or cancel unrelated
-workers. Failed and incomplete worktrees remain for inspection. An explicit
-cleanup command may remove only verified, merged, unreferenced worktrees.
+## afc-133 parallel runner boundary (2026-12-08)
+
+A built-in `dibs swarm` command is outside the product scope. The
+[parallel recipe](../../../contrib/examples/parallel-run.sh) launches
+ordinary `issue run` supervisors with distinct actor labels. A successful
+claim starts the child wrapper, which creates or reuses the issue branch
+and worktree and runs the supplied command. A refused claim leaves Git state
+untouched. The child receives the regular issue-run lease environment.
+Attempted IDs and worker counts live in temporary launcher state.
+
+The daemon already owns eligibility, lease fencing, completion and recovery
+notes. Failed attempts keep their checkouts and leases under the existing
+policy. The runner joins all workers and reports their results. Git cleanup
+and PR publication remain explicit operator or harness actions. The
+[parallel guide](../../parallel-agents.md) documents controls, recovery,
+and the three harness setups.
 
 ## Wave B dependency contract
 
@@ -77,7 +81,7 @@ Both `afc-132` and `afc-133` are blocked on all of `afc-102` and
 `afc-120`–`afc-122`, not merely on their docs. The concrete packet 015
 guarantees they consume are:
 
-| Guarantee | Hook reliance | Swarm reliance |
+| Guarantee | Hook reliance | Parallel runner reliance |
 | --- | --- | --- |
 | R-02 single mutation authority and DB singleton | Hooks use daemon API only | Concurrent first use and all workers share one daemon |
 | R-03 atomic ready-qualified claim and R-07 computed ready graph | Two sessions cannot both acquire one item | N workers drain distinct eligible issues |
@@ -88,7 +92,7 @@ guarantees they consume are:
 
 `afc-120` repairs MCP lease-generation schemas and propagation; `afc-121`
 propagates invocation mode into MCP audit events; `afc-122` makes CLI parsing
-reject malformed machine arguments before mutation. A hook/swarm release must
+reject malformed machine arguments before mutation. A hook or runner release must
 verify these actual surfaces, not infer safety from packet 015 text. Wave A's
 first-use daemon also relies on R-02, but it can be built concurrently and
 must prove the singleton race before release.

@@ -539,3 +539,48 @@ Follow-ups through each repository's normal review flow:
   `platform-iac`, `utils`, and `vault-bridge`.
 - Check `platform-iac-gitops` (`piac`), which afc-187 cited. The inspected
   local checkout files did not contain a managed marker.
+
+## afc-133 — external parallel runner and harness guides
+
+The [runner recipe](../../../contrib/examples/parallel-run.sh) uses the
+existing supervised claim path and creates its worktree inside the claimed
+child. The [guides](../../README.md#start-here) cover Claude Code, Codex, and
+plain CLI/tmux. Built-in swarm orchestration is outside the product scope.
+
+Local checks on the worktree:
+
+| Command | Result |
+| --- | --- |
+| `bash -n contrib/examples/parallel-run.sh contrib/examples/test-parallel-run.sh` | Passed. Each script also passed a separate `bash -n` check. |
+| `shellcheck contrib/examples/parallel-run.sh contrib/examples/test-parallel-run.sh` | Passed. |
+| `contrib/examples/test-parallel-run.sh` | Passed against a scratch daemon. Three concurrent workers drained five issues, including a dependent that ran after its blocker closed. Four distinct branches held committed work. Each issue had one claim. The child that exited 42 retained its lease and worktree, and both recorded output streams redacted the lease token. |
+| `gofmt -l .` | No output. |
+| `go build ./...` | Passed. |
+| `TMPDIR=/tmp go test ./...` | Passed. |
+
+A separate scratch run used the built `dibs`, `dibsd`, and `dibs-mcp`,
+temporary home and database, and a short Unix socket. It verified:
+
+- `dibs init --project demo --repo app --default-branch "$(git branch --show-current)"`,
+  then `dibs hooks install --agent claude` and
+  `dibs hooks install --agent codex`. Both wrote the project-local files
+  and their configured SessionStart commands returned additional context.
+- A real tmux server on a test socket ran `dibs watch --project demo`
+  and two distinct `dibs issue run <id> --require-complete -- <worker>`
+  panes. Both mock children ran `dibs issue get` and `dibs hooks complete`,
+  and both issues closed. The fixture also exercised `dibs issue ready`,
+  JSON claim, heartbeat and handoff via `DIBS_LEASE_TOKEN_FILE`, enrolled
+  `issue run --operator-control`, and `dibs worktree prune --repo app`
+  after explicit Git worktree removal.
+- A child exit 7 counted as a failure. After explicit handoff, the next
+  invocation reused the checkout and closed the issue.
+- `dibs issue import`, `issue run --publish --require-complete`,
+  `hooks complete --pr-url … --commit-sha … --branch …`, and
+  `dibs issue publish` ran against a local `gh` fixture.
+
+Claude Code 2.1.337 and Codex CLI 0.174.0 accepted the documented CLI flag
+combinations in help mode. Both registered and listed the stdio MCP server
+in isolated configuration, and a direct `dibs-mcp` request reached the
+scratch daemon. Claude listed the configuration with its health check
+pending checkout trust. Model sessions, host trust prompts, and live
+GitHub publication were outside this verification.
