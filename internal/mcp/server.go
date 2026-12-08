@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/abevz/dibs/internal/client"
@@ -64,6 +65,7 @@ type CoordinatorClient interface {
 // Server is a tiny MCP stdio server that wraps the daemon API.
 type Server struct {
 	operatorControl bool
+	leases          leaseHandles
 	client          CoordinatorClient
 	github          github.Client
 	actor           string
@@ -84,6 +86,7 @@ func NewServerWithGitHub(c CoordinatorClient, gh github.Client, actor, version s
 		actor:   actor,
 		name:    serverName,
 		version: version,
+		leases:  newLeaseHandles(),
 	}
 }
 
@@ -226,12 +229,20 @@ func (s *Server) handleToolCall(ctx context.Context, req rpcRequest) *rpcRespons
 
 	result, err := s.callTool(ctx, params)
 	if err != nil {
-		return s.resultResponse(req.ID, toolErrorResult(err))
+		return s.resultResponse(req.ID, s.toolErrorResult(err))
 	}
-	return s.resultResponse(req.ID, toolSuccessResult(params.Name, result))
+	return s.resultResponse(req.ID, toolSuccessResult(params.Name, s.redactToolPayload(result)))
 }
 
 func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, error) {
+	var arguments map[string]json.RawMessage
+	if json.Unmarshal(params.Arguments, &arguments) == nil {
+		for key := range arguments {
+			if strings.EqualFold(key, "lease_token") {
+				return nil, &client.ClientError{Code: invalidLeaseHandle, Message: "raw lease_token is not accepted over MCP; use lease_handle"}
+			}
+		}
+	}
 	switch params.Name {
 	case "health":
 		return s.client.Health(ctx)
@@ -389,7 +400,7 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 	case "heartbeat_issue":
 		var args struct {
 			IssueID         string `json:"issue_id"`
-			LeaseToken      string `json:"lease_token"`
+			LeaseHandle     string `json:"lease_handle"`
 			LeaseGeneration int64  `json:"lease_generation"`
 			TTLSeconds      int    `json:"ttl_seconds"`
 			OperationID     string `json:"operation_id"`
@@ -397,8 +408,8 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err := unmarshalArgs(params.Arguments, &args); err != nil {
 			return nil, err
 		}
-		if args.IssueID == "" || args.LeaseToken == "" {
-			return nil, fmt.Errorf("issue_id and lease_token are required")
+		if args.IssueID == "" || args.LeaseHandle == "" {
+			return nil, fmt.Errorf("issue_id and lease_handle are required")
 		}
 		if args.LeaseGeneration <= 0 {
 			return nil, fmt.Errorf("lease_generation is required")
@@ -407,36 +418,49 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err != nil {
 			return nil, err
 		}
+		entry, err := s.resolveLeaseHandle(ctx, args.IssueID, args.LeaseHandle, args.LeaseGeneration)
+		if err != nil {
+			return nil, err
+		}
 		heartbeat, err := s.client.HeartbeatLeaseStatus(ctx, args.IssueID, core.HeartbeatRequest{
-			LeaseToken: args.LeaseToken, LeaseGeneration: args.LeaseGeneration,
+			LeaseToken: entry.leaseToken, LeaseGeneration: args.LeaseGeneration,
 			TTLSeconds: args.TTLSeconds, OperationID: id,
 		})
+		if err == nil {
+			if expiry, parseErr := time.Parse(time.RFC3339, heartbeat.ExpiresAt); parseErr == nil {
+				entry.refresh(expiry)
+			}
+		}
 		return operationOutcome(id, heartbeat, err)
 	case "release_issue":
 		var args struct {
 			IssueID         string `json:"issue_id"`
-			LeaseToken      string `json:"lease_token"`
+			LeaseHandle     string `json:"lease_handle"`
 			LeaseGeneration int64  `json:"lease_generation"`
 			OperationID     string `json:"operation_id"`
 		}
 		if err := unmarshalArgs(params.Arguments, &args); err != nil {
 			return nil, err
 		}
-		if args.IssueID == "" || args.LeaseToken == "" || args.LeaseGeneration <= 0 {
-			return nil, fmt.Errorf("issue_id, lease_token, and lease_generation are required")
+		if args.IssueID == "" || args.LeaseHandle == "" || args.LeaseGeneration <= 0 {
+			return nil, fmt.Errorf("issue_id, lease_handle, and lease_generation are required")
 		}
 		id, err := toolOperationID(args.OperationID)
 		if err != nil {
 			return nil, err
 		}
+		entry, err := s.resolveLeaseHandle(ctx, args.IssueID, args.LeaseHandle, args.LeaseGeneration)
+		if err != nil {
+			return nil, err
+		}
 		err = s.client.ReleaseLeaseWithOperation(ctx, args.IssueID, core.ReleaseRequest{
-			LeaseToken: args.LeaseToken, LeaseGeneration: args.LeaseGeneration, OperationID: id,
+			LeaseToken: entry.leaseToken, LeaseGeneration: args.LeaseGeneration, OperationID: id,
 		})
 		return operationOutcome(id, map[string]any{"status": "ok"}, err)
 	case "handoff_issue":
 		var args struct {
 			IssueID         string `json:"issue_id"`
-			LeaseToken      string `json:"lease_token"`
+			LeaseHandle     string `json:"lease_handle"`
 			LeaseGeneration int64  `json:"lease_generation"`
 			Note            string `json:"note"`
 			ExpectedVersion string `json:"expected_version"`
@@ -446,8 +470,8 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err := unmarshalArgs(params.Arguments, &args); err != nil {
 			return nil, err
 		}
-		if args.IssueID == "" || args.LeaseToken == "" {
-			return nil, fmt.Errorf("issue_id and lease_token are required")
+		if args.IssueID == "" || args.LeaseHandle == "" {
+			return nil, fmt.Errorf("issue_id and lease_handle are required")
 		}
 		if args.ExpectedVersion != "" && args.ExpectedVersion != "latest" {
 			return nil, fmt.Errorf("expected_version only accepts latest for handoff_issue")
@@ -466,8 +490,12 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err != nil {
 			return nil, err
 		}
+		entry, err := s.resolveLeaseHandle(ctx, args.IssueID, args.LeaseHandle, args.LeaseGeneration)
+		if err != nil {
+			return nil, err
+		}
 		resp, err := s.client.HandoffLeaseWithOperation(ctx, args.IssueID, core.HandoffRequest{
-			LeaseToken: args.LeaseToken, LeaseGeneration: args.LeaseGeneration,
+			LeaseToken: entry.leaseToken, LeaseGeneration: args.LeaseGeneration,
 			Note: args.Note, InvocationMode: mode, OperationID: id,
 		})
 		return operationOutcome(id, resp, err)
@@ -566,8 +594,21 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		return map[string]any{"events": events}, nil
 	case "update_issue":
 		var args struct {
-			IssueID string `json:"issue_id"`
-			core.UpdateIssueRequest
+			IssueID            string `json:"issue_id"`
+			Title              string `json:"title"`
+			IssueType          string `json:"issue_type"`
+			ExternalKey        string `json:"external_key"`
+			Description        string `json:"description"`
+			AcceptanceCriteria string `json:"acceptance_criteria"`
+			Priority           int    `json:"priority"`
+			Assignee           string `json:"assignee"`
+			Status             string `json:"status"`
+			ExpectedVersion    int    `json:"expected_version"`
+			LeaseHandle        string `json:"lease_handle"`
+			LeaseGeneration    int64  `json:"lease_generation"`
+			ReleaseLease       bool   `json:"release_lease"`
+			Actor              string `json:"actor"`
+			OperationID        string `json:"operation_id"`
 		}
 		if err := unmarshalArgs(params.Arguments, &args); err != nil {
 			return nil, err
@@ -583,8 +624,20 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err != nil {
 			return nil, err
 		}
-		req := args.UpdateIssueRequest
-		req.Actor, req.OperationID = actor, id
+		req := core.UpdateIssueRequest{
+			Title: args.Title, IssueType: args.IssueType, ExternalKey: args.ExternalKey,
+			Description: args.Description, AcceptanceCriteria: args.AcceptanceCriteria,
+			Priority: args.Priority, Assignee: args.Assignee, Status: args.Status,
+			ExpectedVersion: args.ExpectedVersion, LeaseGeneration: args.LeaseGeneration,
+			ReleaseLease: args.ReleaseLease, Actor: actor, OperationID: id,
+		}
+		if args.LeaseHandle != "" || args.LeaseGeneration > 0 || args.ReleaseLease {
+			entry, err := s.resolveLeaseHandle(ctx, args.IssueID, args.LeaseHandle, args.LeaseGeneration)
+			if err != nil {
+				return nil, err
+			}
+			req.LeaseToken = entry.leaseToken
+		}
 		issue, err := s.client.UpdateIssue(ctx, args.IssueID, req)
 		return operationOutcome(id, map[string]any{"issue": issue}, err)
 	case "close_issue":
@@ -595,7 +648,7 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			PRURL           string          `json:"pr_url"`
 			CommitSHA       string          `json:"commit_sha"`
 			ExpectedVersion json.RawMessage `json:"expected_version"`
-			LeaseToken      string          `json:"lease_token"`
+			LeaseHandle     string          `json:"lease_handle"`
 			LeaseGeneration int64           `json:"lease_generation"`
 			Actor           string          `json:"actor"`
 			Note            string          `json:"note"`
@@ -606,8 +659,8 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err := unmarshalArgs(params.Arguments, &args); err != nil {
 			return nil, err
 		}
-		if args.IssueID == "" || args.Resolution == "" || len(args.ExpectedVersion) == 0 || args.LeaseToken == "" {
-			return nil, fmt.Errorf("issue_id, resolution, expected_version, and lease_token are required")
+		if args.IssueID == "" || args.Resolution == "" || len(args.ExpectedVersion) == 0 || args.LeaseHandle == "" {
+			return nil, fmt.Errorf("issue_id, resolution, expected_version, and lease_handle are required")
 		}
 		var expectedVersion int
 		var selector string
@@ -631,6 +684,10 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err != nil {
 			return nil, err
 		}
+		entry, err := s.resolveLeaseHandle(ctx, args.IssueID, args.LeaseHandle, args.LeaseGeneration)
+		if err != nil {
+			return nil, err
+		}
 		if args.Publish {
 			if err := ghsync.RequireGitHubExternalKey(ctx, s.client, args.IssueID); err != nil {
 				return nil, githubToolFailure(err)
@@ -642,7 +699,7 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			PRURL:           args.PRURL,
 			CommitSHA:       args.CommitSHA,
 			ExpectedVersion: expectedVersion,
-			LeaseToken:      args.LeaseToken,
+			LeaseToken:      entry.leaseToken,
 			LeaseGeneration: args.LeaseGeneration,
 			Actor:           actor,
 			Note:            args.Note,
@@ -654,7 +711,7 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		}
 		out := operationResult(id, result)
 		if args.Publish {
-			publication, publishErr := ghsync.PublishCloseResult(ctx, s.client, s.github, args.IssueID, result, args.LeaseGeneration, args.LeaseToken)
+			publication, publishErr := ghsync.PublishCloseResult(ctx, s.client, s.github, args.IssueID, result, args.LeaseGeneration, s.leases.tokens()...)
 			if publishErr != nil {
 				publication = ghsync.Failure(publishErr)
 			}
@@ -802,23 +859,23 @@ func (s *Server) tools() []map[string]any {
 		toolDefinition("publish_issue", "Publish a closed dibs issue result, note, and branch publicly as a GitHub comment. Requires gh >= 2.48.0 on this MCP process PATH.", objectSchema([]schemaField{
 			{name: "issue_id", fieldType: "string", description: "Closed dibs issue UUID or short ID.", required: true},
 		})),
-		toolDefinition("claim_issue", "Claim an issue and acquire a lease token.", objectSchema(claimToolFields())),
+		toolDefinition("claim_issue", "Claim an issue and acquire a session-scoped lease handle.", objectSchema(claimToolFields())),
 		toolDefinition("heartbeat_issue", "Extend an active lease. Exact operation_id replay returns historical expiry; use a new ID to prove current ownership.", objectSchema([]schemaField{
 			{name: "issue_id", fieldType: "string", description: "Issue UUID or short id.", required: true},
-			{name: "lease_token", fieldType: "string", description: "Current lease token.", required: true},
+			{name: "lease_handle", fieldType: "string", description: "Lease handle returned by claim in this MCP session.", required: true},
 			{name: "lease_generation", fieldType: "integer", description: "Fencing generation from the claim that created the lease.", required: true},
 			{name: "ttl_seconds", fieldType: "integer", description: "Optional lease TTL in seconds; daemon default applies when omitted."},
 			operationIDField(),
 		})),
 		toolDefinition("release_issue", "Release the current active lease.", objectSchema([]schemaField{
 			{name: "issue_id", fieldType: "string", description: "Issue UUID or short id.", required: true},
-			{name: "lease_token", fieldType: "string", description: "Current lease token.", required: true},
+			{name: "lease_handle", fieldType: "string", description: "Lease handle returned by claim in this MCP session.", required: true},
 			{name: "lease_generation", fieldType: "integer", description: "Fencing generation from claim.", required: true},
 			operationIDField(),
 		})),
 		toolDefinition("handoff_issue", "Atomically add a required HANDOFF note and release an active lease.", objectSchema([]schemaField{
 			{name: "issue_id", fieldType: "string", description: "Issue UUID or short id.", required: true},
-			{name: "lease_token", fieldType: "string", description: "Active lease token.", required: true},
+			{name: "lease_handle", fieldType: "string", description: "Lease handle returned by claim in this MCP session.", required: true},
 			{name: "lease_generation", fieldType: "integer", description: "Fencing generation from the claim that created the lease.", required: true},
 			{name: "note", fieldType: "string", description: "Non-empty note beginning with HANDOFF:.", required: true},
 			{name: "expected_version", fieldType: "string", description: "Optional latest selector; handoff uses current issue state.", enum: []string{"latest"}},
@@ -859,7 +916,7 @@ func (s *Server) tools() []map[string]any {
 			{name: "priority", fieldType: "integer", description: "Optional priority."},
 			{name: "assignee", fieldType: "string", description: "Optional assignee."},
 			{name: "status", fieldType: "string", description: "Optional nonterminal status."},
-			{name: "lease_token", fieldType: "string", description: "Current lease token for a leased issue."},
+			{name: "lease_handle", fieldType: "string", description: "Lease handle for a leased issue, from a claim in this MCP session."},
 			{name: "lease_generation", fieldType: "integer", description: "Fencing generation for a leased issue."},
 			{name: "release_lease", fieldType: "boolean", description: "Release current lease in the update transaction."},
 			{name: "actor", fieldType: "string", description: "Actor; required when DIBS_ACTOR is unset.", required: s.actor == ""},
@@ -870,7 +927,7 @@ func (s *Server) tools() []map[string]any {
 			{name: "resolution", fieldType: "string", description: "Resolution: done or cancelled.", required: true},
 			{name: "expected_version", description: "Positive issue version or latest for a lease-fenced close.", required: true,
 				anyOf: []map[string]any{{"type": "integer", "minimum": 1}, {"type": "string", "enum": []string{"latest"}}}},
-			{name: "lease_token", fieldType: "string", description: "Active lease token.", required: true},
+			{name: "lease_handle", fieldType: "string", description: "Lease handle returned by claim in this MCP session.", required: true},
 			{name: "lease_generation", fieldType: "integer", description: "Fencing generation from the claim that created the lease.", required: true},
 			{name: "branch", fieldType: "string", description: "Optional branch name to record in close metadata."},
 			{name: "pr_url", fieldType: "string", description: "Optional pull request URL to record in close metadata."},
@@ -1019,13 +1076,13 @@ func operationOutcome(id string, payload any, err error) (any, error) {
 	return operationResult(id, payload), nil
 }
 
-func toolErrorResult(err error) map[string]any {
+func (s *Server) toolErrorResult(err error) map[string]any {
 	var publication *publishOutcomeError
 	if errors.As(err, &publication) {
 		payload := map[string]any{"issue": publication.Issue}
 		data, _ := json.Marshal(publication.Result)
 		_ = json.Unmarshal(data, &payload)
-		result := toolSuccessResult("publish_issue", payload)
+		result := toolSuccessResult("publish_issue", s.redactToolPayload(payload))
 		result["isError"] = true
 		return result
 	}
@@ -1044,14 +1101,9 @@ func toolErrorResult(err error) map[string]any {
 	if errors.As(err, &operationErr) {
 		payload["operation_id"] = operationErr.id
 	}
-	text, _ := json.MarshalIndent(payload, "", "  ")
-	return map[string]any{
-		"content": []map[string]string{
-			{"type": "text", "text": string(text)},
-		},
-		"structuredContent": payload,
-		"isError":           true,
-	}
+	result := toolSuccessResult("", s.redactToolPayload(payload))
+	result["isError"] = true
+	return result
 }
 
 func asClientError(err error, target **client.ClientError) bool {

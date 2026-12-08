@@ -9,8 +9,9 @@ import (
 	"github.com/abevz/dibs/internal/core"
 )
 
-func claimFromMCPResult(t *testing.T, result map[string]any) core.ClaimResponse {
+func claimFromMCPResult(t *testing.T, result map[string]any) claimToolResult {
 	t.Helper()
+	assertClaimChannels(t, result, "")
 	content, ok := result["structuredContent"].(map[string]any)
 	if !ok || content["operation_id"] == "" {
 		t.Fatalf("claim structured content missing operation_id: %v", result)
@@ -19,7 +20,7 @@ func claimFromMCPResult(t *testing.T, result map[string]any) core.ClaimResponse 
 	if err != nil {
 		t.Fatal(err)
 	}
-	var claim core.ClaimResponse
+	var claim claimToolResult
 	if err := json.Unmarshal(data, &claim); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +135,7 @@ func TestInvocationModeMCPAuditEvents(t *testing.T) {
 	call("add_note", map[string]any{"issue_id": issue.ShortID, "body": "omitted mode note"}, false)
 	modeEvent(issue.ShortID, "note_added", "unknown")
 	handoffArgs := map[string]any{
-		"issue_id": issue.ShortID, "lease_token": claim.LeaseToken,
+		"issue_id": issue.ShortID, "lease_handle": claim.LeaseHandle,
 		"lease_generation": claim.LeaseGeneration, "note": "HANDOFF: mode test",
 	}
 	rejectInvalid("handoff_issue", issue.ShortID, handoffArgs)
@@ -143,7 +144,7 @@ func TestInvocationModeMCPAuditEvents(t *testing.T) {
 	claim = claimFromMCPResult(t, call("claim_issue", map[string]any{"issue_id": issue.ShortID, "holder": "test", "invocation_mode": "scheduled"}, false))
 	modeEvent(issue.ShortID, "issue_claimed", "scheduled")
 	call("handoff_issue", map[string]any{
-		"issue_id": issue.ShortID, "lease_token": claim.LeaseToken,
+		"issue_id": issue.ShortID, "lease_handle": claim.LeaseHandle,
 		"lease_generation": claim.LeaseGeneration, "note": "HANDOFF: scheduled mode",
 		"invocation_mode": "scheduled",
 	}, false)
@@ -151,7 +152,7 @@ func TestInvocationModeMCPAuditEvents(t *testing.T) {
 	claim = claimFromMCPResult(t, call("claim_issue", map[string]any{"issue_id": issue.ShortID, "holder": "test", "invocation_mode": "interactive"}, false))
 	closeArgs := map[string]any{
 		"issue_id": issue.ShortID, "resolution": "done", "expected_version": claim.Version,
-		"lease_token": claim.LeaseToken, "lease_generation": claim.LeaseGeneration,
+		"lease_handle": claim.LeaseHandle, "lease_generation": claim.LeaseGeneration,
 	}
 	rejectInvalid("close_issue", issue.ShortID, closeArgs)
 	closeArgs["invocation_mode"] = "interactive"
@@ -165,7 +166,7 @@ func TestInvocationModeMCPAuditEvents(t *testing.T) {
 	modeEvent(defaultIssue.ShortID, "issue_claimed", "unknown")
 	call("close_issue", map[string]any{
 		"issue_id": defaultIssue.ShortID, "resolution": "done", "expected_version": defaultClaim.Version,
-		"lease_token": defaultClaim.LeaseToken, "lease_generation": defaultClaim.LeaseGeneration,
+		"lease_handle": defaultClaim.LeaseHandle, "lease_generation": defaultClaim.LeaseGeneration,
 	}, false)
 	modeEvent(defaultIssue.ShortID, "issue_closed", "unknown")
 

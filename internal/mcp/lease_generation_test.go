@@ -18,9 +18,9 @@ func TestLifecycleToolSchemasRequireLeaseGeneration(t *testing.T) {
 	})
 	tools := resp.Result.(map[string]any)["tools"].([]map[string]any)
 	want := map[string][]string{
-		"heartbeat_issue": {"issue_id", "lease_generation", "lease_token"},
-		"handoff_issue":   {"issue_id", "lease_generation", "lease_token", "note"},
-		"close_issue":     {"expected_version", "issue_id", "lease_generation", "lease_token", "resolution"},
+		"heartbeat_issue": {"issue_id", "lease_generation", "lease_handle"},
+		"handoff_issue":   {"issue_id", "lease_generation", "lease_handle", "note"},
+		"close_issue":     {"expected_version", "issue_id", "lease_generation", "lease_handle", "resolution"},
 	}
 	for _, tool := range tools {
 		name := tool["name"].(string)
@@ -93,27 +93,21 @@ func TestLifecycleToolsFenceGenerationAgainstDaemon(t *testing.T) {
 			t.Fatalf("%s isError = %v, want %v: %v", name, result["isError"], wantError, result["structuredContent"])
 		}
 	}
-	claim, err := c.ClaimIssue(ctx, issue.ShortID, "test", 900)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handoff := map[string]any{"issue_id": issue.ShortID, "lease_token": claim.LeaseToken, "note": "HANDOFF: test", "expected_version": "latest"}
+	claim := mcpClaim(t, s, issue.ShortID)
+	handoff := map[string]any{"issue_id": issue.ShortID, "lease_handle": claim.LeaseHandle, "note": "HANDOFF: test", "expected_version": "latest"}
 	call("handoff_issue", handoff, true) // Zero generation must fail locally.
 	handoff["lease_generation"] = claim.LeaseGeneration + 1
-	call("handoff_issue", handoff, true) // Stale generation must fail at the daemon/store seam.
+	call("handoff_issue", handoff, true) // Mismatched handle generation must fail closed.
 	handoff["lease_generation"] = claim.LeaseGeneration
 	call("handoff_issue", handoff, false)
 	got, lease, err := c.GetIssue(ctx, issue.ShortID)
 	if err != nil || got.Status != "open" || lease != nil {
 		t.Fatalf("after handoff issue/lease/error = %s/%+v/%v", got.Status, lease, err)
 	}
-	claim, err = c.ClaimIssue(ctx, issue.ShortID, "test", 900)
-	if err != nil {
-		t.Fatal(err)
-	}
+	claim = mcpClaim(t, s, issue.ShortID)
 	closeArgs := map[string]any{
 		"issue_id": issue.ShortID, "resolution": "done", "expected_version": "latest",
-		"lease_token": claim.LeaseToken, "note": "done",
+		"lease_handle": claim.LeaseHandle, "note": "done",
 	}
 	call("close_issue", closeArgs, true)
 	closeArgs["lease_generation"] = claim.LeaseGeneration - 1

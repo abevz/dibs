@@ -38,6 +38,9 @@ func mcpWireCall(t *testing.T, s *Server, name string, args map[string]any) map[
 	if response.ID != 1 || response.Error != nil {
 		t.Fatalf("invalid JSON-RPC response: %+v", response)
 	}
+	if (name == "claim_issue" || name == "operator_claim_issue") && response.Result["isError"] != true {
+		assertClaimChannels(t, response.Result, "")
+	}
 	return response.Result
 }
 
@@ -115,10 +118,10 @@ func TestMCPOperationIDWireReplayAgainstTestDaemon(t *testing.T) {
 		t.Fatalf("changed claim did not conflict: %v", conflict)
 	}
 	claimArgs["holder"] = "test"
-	token := claimOne["lease_token"].(string)
+	handle := claimOne["lease_handle"].(string)
 	generation := claimOne["lease_generation"].(float64)
 	version := claimOne["version"].(float64)
-	heartbeatArgs := map[string]any{"issue_id": id, "lease_token": token, "lease_generation": generation, "ttl_seconds": 600, "operation_id": "mcp-heartbeat-0001"}
+	heartbeatArgs := map[string]any{"issue_id": id, "lease_handle": handle, "lease_generation": generation, "ttl_seconds": 600, "operation_id": "mcp-heartbeat-0001"}
 	heartbeatOne := operationContent(t, mcpWireCall(t, s, "heartbeat_issue", heartbeatArgs), "mcp-heartbeat-0001")
 	heartbeatTwo := operationContent(t, mcpWireCall(t, s, "heartbeat_issue", heartbeatArgs), "mcp-heartbeat-0001")
 	if !equalJSON(heartbeatOne, heartbeatTwo) {
@@ -130,21 +133,32 @@ func TestMCPOperationIDWireReplayAgainstTestDaemon(t *testing.T) {
 		t.Fatalf("changed heartbeat did not conflict: %v", conflict)
 	}
 
-	update := map[string]any{"issue_id": id, "expected_version": version, "title": "Updated via MCP", "lease_token": token, "lease_generation": generation, "operation_id": "mcp-update-0001"}
+	update := map[string]any{"issue_id": id, "expected_version": version, "title": "Updated via MCP", "lease_handle": handle, "lease_generation": generation, "operation_id": "mcp-update-0001"}
 	updatedOne := operationContent(t, mcpWireCall(t, s, "update_issue", update), "mcp-update-0001")
 	updatedTwo := operationContent(t, mcpWireCall(t, s, "update_issue", update), "mcp-update-0001")
 	if !equalJSON(updatedOne, updatedTwo) {
 		t.Fatalf("update replay changed result: %v != %v", updatedOne, updatedTwo)
 	}
-	handoff := map[string]any{"issue_id": id, "lease_token": token, "lease_generation": generation, "note": "HANDOFF: MCP retry", "operation_id": "mcp-handoff-0001"}
+	handoff := map[string]any{"issue_id": id, "lease_handle": handle, "lease_generation": generation, "note": "HANDOFF: MCP retry", "operation_id": "mcp-handoff-0001"}
 	handoffOne := operationContent(t, mcpWireCall(t, s, "handoff_issue", handoff), "mcp-handoff-0001")
 	handoffTwo := operationContent(t, mcpWireCall(t, s, "handoff_issue", handoff), "mcp-handoff-0001")
 	if !equalJSON(handoffOne, handoffTwo) {
 		t.Fatalf("handoff replay changed result: %v != %v", handoffOne, handoffTwo)
 	}
+	updateAfterHandoff := operationContent(t, mcpWireCall(t, s, "update_issue", update), "mcp-update-0001")
+	if !equalJSON(updatedOne, updateAfterHandoff) {
+		t.Fatal("exact update replay failed after handoff")
+	}
+	current, _, err := c.GetIssue(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update["operation_id"] = "mcp-update-stale-0001"
+	update["expected_version"] = current.Version
+	requireMCPError(t, mcpWireCall(t, s, "update_issue", update), "lease_expired")
 	claimArgs["operation_id"] = "mcp-claim-0002"
 	claimThree := operationContent(t, mcpWireCall(t, s, "claim_issue", claimArgs), "mcp-claim-0002")
-	release := map[string]any{"issue_id": id, "lease_token": claimThree["lease_token"], "lease_generation": claimThree["lease_generation"], "operation_id": "mcp-release-0001"}
+	release := map[string]any{"issue_id": id, "lease_handle": claimThree["lease_handle"], "lease_generation": claimThree["lease_generation"], "operation_id": "mcp-release-0001"}
 	releaseOne := operationContent(t, mcpWireCall(t, s, "release_issue", release), "mcp-release-0001")
 	releaseTwo := operationContent(t, mcpWireCall(t, s, "release_issue", release), "mcp-release-0001")
 	if !equalJSON(releaseOne, releaseTwo) {
@@ -152,7 +166,7 @@ func TestMCPOperationIDWireReplayAgainstTestDaemon(t *testing.T) {
 	}
 	claimArgs["operation_id"] = "mcp-claim-0003"
 	claimFour := operationContent(t, mcpWireCall(t, s, "claim_issue", claimArgs), "mcp-claim-0003")
-	closeArgs := map[string]any{"issue_id": id, "resolution": "done", "expected_version": claimFour["version"], "lease_token": claimFour["lease_token"], "lease_generation": claimFour["lease_generation"], "note": "done", "operation_id": "mcp-close-0001"}
+	closeArgs := map[string]any{"issue_id": id, "resolution": "done", "expected_version": claimFour["version"], "lease_handle": claimFour["lease_handle"], "lease_generation": claimFour["lease_generation"], "note": "done", "operation_id": "mcp-close-0001"}
 	closeOne := operationContent(t, mcpWireCall(t, s, "close_issue", closeArgs), "mcp-close-0001")
 	closeTwo := operationContent(t, mcpWireCall(t, s, "close_issue", closeArgs), "mcp-close-0001")
 	if !equalJSON(closeOne, closeTwo) {
@@ -200,7 +214,7 @@ func TestMCPOperationIDGeneratedAndValidated(t *testing.T) {
 	if result["isError"] != true || f.lastCreateReq.OperationID != id {
 		t.Fatalf("invalid operation ID reached client: %v", result)
 	}
-	errorResult := toolErrorResult(operationToolError{id: id, err: &client.ClientError{Code: "idempotency_conflict", Message: "changed request"}})
+	errorResult := s.toolErrorResult(operationToolError{id: id, err: &client.ClientError{Code: "idempotency_conflict", Message: "changed request"}})
 	got := errorResult["structuredContent"].(map[string]any)
 	if got["operation_id"] != id || got["code"] != "idempotency_conflict" {
 		t.Fatalf("operation error lost retry ID or typed code: %v", got)

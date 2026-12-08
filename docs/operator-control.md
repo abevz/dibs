@@ -70,7 +70,7 @@ place, including tool and finalization restrictions for enrolled sessions.
 `issue run` omits the operator token from the child environment. An exact
 `issue claim --retry-last` reuses the saved override and still requires the
 operator token. In the operator MCP session, `operator_claim_issue` takes
-`issue_id` and `reason`.
+`issue_id` and `reason` and returns a [session-scoped lease handle](mcp-server-v1.md#session-scoped-lease-handles).
 
 ## Automatic attempt cap
 
