@@ -578,6 +578,17 @@ func (c *Client) CreateNoteWithMode(ctx context.Context, issueID, author, body, 
 	return result.Note, nil
 }
 
+// RecordCorrection appends a correction to an issue's audit history.
+func (c *Client) RecordCorrection(ctx context.Context, issueID string, req core.CreateCorrectionRequest) (core.Event, error) {
+	var result struct {
+		Event core.Event `json:"event"`
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/issues/"+url.PathEscape(issueID)+"/corrections", req, &result); err != nil {
+		return core.Event{}, err
+	}
+	return result.Event, nil
+}
+
 // ListNotes sends a GET /v1/issues/{issueID}/notes request.
 func (c *Client) ListNotes(ctx context.Context, issueID string) ([]core.Note, error) {
 	var result struct {

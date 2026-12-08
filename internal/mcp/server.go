@@ -59,6 +59,7 @@ type CoordinatorClient interface {
 	UpdateIssue(ctx context.Context, issueID string, req core.UpdateIssueRequest) (core.Issue, error)
 	CreateNote(ctx context.Context, issueID, author, body string) (core.Note, error)
 	CreateNoteWithMode(ctx context.Context, issueID, author, body, invocationMode string) (core.Note, error)
+	RecordCorrection(ctx context.Context, issueID string, req core.CreateCorrectionRequest) (core.Event, error)
 	ListNotes(ctx context.Context, issueID string) ([]core.Note, error)
 	ListEvents(ctx context.Context, issueID string) ([]core.Event, error)
 	CloseIssue(ctx context.Context, issueID string, req core.CloseIssueRequest) (core.CloseIssueResult, error)
@@ -997,7 +998,7 @@ func toolReturnsUntrustedText(name string) bool {
 		"add_note", "list_notes", "list_issue_events", "import_issue", "publish_issue",
 		"operator_reset_attempts", "operator_close_issue", "operator_reopen_issue", "operator_release_issue",
 		"list_projects", "list_repositories", "list_worktrees",
-		"list_artifact_roots", "list_artifacts", "create_artifact", "list_issue_links":
+		"list_artifact_roots", "list_artifacts", "create_artifact", "list_issue_links", "record_correction":
 		return true
 	default:
 		return false

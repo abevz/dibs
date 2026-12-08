@@ -619,13 +619,17 @@ func printIssueFull(i core.Issue, l *core.IssueLease, events []core.Event, notes
 		fmt.Println("\nHistory:")
 		hasPayloads := false
 		for _, e := range events {
-			fmt.Printf("  [%s] %s by %s\n", e.CreatedAt, e.EventType, e.Actor)
-			if e.EventType != "note_added" && e.PayloadJSON != "" && e.PayloadJSON != "{}" {
+			fmt.Printf("  [%s] %s by %s%s\n", e.CreatedAt, e.EventType, e.Actor, supersededMarker(e.Superseded))
+			if e.Superseded || (e.EventType != "note_added" && e.PayloadJSON != "" && e.PayloadJSON != "{}") {
 				if !hasPayloads {
 					body.WriteString("\nEvent payloads:\n")
 					hasPayloads = true
 				}
 				fmt.Fprintf(&body, "  [%s] %s: %s\n", e.CreatedAt, e.EventType, e.PayloadJSON)
+				if e.Superseded {
+					fmt.Fprintf(&body, "Event ID:    %s [SUPERSEDED]\n", e.ID)
+					writeSupersedingCorrections(&body, e.SupersededBy)
+				}
 			}
 		}
 	}

@@ -84,6 +84,7 @@ type CoordinatorStore interface {
 	UnlinkArtifact(ctx context.Context, issueID, artifact, relation, actor string) error
 	ListIssueArtifacts(ctx context.Context, issueID string) ([]core.ArtifactRef, error)
 	CreateNote(ctx context.Context, issueID string, req core.CreateNoteRequest) (core.Note, error)
+	RecordCorrection(ctx context.Context, issueID string, req core.CreateCorrectionRequest) (core.Event, error)
 	ListNotes(ctx context.Context, issueID string) ([]core.Note, error)
 	ListEvents(ctx context.Context, issueID string) ([]core.Event, error)
 	ListGlobalEvents(ctx context.Context, since string, limit int) (core.EventPage, error)

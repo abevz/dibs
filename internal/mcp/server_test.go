@@ -190,6 +190,10 @@ func (f *fakeClient) CreateNote(_ context.Context, issueID, author, body string)
 func (f *fakeClient) CreateNoteWithMode(ctx context.Context, issueID, author, body, _ string) (core.Note, error) {
 	return f.CreateNote(ctx, issueID, author, body)
 }
+func (f *fakeClient) RecordCorrection(context.Context, string, core.CreateCorrectionRequest) (core.Event, error) {
+	return core.Event{}, nil
+}
+
 func (f *fakeClient) ListNotes(context.Context, string) ([]core.Note, error) { return f.notesResp, nil }
 func (f *fakeClient) ListEvents(context.Context, string) ([]core.Event, error) {
 	return f.eventsResp, nil

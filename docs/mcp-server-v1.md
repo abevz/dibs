@@ -59,7 +59,7 @@ issue and publish the result when the source is on GitHub.
 | `add_dependency`, `remove_dependency` | Maintain dependency edges. |
 | `list_artifact_roots`, `list_artifacts`, `create_artifact`, `list_issue_links`, `link_artifact`, `unlink_artifact` | Discover, register, and link artifacts. |
 | `claim_issue`, `heartbeat_issue`, `update_issue`, `release_issue`, `handoff_issue`, `close_issue`, `publish_issue` | Work under a session lease and report the result. |
-| `add_note`, `list_notes`, `list_issue_events`, `add_tag`, `remove_tag` | Record and inspect work history and tags. |
+| `add_note`, `list_notes`, `list_issue_events`, `record_correction`, `add_tag`, `remove_tag` | Record and inspect work history and tags. |
 
 Run a separate `dibs-mcp --operator` with `DIBS_OPERATOR_TOKEN` to expose
 `operator_claim_issue`, `operator_reset_attempts`, `control_pause`,
@@ -167,10 +167,24 @@ comment exists. These tools require `gh` 2.48.0 or newer on the `dibs-mcp`
 process `PATH`, GitHub authentication, and network access from that process.
 The daemon does not contact GitHub.
 
+## Audit corrections
+
+Use `record_correction` with `issue_id`, `target_kind` (`note` or `event`),
+`target_id`, `reason`, and `body`. Pass `actor` when `DIBS_ACTOR` is unset.
+The tool also accepts `invocation_mode` and `operation_id`. It returns
+`event`, whose type is `correction_recorded`, and `operation_id`.
+
+The target must belong to the same issue. Corrections can be recorded
+without a lease, including on closed issues. The original note or event
+stays in history. `list_notes` and `list_issue_events` add `superseded` and
+`superseded_by` to targets, with each direct correction in event sequence
+order. A correction event can itself be the target of a later correction.
+Model-facing history is delimited, including correction reasons and bodies.
+
 ## Retrying lifecycle mutations
 
 `create_issue`, `claim_issue`, `heartbeat_issue`, `release_issue`,
-`update_issue`, `handoff_issue`, and `close_issue` accept an optional
+`update_issue`, `handoff_issue`, `close_issue`, and `record_correction` accept an optional
 `operation_id` (8–128 printable ASCII characters). Supply and retain one ID
 for each logical mutation before the first call, then reuse that ID with the
 same arguments after an uncertain response. Exact replay returns the original

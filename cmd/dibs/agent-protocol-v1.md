@@ -160,7 +160,7 @@ legacy path; it must stay private because claim operation IDs can recover
 lease tokens. This is operation retry, not title-based deduplication.
 
 For MCP clients, `create_issue`, `claim_issue`, `heartbeat_issue`,
-`release_issue`, `update_issue`, `handoff_issue`, and `close_issue` accept the
+`release_issue`, `update_issue`, `handoff_issue`, `close_issue`, and `record_correction` accept the
 same optional `operation_id` contract. Generate and retain an ID before the
 first call when the entire MCP response might be lost. The server generates
 and returns an ID when omitted, but that ID is recoverable only if the caller
@@ -418,6 +418,25 @@ listed tag to match, not any):
 dibs issue ready --tag exec/auto
 dibs issue list --tag area/frontend --tag theme/dark
 ```
+
+## Correcting audit history
+
+Use a typed correction when a prior note or event contains an error.
+Obtain its ID from `dibs issue note list` or `dibs issue events list`.
+
+```sh
+dibs issue correct <issue-id> --target-kind note --target-id <note-id> \
+  --reason "The status in the earlier note was inaccurate" --body "Review is pending"
+```
+
+Use `--target-kind event` for an event ID, or use the MCP
+[`record_correction` tool](mcp-server-v1.md#audit-corrections). The target
+must belong to the same issue. These commands work on closed issues and
+require no lease. They append a `correction_recorded` event and keep the
+original entry in history. Note and event lists mark the original as
+superseded and display each direct correction. A later correction can also
+target the correction event. Use `--operation-id` or MCP `operation_id`
+to retry the original request after an ambiguous response.
 
 ## Event ordering
 

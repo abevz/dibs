@@ -9,11 +9,13 @@ import (
 
 // Note represents a comment attached to an issue.
 type Note struct {
-	ID        string `json:"id"`
-	IssueID   string `json:"issue_id"`
-	Author    string `json:"author"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"created_at"`
+	ID           string       `json:"id"`
+	IssueID      string       `json:"issue_id"`
+	Author       string       `json:"author"`
+	Body         string       `json:"body"`
+	CreatedAt    string       `json:"created_at"`
+	Superseded   bool         `json:"superseded,omitempty"`
+	SupersededBy []Correction `json:"superseded_by,omitempty"`
 }
 
 // CreateNoteRequest is the JSON body for POST /v1/issues/{issue_id}/notes.
@@ -25,13 +27,15 @@ type CreateNoteRequest struct {
 
 // Event represents an event in the issue activity timeline.
 type Event struct {
-	Sequence    int64  `json:"sequence"`
-	ID          string `json:"id"`
-	IssueID     string `json:"issue_id,omitempty"`
-	Actor       string `json:"actor"`
-	EventType   string `json:"event_type"`
-	PayloadJSON string `json:"payload_json"`
-	CreatedAt   string `json:"created_at"`
+	Sequence     int64        `json:"sequence"`
+	ID           string       `json:"id"`
+	IssueID      string       `json:"issue_id,omitempty"`
+	Actor        string       `json:"actor"`
+	EventType    string       `json:"event_type"`
+	PayloadJSON  string       `json:"payload_json"`
+	CreatedAt    string       `json:"created_at"`
+	Superseded   bool         `json:"superseded,omitempty"`
+	SupersededBy []Correction `json:"superseded_by,omitempty"`
 }
 
 // EventPage is a cursor-paginated page of global events.

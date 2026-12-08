@@ -94,6 +94,8 @@ var flagHelpText = map[string]flagHelp{
 	"--top":               {"N", "Show N costliest issues (positive integer)."},
 	"--since":             {"time-or-duration", "Start of the stats window, for example 24h or RFC3339 time."},
 	"--status":            {"status", "Issue status: open, in_progress, blocked, deferred, done, or cancelled; list accepts comma-separated values."},
+	"--target-id":         {"id", "Note or event ID on this issue."},
+	"--target-kind":       {"note|event", "Type of audit entry being corrected."},
 	"--tag":               {"namespace/value", "Issue tag; repeat the flag to add more on creation."},
 	"--title":             {"text", "Short title for the issue or artifact."},
 	"--ttl":               {"seconds", "Lease duration in seconds."},
@@ -103,6 +105,10 @@ var flagHelpText = map[string]flagHelp{
 }
 
 var commandFlagHelpText = map[string]map[string]flagHelp{
+	"issue correct": {
+		"--reason": {"text", "Why the audit entry is being corrected."},
+		"--body":   {"text", "Corrected audit text."},
+	},
 	"control pause": {"--reason": {"code", "One of operator_requested, operator_review, maintenance."}},
 	"control stop":  {"--reason": {"code", "One of operator_requested, operator_review, maintenance."}},
 	"init": {

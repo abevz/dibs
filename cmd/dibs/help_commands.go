@@ -79,6 +79,7 @@ var commandDescriptions = map[string]string{
 	"issue dependency add":    "Add a dependency or relation to another issue.",
 	"issue dependency remove": "Remove a dependency or relation between issues.",
 	"issue note add":          "Add a note to an issue.",
+	"issue correct":           "Record a correction to a note or event.",
 	"issue note list":         "List notes on an issue.",
 	"issue tag add":           "Add a namespaced tag to an issue.",
 	"issue tag remove":        "Remove a tag from an issue.",
