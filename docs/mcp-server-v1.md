@@ -7,10 +7,12 @@ unix-socket HTTP API and never talks to SQLite directly.
 
 Each request is one UTF-8 JSON-RPC object on one line. Responses are compact
 JSON-RPC objects followed by `\n`; notifications have no response. Blank input
-lines are ignored. Stdout contains protocol messages only; diagnostics go to stderr. `Content-Length` framing is
+lines are ignored. In stdio mode, stdout carries protocol messages and stderr carries diagnostics. `Content-Length` framing is
 not supported.
 
 ## Launch
+
+Check the binary version and short build revision with `dibs-mcp --version`.
 
 ```bash
 DIBS_SOCKET=~/.local/state/dibs/dibsd.sock \

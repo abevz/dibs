@@ -2,6 +2,94 @@
 
 ## Unreleased
 
+## v0.4.0 — 2026-12-08
+
+### Breaking changes
+
+- **MCP lease credentials (afc-125).** Claim tools return an in-memory,
+  session-scoped capability handle (`lease_handle`, format `lh_<32hex>`).
+  Pass it with `lease_generation` to lease-fenced MCP tools. MCP tool
+  schemas and results have removed the raw `lease_token` field. Supplying
+  that field fails closed with `invalid_lease_handle`. The server redacts
+  known lease secrets from errors and both response channels, and
+  `dibs-mcp` never reads `DIBS_LEASE_TOKEN`. After reconnecting, replay
+  `claim_issue` with the original arguments and `operation_id` to obtain
+  a fresh handle. A surviving MCP session can continue using an unexpired
+  handle after `dibsd` restarts on the same database. See the
+  [MCP handle contract](docs/mcp-server-v1.md#session-scoped-lease-handles).
+- **Operator MCP tools (afc-123).** `operator_close_issue`,
+  `operator_reopen_issue`, and `operator_release_issue` now require a
+  separate `dibs-mcp --operator` session alongside the other operator
+  tools. Configure `DIBS_OPERATOR_TOKEN` in the operator environment.
+
+### Upgrading from v0.3.1
+
+This upgrade requires no SQLite migration. Back up the database before
+upgrading, then install matching `dibs`, `dibsd`, and
+`dibs-mcp` binaries. Update MCP callers for the handle contract, restart
+`dibsd` and your MCP clients, and run `dibs doctor` to verify version parity.
+See [backups](docs/operations.md#backup) and
+[release binary updates](docs/install.md#update-release-binaries).
+
+### Added
+
+- **Operator dispatch restrictions (afc-194).** Active pause and stop
+  suppress dispatch through `ready`, `claim`, and `issue run`. Operators
+  can use `--operator-override --reason` or MCP `operator_claim_issue`.
+  `issue get` and `watch` show dispatch restrictions, and
+  `control_changed` events refresh watch immediately.
+- **Automatic attempt cap (afc-191).** `DIBS_MAX_AUTO_ATTEMPTS` defaults to
+  `3` and accepts `0` to disable the cap. A capped issue moves to
+  `blocked` with an `ATTEMPT CAP REACHED:` note and an
+  `attempt_cap_reached` event. Watch shows `CAPPED`. Operators can reset
+  attempts through HTTP or the CLI's `operator-reset-attempts` command,
+  or call `operator_reset_attempts` from an operator MCP session.
+- **Parallel agent recipe (afc-133).** Added the
+  [external runner](contrib/examples/parallel-run.sh) and its
+  [smoke test](contrib/examples/test-parallel-run.sh), a
+  [documentation index](docs/README.md), and a
+  [parallel execution guide](docs/parallel-agents.md) linking verified
+  Claude Code, Codex, and plain CLI/tmux setups. A built-in `dibs swarm`
+  is outside the product scope.
+- **External-agent MCP workflows (afc-123).** Added `add_dependency`,
+  `remove_dependency`, `list_artifact_roots`, `list_artifacts`,
+  `create_artifact`, `list_issue_links`, `link_artifact`, and
+  `unlink_artifact`. `list_issues` accepts multi-value project, status,
+  and issue-type filters. Artifact-list repository filters escape query
+  values.
+- **Audit corrections (afc-97).** Append a typed `correction_recorded`
+  event to supersede a note or event on the same issue without changing
+  the original entry. Use `POST /v1/issues/{id}/corrections`,
+  `dibs issue correct`, or MCP `record_correction`. History shows
+  `[SUPERSEDED]` and the corrections, and watch labels correction events.
+- **Doctor diagnostics (afc-195).** `dibs doctor` checks
+  `dibs-mcp --version` parity and duplicate binaries, missing registered
+  worktrees with scoped `dibs worktree prune` hints, and stale unleased
+  `in_progress` issues. It groups stale `AGENTS.md` integration blocks by
+  repository in text and `--json`.
+
+### Changed
+
+- **Untrusted text boundaries (afc-192).** MCP model-facing text, `hooks
+  session-start`, recovery context, CLI text reads, and PTY-safe watch
+  frames use per-response random-ID `<dibs_untrusted_data>` tags. The
+  notice directs agents to treat the content as data. MCP
+  `structuredContent` stays unwrapped.
+- **Quiescence before completion (afc-193).** `dibs hooks complete`,
+  `dibs issue close`, and the final close in `dibs issue run` reuse the
+  afc-189 verified safe point also used for stop acknowledgement. Report
+  activity through `dibs hooks activity` or `dibs hooks activity-hook`.
+  See the [Claude Code hook configuration](contrib/hooks/claude-code/quiescence-hooks.json)
+  and the [Codex coverage limits](docs/guides/codex.md#background-work-and-completion).
+
+### Fixed
+
+- **Failure handoff output (afc-136).** `dibs issue run` records the child
+  exit code and up to 2 KiB and 40 lines per stream from stdout and stderr
+  in failure `HANDOFF:` notes. It redacts `DIBS_LEASE_TOKEN` and
+  `DIBS_OPERATOR_TOKEN` and accepts an optional `DIBS_REDACT_REGEX`.
+  Successful runs attach no output tail.
+
 ## v0.3.1 — 2026-11-27
 
 ### Fixed
