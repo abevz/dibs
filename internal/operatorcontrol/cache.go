@@ -1,5 +1,5 @@
 // Package operatorcontrol implements the trusted local tool gate. Its cache
-// stores only coordinator decisions and lease deadlines, never credentials.
+// stores coordinator decisions, lease deadlines, and activity labels.
 package operatorcontrol
 
 import (
@@ -35,6 +35,8 @@ type attempt struct {
 	Targets        []core.ControlTarget `json:"targets,omitempty"`
 	Retired        bool                 `json:"retired,omitempty"`
 	HeartbeatCount int64                `json:"heartbeat_count,omitempty"`
+	Aliases        []string             `json:"aliases,omitempty"`
+	ActiveWork     []ActiveWork         `json:"active_work,omitempty"`
 }
 
 type state struct {

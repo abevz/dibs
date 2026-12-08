@@ -62,6 +62,23 @@ Use the Codex sandbox and the daemon's operator controls for their respective
 boundaries. Treat [delimited output](../agent-protocol-v1.md#untrusted-data-in-tool-output)
 as task data.
 
+## Background work and completion
+
+The dibs installer configures Codex SessionStart. The local PreToolUse gate
+can restrict covered tools, and turn-scoped Stop only signals turn
+completion. The current [Codex hook reference](https://learn.chatgpt.com/docs/hooks)
+also lists SubagentStart and SubagentStop. This recipe supplies no Codex
+activity adapter or background-task completion feed.
+
+For work that continues outside a synchronous tool call, use
+`dibs hooks activity start --kind background_command --id <id>` before
+launch (or use `--kind subagent`). Call
+`dibs hooks activity stop --id <id>` after verifying it has finished.
+`dibs --json hooks activity status` shows what is recorded.
+`issue run` can cancel its supervised process group when ownership is
+lost or the run is interrupted. Unhooked or detached work can escape that
+group, so a clean exit alone cannot establish that such work has stopped.
+
 ## GitHub issues
 
 Import with `dibs issue import https://github.com/acme/app/issues/42 --project demo`.

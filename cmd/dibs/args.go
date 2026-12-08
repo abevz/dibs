@@ -32,12 +32,17 @@ var commandRoutes = map[string]argRoute{
 	"control hook":   {"--serial?", 0},
 	"update":         {"--check? --rollback? --prerelease? --yes? --restart?", 0},
 	"health":         {"", 0}, "doctor": {"", 0}, "protocol": {"", 0}, "version": {"", 0},
-	"init":                {"--path --dry-run? --project --repo --default-branch", 0},
-	"watch":               {"--project --interval --once?", 0},
-	"hooks install":       {"--agent --path", 0},
-	"hooks session-start": {"--agent --project", 0},
-	"hooks complete":      {"--pr-url --commit-sha --branch --note", 0},
-	"daemon start":        {"", 0}, "daemon stop": {"", 0},
+	"init":                  {"--path --dry-run? --project --repo --default-branch", 0},
+	"watch":                 {"--project --interval --once?", 0},
+	"hooks install":         {"--agent --path", 0},
+	"hooks session-start":   {"--agent --project", 0},
+	"hooks activity-hook":   {"", 0},
+	"hooks activity start":  {"--kind --id --detail --issue --lease-generation", 0},
+	"hooks activity stop":   {"--id --issue --lease-generation", 0},
+	"hooks activity status": {"--issue --lease-generation", 0},
+	"hooks activity clear":  {"--reason --issue --lease-generation", 0},
+	"hooks complete":        {"--pr-url --commit-sha --branch --note", 0},
+	"daemon start":          {"", 0}, "daemon stop": {"", 0},
 	"project add": {"--key --name --description", 0}, "project list": {"", 0},
 	"repo add": {"--project --logical-name --canonical-git-dir --default-branch --remotes", 0}, "repo list": {"--project", 0}, "repo relocate": {"--repo --new-path --operation-id", 0},
 	"worktree register": {"--repo --absolute-path --branch --head-commit --remote-name --remote-branch --main? --ephemeral?", 0},
@@ -75,6 +80,9 @@ var commandRoutes = map[string]argRoute{
 }
 
 var requiredCommandFlags = map[string]string{
+	"hooks activity start":   "--kind --id",
+	"hooks activity stop":    "--id",
+	"hooks activity clear":   "--reason",
 	"hooks install":          "--agent",
 	"hooks session-start":    "--agent",
 	"project add":            "--key --name",
@@ -113,6 +121,15 @@ func validateCommandArgs(args []string) error {
 			return argumentError(args[0] + " subcommand is required")
 		}
 		path = append(path, args[1])
+		if args[0] == "hooks" && args[1] == "activity" {
+			if len(args) < 3 {
+				return argumentError("hooks activity subcommand is required")
+			}
+			if isHelpArg(args[2]) {
+				return nil
+			}
+			path = append(path, args[2])
+		}
 	case "issue":
 		if len(args) < 2 {
 			return argumentError("issue subcommand is required")

@@ -29,6 +29,8 @@ func TestRootAndGroupHelpWithoutDaemon(t *testing.T) {
 		{[]string{"issue", "--help"}, []string{"Usage: dibs issue <subcommand>", "claim                Acquire a lease", "dependency           Manage dependencies", "operator-release     Clear a stuck lease"}},
 		{[]string{"issue", "dependency", "--help"}, []string{"Usage: dibs issue dependency <subcommand>", "Add a dependency or relation", "Remove a dependency or relation"}},
 		{[]string{"issue", "correct", "--help"}, []string{"Usage: dibs issue correct", "--target-kind", "--target-id", "Corrected audit text."}},
+		{[]string{"hooks", "activity", "--help"}, []string{"Usage: dibs hooks activity <subcommand>", "Show quiescence", "Record a running"}},
+		{[]string{"hooks", "activity", "start", "--help"}, []string{"Usage: dibs hooks activity start", "--kind", "background_command|subagent", "--id"}},
 		{[]string{"issue", "note", "--help"}, []string{"Usage: dibs issue note <subcommand>", "Add a note", "List notes"}},
 		{[]string{"dependency", "--help"}, []string{"Usage: dibs dependency <subcommand>", "Add a dependency or relation"}},
 		{[]string{"dependency", "add", "--help"}, []string{"Usage: dibs issue dependency add", "Add a dependency or relation"}},

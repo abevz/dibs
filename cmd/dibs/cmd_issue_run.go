@@ -392,6 +392,11 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 			}
 		}
 	}
+	var safePointErr error
+	if runErr == nil {
+		safePointErr = checkCompletionSafePoint(background, c, issueID, claim.LeaseGeneration)
+		runErr = safePointErr
+	}
 	if runErr == nil {
 		expectedVersion := claim.Version
 		if controlEnabled {
@@ -436,6 +441,10 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	secrets := map[string]string{
 		"DIBS_LEASE_TOKEN":    claim.LeaseToken,
 		"DIBS_OPERATOR_TOKEN": config.EnvOrDefault("DIBS_OPERATOR_TOKEN", ""),
+	}
+	if safePointErr != nil && ctx.Err() == nil {
+		handoffNote = "HANDOFF: completion refused after the command exited successfully. " +
+			runoutput.RedactSecrets(safePointErr.Error(), secrets, redactExtra)
 	}
 	handoffNote += "\nRecovery pending; lease retained until TTL; heartbeat stopped."
 	handoffNote += runoutput.RedactSecrets(runWorkContext(), secrets, redactExtra)

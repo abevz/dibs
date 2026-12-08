@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -15,7 +16,7 @@ import (
 	"github.com/abevz/dibs/internal/untrusted"
 )
 
-const hooksUsage = "Usage: dibs hooks <install|session-start|complete>\nRun an agent with: dibs issue run <issue-id> --require-complete -- <agent command>"
+const hooksUsage = "Usage: dibs hooks <install|session-start|complete|activity|activity-hook>\nRun an agent with: dibs issue run <issue-id> --require-complete -- <agent command>"
 
 func runHooks(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) == 0 {
@@ -27,13 +28,17 @@ func runHooks(ctx context.Context, c *client.Client, args []string) error {
 	case "session-start":
 		return hookSessionStart(ctx, c, args[1:])
 	case "complete":
-		return hookComplete(args[1:])
+		return hookComplete(ctx, c, args[1:])
+	case "activity":
+		return runHooksActivity(ctx, c, args[1:])
+	case "activity-hook":
+		return runActivityHook(ctx, c, os.Stdin)
 	default:
 		return usageErr(hooksUsage, "unknown hooks subcommand")
 	}
 }
 
-func hookComplete(args []string) error {
+func hookComplete(ctx context.Context, c *client.Client, args []string) error {
 	usage := "Usage: dibs hooks complete [--pr-url <url>] [--commit-sha <sha>] [--branch <name>] [--note <text>]"
 	var marker completionMarker
 	if len(args)%2 != 0 {
@@ -56,6 +61,13 @@ func hookComplete(args []string) error {
 	path := os.Getenv("DIBS_COMPLETION_FILE")
 	if path == "" || os.Getenv("DIBS_LEASE_TOKEN") == "" || os.Getenv("DIBS_ISSUE_ID") == "" {
 		return fmt.Errorf("hooks complete requires an active dibs issue run --require-complete child")
+	}
+	generation, err := strconv.ParseInt(os.Getenv("DIBS_LEASE_GENERATION"), 10, 64)
+	if err != nil || generation <= 0 {
+		return fmt.Errorf("hooks complete requires a positive DIBS_LEASE_GENERATION")
+	}
+	if err := checkCompletionSafePoint(ctx, c, os.Getenv("DIBS_ISSUE_ID"), generation); err != nil {
+		return err
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {

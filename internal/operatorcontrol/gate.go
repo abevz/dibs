@@ -211,6 +211,15 @@ func (g Gate) Check(ctx context.Context, req core.ControlStatusRequest, quiescen
 			s.apply(result.ControlSignal, result.Resumes)
 			targets = result.Targets
 		}
+		if quiescent && req.IssueID != "" {
+			issueIDs := []string{req.IssueID}
+			for _, target := range targets {
+				if target.Kind == "issue" {
+					issueIDs = append(issueIDs, target.ID)
+				}
+			}
+			quiescent, _ = s.safePoint(issueIDs, req.LeaseGeneration)
+		}
 		for _, target := range targets {
 			signal := s.Observations[targetKey(target)].Signal
 			severity, prior := core.ControlSeverity(signal.Control), core.ControlSeverity(effective.Control)
