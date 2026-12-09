@@ -30,8 +30,9 @@ permissions.
 
 A scratch daemon and locally installed CLI verified `ls`, `issue list`,
 `issue ready`, `issue get` (brief and full), `issue note list`, and
-`issue events list` using terminal and redirected stdout. On the baseline,
-the terminal cases emitted the delimiter and notice. With the fix, they
-emit plain text by default, and redirected output and
-`DIBS_FORCE_UNTRUSTED_DATA=1` on a terminal retain the boundary. The forced
-setting also preserves JSON output.
+`issue events list` using terminal and redirected stdout. Human terminal
+output is plain by default. Each supported environment marker and a known
+agent ancestor behind an intermediate process retain the boundary on a
+pseudo-terminal. Tests cover `always`, `auto`, `never`, and an invalid mode,
+including the mandatory boundary with `never` on redirected stdout. JSON
+output retains its format under `always`.

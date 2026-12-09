@@ -319,6 +319,17 @@ func resolveActor(flagVal string) (string, error) {
 }
 
 func getParentAgent() string {
+	return findParentProcess(func(name string) bool {
+		switch name {
+		case "bash", "sh", "zsh", "tmux", "tmux: server", "su", "sudo", "sshd", "systemd", "init":
+			return false
+		default:
+			return true
+		}
+	})
+}
+
+func findParentProcess(matches func(string) bool) string {
 	pid := os.Getppid()
 	for pid > 1 {
 		statPath := fmt.Sprintf("/proc/%d/stat", pid)
@@ -331,8 +342,7 @@ func getParentAgent() string {
 		idx2 := strings.LastIndexByte(s, ')')
 		if idx1 != -1 && idx2 != -1 && idx2 > idx1 {
 			comm := s[idx1+1 : idx2]
-			// Skip common shells and daemons
-			if comm != "bash" && comm != "sh" && comm != "zsh" && comm != "tmux" && comm != "tmux: server" && comm != "su" && comm != "sudo" && comm != "sshd" && comm != "systemd" && comm != "init" {
+			if matches(comm) {
 				return fmt.Sprintf("%s-%d", comm, pid)
 			}
 			parts := strings.Split(s[idx2+2:], " ")

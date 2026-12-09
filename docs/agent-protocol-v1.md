@@ -103,9 +103,12 @@ Each data block has a fresh ID, and embedded tag prefixes are neutralized.
 
 Dibs delimits MCP text for tools that return stored content, SessionStart
 ready lists, prior handoffs, and watch frames. Plain-text CLI issue, note,
-and event reads omit delimiters and the notice on terminal stdout. Set
-`DIBS_FORCE_UNTRUSTED_DATA=1` to retain them on a terminal. Redirected stdout
-always retains them for these text reads.
+and event reads always retain the boundary on redirected stdout. On a
+terminal, `DIBS_UNTRUSTED_DELIMITERS=auto` (the default) retains the boundary
+when Dibs sees agent or CI environment markers or recognizes an agent in the
+process tree. Set `DIBS_UNTRUSTED_DELIMITERS=always` to force the boundary or
+`DIBS_UNTRUSTED_DELIMITERS=never` to display plain terminal text. An invalid
+setting retains the boundary.
 
 HTTP responses, CLI `--json`, and MCP `structuredContent` carry JSON
 without delimiter tags. MCP result channels use session lease handles and

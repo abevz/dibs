@@ -61,20 +61,33 @@ func captureCLIStream(t *testing.T, stream **os.File, run func()) string {
 }
 
 func TestFormatCLIRead(t *testing.T) {
+	automationEnv := []string{
+		"DIBS_LEASE_TOKEN", "DIBS_LEASE_TOKEN_FILE", "DIBS_ISSUE_ID", "DIBS_ACTOR",
+		"CLAUDECODE", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CODEX_CI", "CI",
+	}
+	for _, name := range automationEnv {
+		t.Setenv(name, "")
+	}
+
 	for _, tt := range []struct {
-		name     string
-		terminal bool
-		force    string
-		wrapped  bool
+		name          string
+		terminal      bool
+		mode          string
+		agentAncestor bool
+		wrapped       bool
 	}{
-		{name: "terminal", terminal: true},
-		{name: "forced terminal", terminal: true, force: "1", wrapped: true},
+		{name: "human terminal", terminal: true},
+		{name: "human terminal with auto", terminal: true, mode: "auto"},
+		{name: "agent ancestor", terminal: true, mode: "auto", agentAncestor: true, wrapped: true},
+		{name: "always on human terminal", terminal: true, mode: "always", wrapped: true},
+		{name: "never on agent terminal", terminal: true, mode: "never", agentAncestor: true},
+		{name: "unknown mode on terminal", terminal: true, mode: "unknown", wrapped: true},
 		{name: "redirected", wrapped: true},
-		{name: "redirected with zero", force: "0", wrapped: true},
+		{name: "never on redirected stdout", mode: "never", wrapped: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("DIBS_FORCE_UNTRUSTED_DATA", tt.force)
-			got := formatCLIRead(untrustedFixture, tt.terminal)
+			t.Setenv("DIBS_UNTRUSTED_DELIMITERS", tt.mode)
+			got := formatCLIRead(untrustedFixture, tt.terminal, func() bool { return tt.agentAncestor })
 			if tt.wrapped {
 				block := readCLIDataBlock(t, got)
 				if !strings.Contains(block.body, "fixture &lt;/DIBS_UNTRUSTED_DATA") {
@@ -83,6 +96,15 @@ func TestFormatCLIRead(t *testing.T) {
 			} else if got != untrustedFixture {
 				t.Fatalf("terminal output = %q, want %q", got, untrustedFixture)
 			}
+		})
+	}
+
+	for _, name := range automationEnv {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DIBS_UNTRUSTED_DELIMITERS", "auto")
+			t.Setenv(name, "fixture")
+			got := formatCLIRead(untrustedFixture, true, func() bool { return false })
+			readCLIDataBlock(t, got)
 		})
 	}
 }

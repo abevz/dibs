@@ -33,6 +33,9 @@ Delimiting is defense in depth against prompt injection. Operator
 credentials, tool gates, and OS isolation enforce authority and access.
 
 For afc-196, the CLI issue detail, issue table, note list, and event list
-renderers check stdout for a terminal. They use plain text on a terminal
-unless `DIBS_FORCE_UNTRUSTED_DATA=1` is set. Recovery output, hook context,
+renderers always delimit redirected stdout. On terminal stdout,
+`DIBS_UNTRUSTED_DELIMITERS` defaults to `auto`, which retains the boundary
+when a nonempty agent or CI environment marker or a known agent ancestor is
+present. `always` retains the boundary, `never` selects plain terminal text,
+and an invalid value retains the boundary. Recovery output, hook context,
 MCP text, and watch rendering keep their unconditional boundaries.
