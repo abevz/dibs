@@ -2217,7 +2217,7 @@ func runIssueNoteList(ctx context.Context, c *client.Client, args []string) erro
 	}
 	var text strings.Builder
 	writeIssueNotes(&text, notes)
-	fmt.Println(untrusted.Wrap(text.String()))
+	printCLIRead(text.String())
 	return nil
 }
 
@@ -2415,6 +2415,6 @@ func runIssueEventsList(ctx context.Context, c *client.Client, args []string) er
 		writeSupersedingCorrections(&text, e.SupersededBy)
 		text.WriteByte('\n')
 	}
-	fmt.Println(untrusted.Wrap(text.String()))
+	printCLIRead(text.String())
 	return nil
 }
