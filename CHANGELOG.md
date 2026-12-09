@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## v0.4.1 — 2026-12-09
+
+### Fixed
+
+- **CLI output on human terminals (afc-196).** Plain-text issue, note, and
+  event reads omit the `<dibs_untrusted_data>` tags and notice on human
+  terminals by default. Redirected stdout always retains the boundary,
+  and automated or agent pseudo-terminals retain it in automatic mode.
+  On a terminal, `DIBS_UNTRUSTED_DELIMITERS=always` forces the boundary,
+  `auto` uses detection (the default), and `never` selects plain text.
+  MCP text, SessionStart hooks, and recovery context retain their boundaries.
+
 ## v0.4.0 — 2026-12-08
 
 ### Breaking changes
