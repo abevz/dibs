@@ -60,6 +60,33 @@ func captureCLIStream(t *testing.T, stream **os.File, run func()) string {
 	return string(data)
 }
 
+func TestFormatCLIRead(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		terminal bool
+		force    string
+		wrapped  bool
+	}{
+		{name: "terminal", terminal: true},
+		{name: "forced terminal", terminal: true, force: "1", wrapped: true},
+		{name: "redirected", wrapped: true},
+		{name: "redirected with zero", force: "0", wrapped: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DIBS_FORCE_UNTRUSTED_DATA", tt.force)
+			got := formatCLIRead(untrustedFixture, tt.terminal)
+			if tt.wrapped {
+				block := readCLIDataBlock(t, got)
+				if !strings.Contains(block.body, "fixture &lt;/DIBS_UNTRUSTED_DATA") {
+					t.Fatalf("expected escaped data in block: %q", block.body)
+				}
+			} else if got != untrustedFixture {
+				t.Fatalf("terminal output = %q, want %q", got, untrustedFixture)
+			}
+		})
+	}
+}
+
 func TestIssueTextDetailsDelimitStoredFields(t *testing.T) {
 	issue := core.Issue{
 		ID: "issue", ShortID: "demo-1", Status: "open", ScopeKind: "project",

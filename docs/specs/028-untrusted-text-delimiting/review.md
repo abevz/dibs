@@ -25,3 +25,13 @@ metadata and ordinary status tool responses retain their existing formats.
 Interactive watch removes terminal controls from data and preserves complete
 marker lines within the available frame. Operator and isolation gates enforce
 permissions.
+
+## afc-196 follow-up
+
+A scratch daemon and locally installed CLI verified `ls`, `issue list`,
+`issue ready`, `issue get` (brief and full), `issue note list`, and
+`issue events list` using terminal and redirected stdout. On the baseline,
+the terminal cases emitted the delimiter and notice. With the fix, they
+emit plain text by default, and redirected output and
+`DIBS_FORCE_UNTRUSTED_DATA=1` on a terminal retain the boundary. The forced
+setting also preserves JSON output.

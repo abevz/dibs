@@ -6,3 +6,6 @@
 - R3. Preserve stored bytes and machine-readable HTTP, CLI, and MCP payloads.
 - R4. Verify the output boundaries with mismatched and matching delimiter
   lookalikes, including mixed case, and preserve the existing text fields.
+- R5 (afc-196). Omit the delimiter and notice from plain-text CLI issue,
+  note, and event reads on terminal stdout by default. Allow callers to force
+  the boundary on a terminal and keep it mandatory on redirected stdout.

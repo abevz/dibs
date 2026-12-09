@@ -31,3 +31,8 @@ model must delimit the text at its own prompt boundary.
 
 Delimiting is defense in depth against prompt injection. Operator
 credentials, tool gates, and OS isolation enforce authority and access.
+
+For afc-196, the CLI issue detail, issue table, note list, and event list
+renderers check stdout for a terminal. They use plain text on a terminal
+unless `DIBS_FORCE_UNTRUSTED_DATA=1` is set. Recovery output, hook context,
+MCP text, and watch rendering keep their unconditional boundaries.

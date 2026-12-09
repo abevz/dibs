@@ -102,8 +102,12 @@ notes, and imported content to understand the task under that authority.
 Each data block has a fresh ID, and embedded tag prefixes are neutralized.
 
 Dibs delimits MCP text for tools that return stored content, SessionStart
-ready lists, prior handoffs, CLI issue, note, and event text, and watch
-frames. HTTP responses, CLI `--json`, and MCP `structuredContent` carry JSON
+ready lists, prior handoffs, and watch frames. Plain-text CLI issue, note,
+and event reads omit delimiters and the notice on terminal stdout. Set
+`DIBS_FORCE_UNTRUSTED_DATA=1` to retain them on a terminal. Redirected stdout
+always retains them for these text reads.
+
+HTTP responses, CLI `--json`, and MCP `structuredContent` carry JSON
 without delimiter tags. MCP result channels use session lease handles and
 redact known raw lease credentials. If an integration hands those JSON
 values to a model, delimit the text where it is inserted. Operator credentials, tool

@@ -20,7 +20,6 @@ import (
 	"github.com/abevz/dibs/internal/firstuse"
 	"github.com/abevz/dibs/internal/ghsync"
 	"github.com/abevz/dibs/internal/github"
-	"github.com/abevz/dibs/internal/untrusted"
 )
 
 var jsonOutput bool
@@ -486,7 +485,7 @@ func printIssueDetailed(i core.Issue, l *core.IssueLease) {
 		fmt.Printf("Dispatch:    blocked — %s\n", i.DispatchBlock.Summary)
 	}
 	fmt.Printf("Type:       %s\n", i.IssueType)
-	fmt.Println(untrusted.Wrap(fmt.Sprintf("Title:      %s", i.Title)))
+	printCLIRead(fmt.Sprintf("Title:      %s", i.Title))
 	if i.ExternalKey != "" {
 		fmt.Printf("External:   %s\n", i.ExternalKey)
 	}
@@ -637,7 +636,7 @@ func printIssueFull(i core.Issue, l *core.IssueLease, events []core.Event, notes
 		}
 	}
 	fmt.Println()
-	fmt.Println(untrusted.Wrap(body.String()))
+	printCLIRead(body.String())
 }
 
 // issueColumn is one selectable column of the issue table: its --columns key,
@@ -759,7 +758,7 @@ func printIssuesTable(issues []core.Issue, columns []string) {
 		fmt.Fprintf(&rows, rowFormat, rowArgs...)
 	}
 	if rows.Len() > 0 {
-		fmt.Println(untrusted.Wrap(rows.String()))
+		printCLIRead(rows.String())
 	}
 }
 
