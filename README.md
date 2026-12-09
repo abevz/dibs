@@ -23,7 +23,7 @@ From a Git repository not yet registered with dibs on Linux or macOS, install
 the versioned release, initialize dibs, create a task, and claim it:
 
 ```sh
-curl -fsSL https://github.com/abevz/dibs/releases/download/v0.4.0/install.sh | sh /dev/stdin
+curl -fsSL https://github.com/abevz/dibs/releases/download/v0.4.1/install.sh | sh /dev/stdin
 ~/.local/bin/dibs init
 ~/.local/bin/dibs issue create --project myapp --scope-kind project --title "First task"
 ~/.local/bin/dibs issue claim myapp-1 --holder "$USER"
@@ -42,7 +42,7 @@ and macOS architectures.
 If you prefer to inspect the script before running it:
 
 ```sh
-curl -fsSL -o install.sh https://github.com/abevz/dibs/releases/download/v0.4.0/install.sh
+curl -fsSL -o install.sh https://github.com/abevz/dibs/releases/download/v0.4.1/install.sh
 less install.sh
 sh install.sh
 ```
@@ -131,7 +131,7 @@ the agent, and the closing note and branch are posted publicly. See the
 
 ## Current scope
 
-v0.4.0 supports local issue, dependency, artifact, note, correction, and
+v0.4.1 supports local issue, dependency, artifact, note, correction, and
 evidence tracking. Coordination includes leases, automatic attempt caps,
 operator control, quiescence checks before completion, and live watch.
 Import a single GitHub issue and publish its result, or run the full
