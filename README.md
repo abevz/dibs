@@ -4,16 +4,30 @@ When two local AI agents pick the same task, both can spend time on it before
 either notices. `dibs` gives them a shared ready queue and an atomic claim:
 one gets the lease, while the other sees that the work is taken.
 
-![Two agents claim the same task at once: one gets the lease, the other moves to the next task; a failed run hands its task back to the queue and the other agent finishes it](docs/assets/dibs-race-demo.gif)
+![Two workers contest demo-1. After a failed attempt on demo-3, one hands it off and the other finishes it.](docs/assets/dibs-race-handoff.gif)
 
-Two simulated agents (shell scripts named claude and codex, not real model
-sessions) drain one queue with `dibs issue run --require-complete` while
-`dibs watch` shows the board. Both try `demo-1` at the same moment and exactly
-one gets the lease. The first attempt at `demo-3` fails, so its lease is handed
-off and the task returns to the queue. The losing agent prints dibs's own
-`lease_held` message. It was recorded with the published `v0.1.0-rc.3`
-binaries, a temporary daemon, and temporary state; re-record it with
-[`contrib/demo/record.sh`](contrib/demo/record.sh).
+*Recorded terminal output from the v0.4.1 Linux amd64 binaries with
+updated, unreleased demo scripts. Two shell scripts simulate the workers
+without calling any models.*
+
+Both workers try to claim `demo-1`. One wins, and the other sees
+`lease_held` and picks up `demo-2`. The first attempt at `demo-3`
+deliberately fails. In v0.4.1, `dibs issue run --require-complete`
+records a recovery note and **keeps the lease**. The demo checks the
+failed attempt and explicitly calls `dibs issue handoff` before expiry.
+The other worker can then claim `demo-3` and finish it.
+
+Run the [local race](contrib/demo/race.sh) with Bash, Git, jq and tmux.
+Point `DIBS_BIN_DIR` at the directory containing both release binaries.
+Press `q` to exit.
+
+```sh
+DIBS_BIN_DIR="$HOME/.local/bin" contrib/demo/race.sh
+```
+
+[Historical GIF · v0.1.0-rc.3](docs/assets/dibs-race-demo.gif).
+That version returned failed work automatically. The archived recording
+shows a process ID and hostname. Use the GIF above for v0.4.1.
 
 **Your AI agents call dibs on work. Exactly one wins.**
 
@@ -59,9 +73,10 @@ create task -> ready queue -> atomic claim -> heartbeat -> handoff or close
 `dibs` tracks issues, dependencies, leases, notes, and events across projects,
 repositories, and Git worktrees. An unexpired lease keeps a task out of the
 ready queue. If the worker disappears, the lease expires so the task can be
-picked up again. `dibs issue run` wraps a child command with claim, heartbeat,
-and close or handoff behavior, without putting the lease token on the command
-line.
+picked up again. `dibs issue run` claims work, renews the lease while the
+child runs and closes on success. A failed run leaves a recovery note and
+retains the lease until expiry or an explicit handoff. The lease token stays
+off the command line.
 
 The daemon is the single writer to a local SQLite database. The CLI and MCP
 wrapper use its HTTP API over a Unix socket. Specs and source code stay in Git;
@@ -79,9 +94,9 @@ dependencies and last five notes. Esc returns; q quits and r refreshes.
 The STALE lane marks in-progress issues without active leases, with age since
 expiry when available or since the last issue update.
 `dibs watch --project <key>` opens a live,
-read-only view of ready work, active lease holders and remaining time,
-blockers, and recent events. Use `--once` for a complete text snapshot without terminal padding or `--json` for
-a machine-readable one. It does not claim tasks. Active `issue run` leases show
+read-only view of ready work, active leases with remaining time, and
+blockers. Use `--once` for a text snapshot including holders and recent
+events or `--json` for a machine-readable snapshot. It does not claim tasks. Active `issue run` leases show
 their self-reported supervisor PID and host. New manual `issue claim` leases
 show a caller ancestor PID and host when available; that process can exit while
 the lease remains active. These values are diagnostics, not lease ownership.

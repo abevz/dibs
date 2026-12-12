@@ -5,7 +5,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-out="${1:-$root/docs/assets/dibs-race-demo.gif}"
+out="${1:-$root/docs/assets/dibs-race-handoff.gif}"
 tape_src="${DEMO_TAPE:-contrib/demo/race.tape}"
 frames="$root/.demo-frames"
 tmp="$root/.demo-tmp"

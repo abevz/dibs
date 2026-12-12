@@ -584,3 +584,26 @@ in isolated configuration, and a direct `dibs-mcp` request reached the
 scratch daemon. Claude listed the configuration with its health check
 pending checkout trust. Model sessions, host trust prompts, and live
 GitHub publication were outside this verification.
+
+## afc-201 — Race demo recovery
+
+Local verification for R-06 and R-09, pending independent review.
+Since afc-185, a failed run keeps its lease. The simulated worker checks
+the failed attempt, recovery metadata and active lease before calling
+`issue handoff`. If the ready queue empties while work remains, the peer
+polls for up to 15 seconds. The CLI and daemon are unchanged.
+
+With the Linux amd64 v0.4.1 release, `contrib/demo/test-race.sh` held the
+handoff until the peer saw an empty queue. It verified release, peer
+retry and completion, plus negative cases including a stale attempt,
+a rejected handoff and a stalled queue. `contrib/demo/test-race-git.sh`
+checked that inherited Git settings cannot redirect the demo index or
+objects. Both regressions failed before the respective fixes.
+
+Two isolated `contrib/demo/race.sh` sessions confirmed one contested
+owner, distinct tasks, retained ownership after failure, a ready interval
+after explicit release, and four completed issues with zero active leases.
+The README GIF renders sanitized terminal text sampled from one of those
+sessions with the updated scripts. The rc.3 recording remains under a
+historical caption. The alternative VHS recorder was not verified. Launch
+approval and publication remain with the owner in `afc-134`.
