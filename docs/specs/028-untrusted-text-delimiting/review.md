@@ -36,3 +36,13 @@ agent ancestor behind an intermediate process retain the boundary on a
 pseudo-terminal. Tests cover `always`, `auto`, `never`, and an invalid mode,
 including the mandatory boundary with `never` on redirected stdout. JSON
 output retains its format under `always`.
+
+## afc-202 follow-up
+
+Interactive watch and text snapshots now use the same terminal policy as
+issue reads. The human board regression failed on the unconditional notice
+before the fix. Focused tests cover the plain board, narrow issue details,
+control filtering, bounded wrapped frames, redirected text and JSON.
+A scratch install with an isolated daemon verified live and one-shot output
+on a human PTY, a CI-marked PTY and a terminal with `always`. A pipe retained
+the boundary with `never`. The JSON snapshot parsed without text tags.
