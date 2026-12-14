@@ -6,3 +6,4 @@
 - [x] R3, R4. Verify JSON compatibility, audit the boundaries, and update the protocol.
 - [x] R5. Verify human and automated terminal output, explicit overrides,
   and mandatory delimiting on redirected stdout for plain-text CLI reads.
+- [x] R6. Test human and automated watch frames, piped snapshots and JSON.

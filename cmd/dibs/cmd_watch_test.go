@@ -70,6 +70,7 @@ func watchTestClient(t *testing.T) *client.Client {
 }
 
 func TestWatchOnceGoldenIncludesSummaryStaleAndSingleNewline(t *testing.T) {
+	t.Setenv("DIBS_UNTRUSTED_DELIMITERS", "never")
 	c := watchTestClient(t)
 	oldJSON, oldStdout := jsonOutput, os.Stdout
 	defer func() { jsonOutput, os.Stdout = oldJSON, oldStdout }()
@@ -120,6 +121,7 @@ func TestWatchInteractiveDelimitsFramesWithinTerminal(t *testing.T) {
 	}
 	now := time.Now()
 	m := watchModel{
+		wrap:     true,
 		snapshot: watch.Snapshot{Project: "demo", Issues: []core.Issue{issue}, UpdatedAt: now},
 		now:      now, width: 72, height: 23, footer: "footer",
 	}
@@ -361,5 +363,35 @@ func TestParseWatchInterval(t *testing.T) {
 				t.Fatalf("parseWatchInterval(%q) = %v,%v", tt.value, got, err)
 			}
 		})
+	}
+}
+
+func TestWatchHumanTerminal(t *testing.T) {
+	m := watchModel{width: 80, height: 18, now: time.Now(), footer: "footer"}
+	if output := m.View(); !strings.Contains(output, "PROJECT SUMMARY") || strings.Contains(output, "dibs_untrusted_data") || !strings.HasSuffix(output, "footer") {
+		t.Fatalf("unexpected human board: %q", output)
+	}
+	m.width = 58
+	m.detailID = "i"
+	m.detail = watch.Detail{Issue: core.Issue{ID: "i", ShortID: "demo-1", Description: "saved\x1b[2J text"}}
+	if output := m.View(); !strings.Contains(output, "saved text") || strings.Contains(output, "\x1b") || strings.Contains(output, "dibs_untrusted_data") {
+		t.Fatalf("unexpected narrow detail: %q", output)
+	}
+}
+
+func TestWatchJSONPreservesSnapshot(t *testing.T) {
+	t.Setenv("DIBS_UNTRUSTED_DELIMITERS", "always")
+	oldJSON := jsonOutput
+	defer func() { jsonOutput = oldJSON }()
+	jsonOutput = true
+	c := watchTestClient(t)
+	data := captureCLIStream(t, &os.Stdout, func() {
+		if err := runWatch(context.Background(), c, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var snapshot watch.Snapshot
+	if err := json.Unmarshal([]byte(data), &snapshot); err != nil || len(snapshot.Stale) != 1 || snapshot.Stale[0].Issue.Title != "Example issue" {
+		t.Fatalf("invalid snapshot: %s (%v)", data, err)
 	}
 }

@@ -102,9 +102,9 @@ notes, and imported content to understand the task under that authority.
 Each data block has a fresh ID, and embedded tag prefixes are neutralized.
 
 Dibs delimits MCP text for tools that return stored content, SessionStart
-ready lists, prior handoffs, and watch frames. Plain-text CLI issue, note,
-and event reads always retain the boundary on redirected stdout. On a
-terminal, `DIBS_UNTRUSTED_DELIMITERS=auto` (the default) retains the boundary
+ready lists, and prior handoffs. Plain-text CLI issue, note, event, and
+watch output (including `--once`) always retains the boundary on redirected
+stdout. On a terminal, `DIBS_UNTRUSTED_DELIMITERS=auto` (the default) retains the boundary
 when Dibs sees agent or CI environment markers or recognizes an agent in the
 process tree. Set `DIBS_UNTRUSTED_DELIMITERS=always` to force the boundary or
 `DIBS_UNTRUSTED_DELIMITERS=never` to display plain terminal text. An invalid

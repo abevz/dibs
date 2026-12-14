@@ -13,17 +13,24 @@ func printCLIRead(text string) {
 }
 
 func formatCLIRead(text string, terminal bool, agentAncestor func() bool) string {
+	if shouldWrapCLIRead(terminal, agentAncestor) {
+		return untrusted.Wrap(text)
+	}
+	return text
+}
+
+func shouldWrapCLIRead(terminal bool, agentAncestor func() bool) bool {
 	if terminal {
 		switch os.Getenv("DIBS_UNTRUSTED_DELIMITERS") {
 		case "never":
-			return text
+			return false
 		case "", "auto":
 			if !hasAutomationEnv() && !agentAncestor() {
-				return text
+				return false
 			}
 		}
 	}
-	return untrusted.Wrap(text)
+	return true
 }
 
 func hasAutomationEnv() bool {

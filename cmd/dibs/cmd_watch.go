@@ -12,6 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/untrusted"
@@ -55,7 +56,7 @@ func runWatch(ctx context.Context, c *client.Client, args []string) error {
 		if jsonOutput {
 			return json.NewEncoder(os.Stdout).Encode(snapshot)
 		}
-		fmt.Fprintln(os.Stdout, untrusted.Wrap(watch.RenderOnce(snapshot, time.Now())))
+		printCLIRead(watch.RenderOnce(snapshot, time.Now()))
 		if line := updateNotice(true); line != "" {
 			fmt.Fprintln(os.Stderr, line)
 		}
@@ -65,6 +66,7 @@ func runWatch(ctx context.Context, c *client.Client, args []string) error {
 		return argumentError("watch requires a terminal; use --once or --json for one snapshot")
 	}
 	model := watchModel{
+		wrap:        shouldWrapCLIRead(term.IsTerminal(os.Stdout.Fd()), hasKnownAgentAncestor),
 		ctx:         ctx,
 		rootProject: project,
 		service:     svc,
@@ -130,6 +132,7 @@ type watchChangeMsg struct {
 }
 
 type watchModel struct {
+	wrap          bool
 	footer        string
 	ctx           context.Context
 	service       *watch.Service
@@ -350,16 +353,20 @@ func (m watchModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m watchModel) View() string {
-	id := untrusted.NewID()
-	emptyBlock := untrusted.WrapWithID("", id)
-	closing := emptyBlock[strings.LastIndexByte(emptyBlock, '\n')+1:]
-	if m.width < len(closing) {
-		return ansi.Truncate("Enlarge terminal to show the board.", m.width, "…")
-	}
+	height := m.height
+	var id string
+	if m.wrap {
+		id = untrusted.NewID()
+		emptyBlock := untrusted.WrapWithID("", id)
+		closing := emptyBlock[strings.LastIndexByte(emptyBlock, '\n')+1:]
+		if m.width < len(closing) {
+			return ansi.Truncate("Enlarge terminal to show the board.", m.width, "…")
+		}
 
-	// Reserve the notice and tags before rendering the content. The terminal
-	// renderer otherwise crops the opening tag when the frame is too tall.
-	height := m.height - strings.Count(ansi.Hardwrap(emptyBlock, m.width, true), "\n")
+		// Reserve the notice and tags before rendering the content. The terminal
+		// renderer otherwise crops the opening tag when the frame is too tall.
+		height -= strings.Count(ansi.Hardwrap(emptyBlock, m.width, true), "\n")
+	}
 	if m.footer != "" {
 		height--
 	}
@@ -396,7 +403,11 @@ func (m watchModel) View() string {
 	if m.footer != "" {
 		lines = append(lines, ansi.Truncate(m.footer, m.width, "…"))
 	}
-	return ansi.Hardwrap(untrusted.WrapWithID(strings.Join(lines, "\n"), id), m.width, true)
+	frame := strings.Join(lines, "\n")
+	if !m.wrap {
+		return frame
+	}
+	return ansi.Hardwrap(untrusted.WrapWithID(frame, id), m.width, true)
 }
 
 func (m watchModel) rowCount() int {

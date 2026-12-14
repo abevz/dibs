@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v0.4.2 — 2026-12-14
+
+### Fixed
+
+- **Watch on human terminals (afc-202).** The live board, issue details
+  and `dibs watch --once` follow the CLI terminal policy. Human terminals
+  omit the agent notice and tags by default. Automated terminals retain
+  them by default, and redirected text always includes them.
+
 ## v0.4.1 — 2026-12-09
 
 ### Fixed

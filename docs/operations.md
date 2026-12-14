@@ -437,6 +437,13 @@ does not re-read the database. It marks
 the last complete view stale if the daemon becomes unavailable. Use
 `dibs watch --project <key> --once` for a text snapshot or add `--json` for a
 machine-readable snapshot. Watch reads the daemon API and does not claim work.
+
+On a human terminal the live board, issue details and `watch --once` omit
+the agent notice and tags. Automated terminals retain them by default.
+`DIBS_UNTRUSTED_DELIMITERS=always` or `never` overrides terminal detection.
+Piped or redirected `watch --once` text always includes the notice and tags.
+`--json` returns the original structured snapshot.
+
 For an active lease started by `dibs issue run`, Active leases shows the PID of
 the supervising `dibs` process and its hostname. A new manual `dibs issue
 claim` shows a caller ancestor PID and hostname when available. That caller

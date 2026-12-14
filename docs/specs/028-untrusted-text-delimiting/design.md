@@ -15,7 +15,7 @@ The following inventory uses file and line numbers from `origin/main` at
 | Run and recovery handoff | `cmd/dibs/cmd_issue_run.go:207`, `cmd/dibs/cmd_issue_run.go:274`, `cmd/dibs/cmd_evidence.go:60`, `cmd/dibs/cmd_issue.go:395`, `cmd/dibs/cmd_issue.go:764` | Wrap the prior handoff body on stderr. The full issue view includes the handoff in its notes block. `issue run` executes the caller-supplied command and creates no separate LLM prompt string. |
 | CLI issue details and lists | `cmd/dibs/main.go:477`, `cmd/dibs/main.go:515`, `cmd/dibs/main.go:709`, `cmd/dibs/cmd_issue.go:386`, `cmd/dibs/cmd_issue.go:419`, `cmd/dibs/cmd_issue.go:519` | Wrap title, description, acceptance criteria, note bodies, and event payloads in text views. Wrap table rows under the column headings. Keep metadata summaries and JSON output in their existing formats. |
 | CLI note and event reads | `cmd/dibs/cmd_issue.go:2120`, `cmd/dibs/cmd_issue.go:2189`, `cmd/dibs/cmd_issue.go:2375` | Wrap note text and event payloads in plain-text command results. Keep their JSON output raw. |
-| CLI watch | `cmd/dibs/cmd_watch.go:53`, `cmd/dibs/cmd_watch.go:56`, `cmd/dibs/cmd_watch.go:77`, `cmd/dibs/cmd_watch.go:350`, `internal/watch/navigation.go:145`, `internal/watch/navigation.go:182`, `internal/watch/render.go:15` | Delimit the one-shot text snapshot and interactive frames. Reserve space so the terminal can display both tags, and show a resize message when they cannot fit. Keep the JSON snapshot raw. |
+| CLI watch | `cmd/dibs/cmd_watch.go:53`, `cmd/dibs/cmd_watch.go:56`, `cmd/dibs/cmd_watch.go:77`, `cmd/dibs/cmd_watch.go:350`, `internal/watch/navigation.go:145`, `internal/watch/navigation.go:182`, `internal/watch/render.go:15` | Apply the CLI terminal policy to one-shot text and interactive frames. When delimiting, reserve space so the terminal can display both tags, and show a resize message when they cannot fit. Keep the JSON snapshot raw. |
 | GitHub import storage | `internal/ghsync/import.go:93`, `internal/ghsync/import.go:101`, `internal/ghsync/import.go:111` | Store the source title and body without delimiter transformations. The description retains its existing source URL prefix. Apply delimiters at read boundaries. |
 
 Each rendered data block uses a fresh 128-bit random ID. The wrapper also
@@ -38,4 +38,8 @@ renderers always delimit redirected stdout. On terminal stdout,
 when a nonempty agent or CI environment marker or a known agent ancestor is
 present. `always` retains the boundary, `never` selects plain terminal text,
 and an invalid value retains the boundary. Recovery output, hook context,
-MCP text, and watch rendering keep their unconditional boundaries.
+and MCP text keep their unconditional boundaries.
+
+For afc-202, decide once at watch startup using the same stdout and
+automation checks. Plain frames use the rows otherwise reserved for the
+notice and tags. Both modes strip terminal controls from interactive data.

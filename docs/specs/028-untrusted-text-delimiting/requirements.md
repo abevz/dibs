@@ -11,3 +11,5 @@
   automation from environment signals and known ancestor processes. Use
   plain text by default for human terminals and support explicit terminal
   overrides.
+- R6 (afc-202). Apply R5 to interactive watch boards, details and text
+  snapshots (`--once`). Preserve terminal control filtering and R3.
