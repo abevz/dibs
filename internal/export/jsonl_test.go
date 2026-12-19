@@ -155,7 +155,7 @@ func TestWriteJSONLOrdersEventsBySequence(t *testing.T) {
 func newExportTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(ON)")
 	if err != nil {
 		t.Fatal(err)
 	}

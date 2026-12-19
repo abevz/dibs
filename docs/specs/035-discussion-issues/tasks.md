@@ -6,7 +6,7 @@ All implementation work runs on a separate branch/worktree, uses scratch daemons
 and databases (`DIBS_DB`/`DIBS_SOCKET`) for verification, and ships with tests
 against real embedded migrations.
 
-- [ ] **T1. Schema migration, core domain types, and store invariants (R1–R5, R7).**
+- [x] **T1. Schema migration, core domain types, and store invariants (R1–R5, R7).**
   - Add `-- dibs:migration:rebuild_with_fk_off` handling to `Migrate()` in
     `internal/store/sqlite/sqlite.go` with mandatory `PRAGMA foreign_key_check`
     and post-migration `PRAGMA foreign_keys = 1` verification; add upgrade test
@@ -33,7 +33,7 @@ against real embedded migrations.
     `operation_id` replay & conflict, moderator vs operator authorization,
     closure & no-reopen guards, and deterministic budget calculation.
 
-- [ ] **T2. HTTP API and Go client (R1–R7).**
+- [x] **T2. HTTP API and Go client (R1–R7).**
   - Implement `/v1/discussions*` routes and handlers in
     `internal/api/discussions.go` with `http.MaxBytesReader` (128 KiB),
     `DisallowUnknownFields`, EOF check, operator bearer auth, and non-echoing

@@ -69,7 +69,7 @@ func TestEvidenceMigrationPreservesLegacyDataAndRejectsOldBinary(t *testing.T) {
 	if err = VerifyKnownMigrations(ctx, db, legacy); err != nil {
 		t.Fatal(err)
 	}
-	if err = Migrate(ctx, db, migrations.FS); err != nil {
+	if err = Migrate(ctx, db, embeddedMigrations(t, "0012_issue_evidence.sql")); err != nil {
 		t.Fatal(err)
 	}
 	after := legacyTableSnapshot(t, db, before)
@@ -89,7 +89,7 @@ func TestEvidenceMigrationPreservesLegacyDataAndRejectsOldBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := legacyTableSnapshot(t, db, nil)
-	if err = Migrate(ctx, db, migrations.FS); err != nil {
+	if err = Migrate(ctx, db, embeddedMigrations(t, "0012_issue_evidence.sql")); err != nil {
 		t.Fatalf("second startup: %v", err)
 	}
 	if again := legacyTableSnapshot(t, db, nil); !reflect.DeepEqual(all, again) {

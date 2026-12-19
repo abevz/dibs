@@ -37,6 +37,9 @@ func CreateIssue(ctx context.Context, db *sql.DB, projectKey string, req core.Cr
 }
 
 func createIssueAttempt(ctx context.Context, db *sql.DB, projectKey string, req core.CreateIssueRequest) (core.Issue, error) {
+	if req.IssueType == core.DiscussionIssueType {
+		return core.Issue{}, core.NewAPIError(core.ErrValidationFailed, "use the discussion creation path")
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.Issue{}, fmt.Errorf("begin tx: %w", err)
@@ -56,12 +59,31 @@ func createIssueAttempt(ctx context.Context, db *sql.DB, projectKey string, req 
 		}
 	}
 
+	nowTime := time.Now().UTC()
+	created, err := insertIssue(ctx, tx, projectKey, req, nowTime)
+	if err != nil {
+		return core.Issue{}, err
+	}
+
+	if req.OperationID != "" {
+		if err := recordOperation(ctx, tx, req.OperationID, core.OperationKindCreate,
+			projectKey, req.Actor, fingerprint, created, nowTime); err != nil {
+			return core.Issue{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return core.Issue{}, fmt.Errorf("commit tx: %w", err)
+	}
+	return created, nil
+}
+
+func insertIssue(ctx context.Context, tx *sql.Tx, projectKey string, req core.CreateIssueRequest, nowTime time.Time) (core.Issue, error) {
 	// Resolve references after replay lookup: a committed result remains
 	// replayable even if its worktree was later unregistered.
 	var projectID string
 	var canonicalProjectKey string
 	var seq int64
-	err = tx.QueryRowContext(ctx, `SELECT id, key, next_issue_seq FROM projects WHERE key = ? OR id = ?
+	err := tx.QueryRowContext(ctx, `SELECT id, key, next_issue_seq FROM projects WHERE key = ? OR id = ?
 		ORDER BY CASE WHEN key = ? THEN 0 ELSE 1 END LIMIT 1`, projectKey, projectKey, projectKey).Scan(&projectID, &canonicalProjectKey, &seq)
 	if err == sql.ErrNoRows {
 		return core.Issue{}, core.NewAPIError(core.ErrNotFound, "project not found")
@@ -88,7 +110,6 @@ func createIssueAttempt(ctx context.Context, db *sql.DB, projectKey string, req 
 		}
 		worktreeID = resolved
 	}
-	nowTime := time.Now().UTC()
 	now := nowTime.Format(time.RFC3339)
 	id := uuid.New().String()
 
@@ -142,6 +163,11 @@ func createIssueAttempt(ctx context.Context, db *sql.DB, projectKey string, req 
 	if len(req.Tags) > 0 {
 		eventPayload["tags"] = req.Tags
 	}
+	eventType := "issue_created"
+	if issueType == core.DiscussionIssueType {
+		eventType = "discussion_created"
+		eventPayload = map[string]any{}
+	}
 	payloadBytes, err := json.Marshal(eventPayload)
 	if err != nil {
 		return core.Issue{}, fmt.Errorf("marshal event payload: %w", err)
@@ -149,7 +175,7 @@ func createIssueAttempt(ctx context.Context, db *sql.DB, projectKey string, req 
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO events (id, issue_id, actor, event_type, payload_json, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
-		uuid.New().String(), id, req.Actor, "issue_created", string(payloadBytes), now,
+		uuid.New().String(), id, req.Actor, eventType, string(payloadBytes), now,
 	)
 	if err != nil {
 		return core.Issue{}, fmt.Errorf("insert event: %w", err)
@@ -160,15 +186,6 @@ func createIssueAttempt(ctx context.Context, db *sql.DB, projectKey string, req 
 	if len(req.Tags) > 0 {
 		created.Tags = append([]string(nil), req.Tags...)
 		sort.Strings(created.Tags)
-	}
-	if req.OperationID != "" {
-		if err := recordOperation(ctx, tx, req.OperationID, core.OperationKindCreate,
-			projectKey, req.Actor, fingerprint, created, nowTime); err != nil {
-			return core.Issue{}, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return core.Issue{}, fmt.Errorf("commit tx: %w", err)
 	}
 	return created, nil
 }
@@ -407,7 +424,7 @@ func appendIssueListInFilter(where *[]string, args *[]interface{}, column string
 // bypass a capped blocked status, but both paths enforce dependencies.
 const readyIssueEligibilityPredicate = `
 	            i.status IN ('open', 'in_progress')
-	            AND i.issue_type != 'epic'
+	            AND i.issue_type NOT IN ('epic', 'discussion')
 	            AND ` + noUnfinishedBlockersPredicate
 
 const noUnfinishedBlockersPredicate = `NOT EXISTS (
@@ -636,6 +653,9 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 	}
 	if err != nil {
 		return core.ClaimResponse{}, fmt.Errorf("select issue: %w", err)
+	}
+	if issue.IssueType == core.DiscussionIssueType {
+		return core.ClaimResponse{}, core.NewAPIError(core.ErrValidationFailed, "discussion issues cannot be claimed")
 	}
 	if issue.IssueType == "epic" {
 		return core.ClaimResponse{}, core.NewAPIError(core.ErrValidationFailed,
@@ -1306,6 +1326,21 @@ func updateIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req cor
 		return core.Issue{}, err
 	}
 
+	if req.IssueType != "" && req.IssueType != issue.IssueType &&
+		(req.IssueType == core.DiscussionIssueType || issue.IssueType == core.DiscussionIssueType) {
+		return core.Issue{}, core.NewAPIError(core.ErrValidationFailed, "cannot change an issue to or from discussion")
+	}
+	if issue.IssueType == core.DiscussionIssueType {
+		if req.Status != "" && req.Status != issue.Status {
+			return core.Issue{}, core.NewAPIError(core.ErrValidationFailed, "use the discussion lifecycle to change status")
+		}
+		if req.Description != "" {
+			if err := core.ValidateDiscussionText(req.Description, core.MaxDiscussionBriefBytes, "brief"); err != nil {
+				return core.Issue{}, err
+			}
+		}
+	}
+
 	var lease *core.IssueLease
 	var storedLease core.IssueLease
 	err = tx.QueryRowContext(ctx,
@@ -1607,6 +1642,10 @@ func closeIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 	if err != nil {
 		return core.CloseIssueResult{}, err
 	}
+	if issue.IssueType == core.DiscussionIssueType {
+		return core.CloseIssueResult{}, core.NewAPIError(core.ErrValidationFailed, "use the discussion close path")
+	}
+
 	if req.ExpectedVersion != core.LatestIssueVersion && req.ExpectedVersion != issue.Version {
 		var generation int64
 		err := tx.QueryRowContext(ctx,
@@ -1766,6 +1805,12 @@ func OperatorCloseIssue(ctx context.Context, db *sql.DB, issueID string, req cor
 		return core.CloseIssueResult{}, err
 	}
 
+	if issue.IssueType == core.DiscussionIssueType {
+		if err := markDiscussionClosed(ctx, tx, issueID, req.Resolution, now); err != nil {
+			return core.CloseIssueResult{}, err
+		}
+	}
+
 	result, err := updateTerminalIssue(ctx, tx, issue, req.Resolution, now)
 	if err != nil {
 		return core.CloseIssueResult{}, err
@@ -1789,7 +1834,7 @@ func OperatorCloseIssue(ctx context.Context, db *sql.DB, issueID string, req cor
 
 	// A close note is appended before its closing event so the audit stream has
 	// a deterministic note-then-close order.
-	if req.Note != "" {
+	if req.Note != "" && issue.IssueType != core.DiscussionIssueType {
 		if err := insertCloseNote(ctx, tx, issueID, req.Actor, req.Note, now, invocationMode); err != nil {
 			return core.CloseIssueResult{}, err
 		}
@@ -1842,6 +1887,10 @@ func OperatorReopenIssue(ctx context.Context, db *sql.DB, issueID string, req co
 	if err != nil {
 		return core.Issue{}, err
 	}
+	if issue.IssueType == core.DiscussionIssueType {
+		return core.Issue{}, core.NewAPIError(core.ErrValidationFailed, "discussion issues cannot be reopened")
+	}
+
 	if !isTerminalStatus(issue.Status) {
 		return core.Issue{}, core.NewAPIError(core.ErrValidationFailed,
 			"only terminal issues can be reopened")
@@ -2008,8 +2057,8 @@ func getIssueForTerminalTransition(ctx context.Context, tx *sql.Tx, issueID stri
 func readTerminalIssue(ctx context.Context, tx *sql.Tx, issueID string) (core.Issue, error) {
 	var issue core.Issue
 	err := tx.QueryRowContext(ctx,
-		`SELECT id, status, external_key, version FROM issues WHERE id = ?`, issueID,
-	).Scan(&issue.ID, &issue.Status, &issue.ExternalKey, &issue.Version)
+		`SELECT id, status, external_key, version, issue_type FROM issues WHERE id = ?`, issueID,
+	).Scan(&issue.ID, &issue.Status, &issue.ExternalKey, &issue.Version, &issue.IssueType)
 	if err == sql.ErrNoRows {
 		return core.Issue{}, core.NewAPIError(core.ErrNotFound, "issue not found: "+issueID)
 	}
@@ -2446,8 +2495,12 @@ func UnlinkArtifact(ctx context.Context, db *sql.DB, issueID, artifact, relation
 // CreateNote inserts a new note on an issue.
 func CreateNote(ctx context.Context, db *sql.DB, issueID string, req core.CreateNoteRequest) (core.Note, error) {
 	// Verify issue exists.
-	if _, _, err := GetIssue(ctx, db, issueID); err != nil {
+	issue, _, err := GetIssue(ctx, db, issueID)
+	if err != nil {
 		return core.Note{}, err
+	}
+	if issue.IssueType == core.DiscussionIssueType {
+		return core.Note{}, core.NewAPIError(core.ErrValidationFailed, "use the discussion note path")
 	}
 
 	invocationMode, err := core.NormalizeInvocationMode(req.InvocationMode)
@@ -2503,8 +2556,12 @@ func CreateNote(ctx context.Context, db *sql.DB, issueID string, req core.Create
 // ListNotes returns all notes for an issue, ordered by creation time.
 func ListNotes(ctx context.Context, db *sql.DB, issueID string) ([]core.Note, error) {
 	// Verify issue exists.
-	if _, _, err := GetIssue(ctx, db, issueID); err != nil {
+	issue, _, err := GetIssue(ctx, db, issueID)
+	if err != nil {
 		return nil, err
+	}
+	if issue.IssueType == core.DiscussionIssueType {
+		return []core.Note{}, nil
 	}
 
 	rows, err := db.QueryContext(ctx,

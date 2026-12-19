@@ -143,6 +143,7 @@ func RunDaemon(ctx context.Context, logger *slog.Logger, cfg config.Config, st s
 	mux.HandleFunc("GET /v1/artifacts", handleListArtifacts(st, logger))
 
 	// Issue registration.
+	registerDiscussionRoutes(mux, st, logger)
 	mux.HandleFunc("POST /v1/issues", handleCreateIssue(st, logger))
 	mux.HandleFunc("GET /v1/issues/ready", handleListReadyIssues(st, logger))
 	mux.HandleFunc("GET /v1/issues/{issue_id}", handleGetIssue(st, logger))

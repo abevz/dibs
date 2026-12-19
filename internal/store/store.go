@@ -16,6 +16,14 @@ import (
 // handlers independent from SQLite package details without promising multiple
 // database backends.
 type CoordinatorStore interface {
+	CreateDiscussion(context.Context, core.CreateDiscussionRequest) (core.Discussion, error)
+	GetDiscussion(context.Context, string, string, bool) (core.Discussion, error)
+	ReadDiscussionRound(context.Context, string, string, string, bool) (core.DiscussionRound, error)
+	PostDiscussionNote(context.Context, string, core.PostDiscussionNoteRequest) (core.DiscussionMutation, error)
+	AdvanceDiscussionRound(context.Context, string, core.AdvanceDiscussionRoundRequest, bool) (core.DiscussionMutation, error)
+	SynthesizeDiscussion(context.Context, string, core.SynthesizeDiscussionRequest, bool) (core.DiscussionMutation, error)
+	CloseDiscussion(context.Context, string, core.CloseDiscussionRequest, bool) (core.DiscussionMutation, error)
+
 	ChangeControl(context.Context, core.ControlChangeRequest) (core.ControlChange, error)
 	ControlStatus(context.Context, core.ControlStatusRequest, bool) (core.ControlStatus, error)
 	AcknowledgeControl(context.Context, core.ControlAckRequest) (core.ControlAck, error)

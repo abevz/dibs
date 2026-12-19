@@ -14,7 +14,7 @@ import (
 
 func newCorrectionStore(t *testing.T) (*Store, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(ON)")
 	if err != nil {
 		t.Fatal(err)
 	}
