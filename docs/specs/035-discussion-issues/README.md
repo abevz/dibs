@@ -9,4 +9,4 @@ and moderator synthesis with per-round size/token cost visibility.
 - [Tasks](tasks.md)
 - [Review](review.md)
 
-Status: **Approved by owner** (reconciled against `24c4573`, rebased on `origin/main` `745fa57`).
+Status: **Implemented and verified (T1–T6 complete); PR ready for owner merge** (based on `origin/main` `745fa57`).

@@ -1,6 +1,6 @@
 # Tasks
 
-Status: **Approved by owner; implementation in progress.**
+Status: **Approved by owner; T1–T6 complete and verified (awaiting owner PR merge).**
 
 All implementation work runs on a separate branch/worktree, uses scratch daemons
 and databases (`DIBS_DB`/`DIBS_SOCKET`) for verification, and ships with tests
@@ -78,7 +78,7 @@ against real embedded migrations.
     `docs/api-v1.md`, and `docs/schema-v1.md`.
   - Run `gofmt -w .`, `go build ./...`, and `go test ./...`.
 
-- [ ] **T6. Real 3-CLI deliberation demo and review artifact (R6, R7, R8).**
+- [x] **T6. Real 3-CLI deliberation demo and review artifact (R6, R7, R8).**
   - On a scratch daemon (`DIBS_DB` / `DIBS_SOCKET`), run one real architecture
     or engineering question through at least 3 distinct agent CLIs (e.g.,
     `claude`, `codex`, `agy` or `dsh`):
