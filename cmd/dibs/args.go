@@ -24,6 +24,14 @@ type argRoute struct {
 }
 
 var commandRoutes = map[string]argRoute{
+	"discussion create":     {"--title --brief --brief-text --agents --project --moderator --rounds --max-note-bytes --tag --operation-id", 0},
+	"discussion status":     {"--as", 1},
+	"discussion post":       {"--round --body --body-file --as --operation-id", 1},
+	"discussion read":       {"--round --as", 1},
+	"discussion advance":    {"--round --reason --as --operation-id", 1},
+	"discussion synthesize": {"--body --body-file --as --no-close? --reason --operation-id", 1},
+	"discussion close":      {"--resolution --reason --as --operation-id", 1},
+
 	"control pause":  {"--issue --repo --worktree --global? --reason --operation-id", 0},
 	"control stop":   {"--issue --repo --worktree --global? --reason --operation-id", 0},
 	"control resume": {"--issue --repo --worktree --global? --operation-id", 0},
@@ -80,6 +88,10 @@ var commandRoutes = map[string]argRoute{
 }
 
 var requiredCommandFlags = map[string]string{
+	"discussion create":      "--title --agents",
+	"discussion post":        "--round",
+	"discussion advance":     "--round --reason",
+	"discussion close":       "--resolution",
 	"hooks activity start":   "--kind --id",
 	"hooks activity stop":    "--id",
 	"hooks activity clear":   "--reason",
@@ -116,7 +128,7 @@ func validateCommandArgs(args []string) error {
 	}
 	path := []string{args[0]}
 	switch args[0] {
-	case "project", "repo", "worktree", "artifact-root", "artifact", "export", "daemon", "hooks", "control":
+	case "project", "repo", "worktree", "artifact-root", "artifact", "export", "daemon", "hooks", "control", "discussion":
 		if len(args) < 2 {
 			return argumentError(args[0] + " subcommand is required")
 		}
@@ -173,7 +185,7 @@ func validateCommandArgs(args []string) error {
 		start = 1
 	}
 	rest := args[start:]
-	if (strings.HasPrefix(key, "issue ") || key == "stats") && hasHelpFlag(rest) {
+	if (strings.HasPrefix(key, "issue ") || strings.HasPrefix(key, "discussion ") || key == "stats") && hasHelpFlag(rest) {
 		return nil
 	}
 	if key == "issue run" {
@@ -280,6 +292,20 @@ func validateCommandArgs(args []string) error {
 			return argumentError(key + " requires " + flag)
 		}
 	}
+	switch key {
+	case "discussion create":
+		if seen["--brief"] == seen["--brief-text"] {
+			return argumentError(key + " requires exactly one of --brief or --brief-text")
+		}
+	case "discussion post", "discussion synthesize":
+		if seen["--body"] == seen["--body-file"] {
+			return argumentError(key + " requires exactly one of --body or --body-file")
+		}
+	case "discussion close":
+		if values["--resolution"] == "cancelled" && !seen["--reason"] {
+			return argumentError(key + " requires --reason for cancellation")
+		}
+	}
 	if key == "issue link" || key == "issue unlink" {
 		if !seen["--artifact"] && !seen["--path"] {
 			return argumentError(key + " requires --artifact or --path")
@@ -328,6 +354,19 @@ func validateCommandArgs(args []string) error {
 
 func validateFlagValue(command, flag, value string) error {
 	switch flag {
+	case "--round", "--rounds":
+		if flag == "--round" && command == "discussion read" && (value == "all" || value == "synthesis") {
+			return nil
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > 3 {
+			return argumentError(flag + " requires a round from 1 to 3")
+		}
+	case "--max-note-bytes":
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 256 || n > 32768 {
+			return argumentError(flag + " requires a byte limit from 256 to 32768")
+		}
 	case "--target-kind":
 		if value != core.CorrectionTargetNote && value != core.CorrectionTargetEvent {
 			return argumentError("--target-kind must be note or event")

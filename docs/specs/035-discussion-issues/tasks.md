@@ -44,7 +44,7 @@ against real embedded migrations.
     `409`), ingress byte limits, blind reads, operator-only cancel/owner
     moderator paths, and idempotent replay.
 
-- [ ] **T3. CLI `dibs discussion` command group and help catalog (R1–R8).**
+- [x] **T3. CLI `dibs discussion` command group and help catalog (R1–R8).**
   - Implement `cmd/dibs/cmd_discussion.go` (`create`, `status`, `post`, `read`,
     `advance`, `synthesize`, `close`) with `--brief` file / `--brief-text`,
     `--body` / `--body-file` (including `-` stdin), `--as`, `--json`, and
@@ -72,7 +72,7 @@ against real embedded migrations.
     both `content[0].text` and `structuredContent`, delimiter wrapping, and
     caps/closure.
 
-- [ ] **T5. Protocol, API, MCP, and schema documentation sync (R8).**
+- [x] **T5. Protocol, API, MCP, and schema documentation sync (R8).**
   - Update `docs/agent-protocol-v1.md` and `cmd/dibs/agent-protocol-v1.md`
     (keeping both copies identical for `protocol_test.go`), `docs/mcp-server-v1.md`,
     `docs/api-v1.md`, and `docs/schema-v1.md`.

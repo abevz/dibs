@@ -20,6 +20,7 @@ func TestNormalizeCreateDiscussion(t *testing.T) {
 		{"extra round", func(r *CreateDiscussionRequest) { r.MaxRounds = 4 }},
 		{"cap too low", func(r *CreateDiscussionRequest) { r.MaxNoteBytes = 255 }},
 		{"cap too high", func(r *CreateDiscussionRequest) { r.MaxNoteBytes = 32769 }},
+		{"blank brief", func(r *CreateDiscussionRequest) { r.Brief = " \t\n\u00a0" }},
 		{"brief too large", func(r *CreateDiscussionRequest) { r.Brief = strings.Repeat("я", 16385) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

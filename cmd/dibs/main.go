@@ -151,6 +151,8 @@ func main() {
 		err = runHooks(ctx, c, filtered[1:])
 	case "control":
 		exitCode, err = runControl(ctx, c, filtered[1:])
+	case "discussion":
+		err = runDiscussion(ctx, c, filtered[1:])
 	case "issue":
 		err = runIssue(ctx, c, filtered[1:])
 	case "dependency":

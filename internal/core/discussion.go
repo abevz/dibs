@@ -219,7 +219,7 @@ func NormalizeCreateDiscussion(req CreateDiscussionRequest) (CreateDiscussionReq
 }
 
 func ValidateDiscussionText(text string, limit int, field string) error {
-	if len(text) == 0 || !utf8.ValidString(text) {
+	if strings.TrimSpace(text) == "" || !utf8.ValidString(text) {
 		return NewAPIError(ErrValidationFailed, field+" must contain non-empty UTF-8 text")
 	}
 	if len(text) > limit {

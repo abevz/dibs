@@ -172,7 +172,7 @@ create table issues (
   scope_kind text not null
     check (scope_kind in ('project', 'repository', 'worktree')),
   issue_type text not null default 'task'
-    check (issue_type in ('task', 'bug', 'feature', 'epic', 'chore')),
+    check (issue_type in ('task', 'bug', 'feature', 'epic', 'chore', 'discussion')),
   title text not null,
   external_key text not null default '',
   description text not null default '',
@@ -317,6 +317,27 @@ becomes eligible for deletion. No automatic reaper runs yet, so rows persist
 until a future cleanup task removes expired ones; growth is bounded by
 operation volume.
 
+### discussions, discussion_participants, and discussion_notes
+
+Migration `0014_discussion_issues.sql` rebuilds `issues` to extend its type
+constraint. It preserves rows and indexes, checks foreign-key references
+before commit, and restores foreign-key enforcement on the migration connection.
+
+- `discussions` is keyed by `issue_id` and stores the moderator and kind,
+  round and byte caps, phase, current round, first-round reveal timestamp, and
+  synthesis note ID. The underlying issue stores the title and brief.
+- `discussion_participants` records participant labels and their configured
+  order. The primary key is `(issue_id, participant)`.
+- `discussion_notes` stores UTF-8 text with byte and estimated token counts.
+  The unique key `(issue_id, kind, round, author)` limits each participant's
+  contribution. A partial unique index allows one synthesis per discussion.
+  Synthesis uses round zero. Reads use the index on
+  `(issue_id, round, created_at, id)`.
+
+Discussion rows cascade from the parent issue. Generic issue notes remain
+separate. Discussion writes use the `operations` ledger. During blind Round 1,
+note events use the neutral `blind_participant` actor and omit bodies and sizes.
+
 ### notes
 
 ```sql
@@ -451,6 +472,7 @@ Conceptually, a ready issue is:
 - not `done`, `cancelled`, `deferred`, or `blocked`
 - not blocked by an unfinished issue through a `blocks` dependency
 - not covered by an unexpired lease
+- an executable issue type (discussion issues are excluded)
 
 (`in_progress` with an expired lease stays visible: the work is claimable
 again.)

@@ -365,6 +365,39 @@ This is the compact route-to-implementation inventory for the current daemon.
   params, not a path segment, since the tag value contains `/`). Emits
   `issue_untagged`; `404 not_found` if the issue does not carry the tag.
 
+## Discussions
+
+| Endpoint | Request and result |
+| --- | --- |
+| `POST /v1/discussions` | Create from `project`, `title`, `brief`, `participants`, and `actor`. Optional `moderator`, `max_rounds`, `max_note_bytes`, and `tags`. Returns 201. |
+| `GET /v1/discussions/{issue_id}` | Return issue and discussion status, visible notes, and budget. Accepts `?viewer=`. |
+| `GET /v1/discussions/{issue_id}/rounds/{round}` | Return one round's visible notes and the discussion budget. Accepts `?viewer=`. The round is numeric or `synthesis`. |
+| `POST /v1/discussions/{issue_id}/notes` | Submit `round`, `author`, and `body`. Returns 201. |
+| `POST /v1/discussions/{issue_id}/advance` | Advance early as moderator with `round`, `actor`, and `reason`. |
+| `POST /v1/discussions/{issue_id}/synthesis` | Record `actor` and `body` with optional `disagreements`, `reason`, and `close`. Returns the synthesis and budget. Omit `close` to close atomically. |
+| `POST /v1/discussions/{issue_id}/close` | Set `resolution` using `actor` and optional `reason`. `done` requires synthesis. `cancelled` requires operator authentication and a reason. |
+
+Successful requests return 200 except for the two 201 responses above. All
+POST bodies have a 128 KiB ingress limit and reject unknown JSON fields and
+trailing JSON. All writes accept `operation_id` for exact replay. Changed
+arguments return 409. Invalid input returns 400, an unauthorized moderator
+action returns 403, and a missing discussion returns 404.
+
+The first round reveals globally when all participants submit or when the
+moderator advances it. Until then, ordinary reads require a viewer and expose
+no notes, submitter identities, or per-note timestamps or sizes. An
+operator-authenticated status read can also report submitted and pending
+participant labels. Discussion mutations use the dedicated endpoints.
+Generic issue notes and claims are unavailable on discussion issues.
+
+The default moderator is `owner`, authenticated with the operator bearer.
+A named moderator matches the supplied actor. Operator fallback for a named
+moderator requires a reason. Discussions have 2–8 participants and 1–3 rounds
+(default 2). The configurable per-note limit is 256–32,768 bytes (default
+8,192). The brief limit is 32,768 bytes and synthesis allows twice the note
+limit, with a minimum of 16,384 and maximum of 65,536 bytes. Token estimates
+round UTF-8 bytes divided by four up to the nearest integer.
+
 ## Leases
 
 - `POST /v1/issues/{issue_id}/claim` — body: `holder`, `ttl_seconds`, and
