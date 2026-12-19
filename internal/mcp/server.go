@@ -69,6 +69,13 @@ type CoordinatorClient interface {
 	OperatorResetAttempts(ctx context.Context, issueID string, req core.OperatorResetAttemptsRequest) (core.Issue, error)
 	AddTag(ctx context.Context, issueID string, req core.AddTagRequest) error
 	RemoveTag(ctx context.Context, issueID, tag, actor string) error
+	CreateDiscussion(context.Context, core.CreateDiscussionRequest) (core.Discussion, error)
+	GetDiscussion(ctx context.Context, issueID, viewer string) (core.Discussion, error)
+	ReadDiscussionRound(ctx context.Context, issueID, round, viewer string) (core.DiscussionRound, error)
+	PostDiscussionNote(context.Context, string, core.PostDiscussionNoteRequest) (core.DiscussionMutation, error)
+	AdvanceDiscussionRound(context.Context, string, core.AdvanceDiscussionRoundRequest) (core.DiscussionMutation, error)
+	SynthesizeDiscussion(context.Context, string, core.SynthesizeDiscussionRequest) (core.DiscussionMutation, error)
+	CloseDiscussion(context.Context, string, core.CloseDiscussionRequest) (core.DiscussionMutation, error)
 }
 
 // Server is a tiny MCP stdio server that wraps the daemon API.
@@ -238,7 +245,7 @@ func (s *Server) handleToolCall(ctx context.Context, req rpcRequest) *rpcRespons
 
 	result, err := s.callTool(ctx, params)
 	if err != nil {
-		return s.resultResponse(req.ID, s.toolErrorResult(err))
+		return s.resultResponse(req.ID, s.toolErrorResult(params.Name, err))
 	}
 	return s.resultResponse(req.ID, toolSuccessResult(params.Name, s.redactToolPayload(result)))
 }
@@ -800,6 +807,9 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			Reason:          args.Reason,
 		})
 	default:
+		if isDiscussionTool(params.Name) {
+			return s.callDiscussionTool(ctx, params)
+		}
 		return s.callWorkflowTool(ctx, params)
 	}
 }
@@ -950,6 +960,7 @@ func (s *Server) tools() []map[string]any {
 		})),
 	}
 	tools = append(tools, s.workflowTools()...)
+	tools = append(tools, discussionTools(s.operatorControl)...)
 	if s.operatorControl {
 		tools = append(tools, operatorControlTools()...)
 	}
@@ -992,6 +1003,9 @@ func (s *Server) errorResponse(id json.RawMessage, code int, message string) *rp
 }
 
 func toolReturnsUntrustedText(name string) bool {
+	if isDiscussionTool(name) {
+		return true
+	}
 	switch name {
 	case "get_issue", "list_ready_issues", "list_issues", "create_issue", "update_issue",
 		"close_issue", "claim_issue", "operator_claim_issue", "handoff_issue",
@@ -1021,6 +1035,13 @@ func toolSuccessResult(toolName string, payload any) map[string]any {
 	}
 	if delimit {
 		text = untrusted.Wrap(text)
+	}
+	if toolName == "get_discussion" || toolName == "read_discussion_round" {
+		if result, ok := payload.(map[string]any); ok {
+			if notes, ok := result["notes"].([]any); ok && len(notes) > 0 {
+				text = discussionPeerNotice + "\n" + text
+			}
+		}
 	}
 	return map[string]any{
 		"content": []map[string]string{
@@ -1068,7 +1089,7 @@ func operationOutcome(id string, payload any, err error) (any, error) {
 	return operationResult(id, payload), nil
 }
 
-func (s *Server) toolErrorResult(err error) map[string]any {
+func (s *Server) toolErrorResult(toolName string, err error) map[string]any {
 	var publication *publishOutcomeError
 	if errors.As(err, &publication) {
 		payload := map[string]any{"issue": publication.Issue}
@@ -1093,7 +1114,10 @@ func (s *Server) toolErrorResult(err error) map[string]any {
 	if errors.As(err, &operationErr) {
 		payload["operation_id"] = operationErr.id
 	}
-	result := toolSuccessResult("", s.redactToolPayload(payload))
+	if !isDiscussionTool(toolName) {
+		toolName = ""
+	}
+	result := toolSuccessResult(toolName, s.redactToolPayload(payload))
 	result["isError"] = true
 	return result
 }

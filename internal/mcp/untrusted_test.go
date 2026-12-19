@@ -144,7 +144,7 @@ func TestMCPDelimitedTextPreservesStructuredResults(t *testing.T) {
 
 func TestMCPPublicationErrorDelimitsIssueContext(t *testing.T) {
 	s := NewServer(&fakeClient{}, "test", "test")
-	out := s.toolErrorResult(&publishOutcomeError{
+	out := s.toolErrorResult("", &publishOutcomeError{
 		Issue: untrustedMCPFixture,
 		Result: ghsync.PublishResult{Error: &ghsync.PublishError{
 			Code: "locked", Message: "publication fixture",

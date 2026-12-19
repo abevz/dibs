@@ -58,7 +58,7 @@ against real embedded migrations.
     delimiting (including delimiter lookalikes), raw `--json`, blind reads,
     caps, and closure.
 
-- [ ] **T4. MCP server parity and untrusted-data framing (R2, R4–R8).**
+- [x] **T4. MCP server parity and untrusted-data framing (R2, R4–R8).**
   - Implement `internal/mcp/discussion_tools.go` and wire into
     `internal/mcp/server.go`: ordinary tools (`create_discussion`,
     `get_discussion`, `read_discussion_round`, `post_discussion_note`,

@@ -325,7 +325,7 @@ func TestMCPLeaseSecretsRedactedAcrossResponses(t *testing.T) {
 			t.Fatal("operation error lost its ID or redaction")
 		}
 	}
-	publication := s.toolErrorResult(&publishOutcomeError{
+	publication := s.toolErrorResult("", &publishOutcomeError{
 		Issue: "afc-1 " + secret, Result: ghsync.Failure(errors.New("failed publication: " + secret)),
 	})
 	requireMCPError(t, publication, "")
