@@ -67,6 +67,7 @@ func registerRoutes(mux *http.ServeMux, db *sql.DB, logger *slog.Logger) {
 	mux.HandleFunc("GET /v1/artifacts", handleListArtifacts(st, logger))
 
 	// Issues
+	registerDiscussionRoutes(mux, st, logger)
 	mux.HandleFunc("POST /v1/issues", handleCreateIssue(st, logger))
 	mux.HandleFunc("GET /v1/issues/ready", handleListReadyIssues(st, logger))
 	mux.HandleFunc("GET /v1/issues/{issue_id}", handleGetIssue(st, logger))
@@ -97,7 +98,7 @@ func registerRoutes(mux *http.ServeMux, db *sql.DB, logger *slog.Logger) {
 func newTestServer(t *testing.T) (*httptest.Server, *sql.DB) {
 	t.Helper()
 
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(ON)")
 	if err != nil {
 		t.Fatal(err)
 	}

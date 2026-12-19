@@ -11,6 +11,8 @@ import (
 )
 
 type fakeClient struct {
+	CoordinatorClient // Discussion calls are exercised against the daemon.
+
 	projectsResp           []core.Project
 	reposResp              []core.Repository
 	worktreesResp          []core.Worktree

@@ -215,7 +215,7 @@ func TestMCPOperationIDGeneratedAndValidated(t *testing.T) {
 	if result["isError"] != true || f.lastCreateReq.OperationID != id {
 		t.Fatalf("invalid operation ID reached client: %v", result)
 	}
-	errorResult := s.toolErrorResult(operationToolError{id: id, err: &client.ClientError{Code: "idempotency_conflict", Message: "changed request"}})
+	errorResult := s.toolErrorResult("", operationToolError{id: id, err: &client.ClientError{Code: "idempotency_conflict", Message: "changed request"}})
 	got := errorResult["structuredContent"].(map[string]any)
 	if got["operation_id"] != id || got["code"] != "idempotency_conflict" {
 		t.Fatalf("operation error lost retry ID or typed code: %v", got)

@@ -45,7 +45,7 @@ type EventPage struct {
 }
 
 // IssueTypes lists the valid values for an issue's issue_type.
-var IssueTypes = []string{"task", "bug", "feature", "epic", "chore"}
+var IssueTypes = []string{"task", "bug", "feature", "epic", "chore", DiscussionIssueType}
 
 // ValidIssueType reports whether t is a known issue type.
 func ValidIssueType(t string) bool {

@@ -141,7 +141,8 @@ func (s *Server) operatorResetAttempts(ctx context.Context, params toolCallParam
 func isOperatorTool(name string) bool {
 	switch name {
 	case "operator_claim_issue", "operator_reset_attempts", "control_pause", "control_stop", "control_resume",
-		"operator_close_issue", "operator_reopen_issue", "operator_release_issue":
+		"operator_close_issue", "operator_reopen_issue", "operator_release_issue",
+		"operator_advance_discussion_round", "operator_synthesize_discussion", "operator_close_discussion":
 		return true
 	default:
 		return false

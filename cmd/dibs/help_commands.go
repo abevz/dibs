@@ -3,6 +3,14 @@ package main
 // commandDescriptions is the compiled help catalog for root, group, and leaf
 // commands. Keys use canonical route paths, plus explicit CLI aliases.
 var commandDescriptions = map[string]string{
+	"discussion":              "Run a bounded deliberation with a blind first round.",
+	"discussion create":       "Create a discussion using exactly one of --brief or --brief-text.",
+	"discussion status":       "Show discussion status and the visibility-filtered budget.",
+	"discussion post":         "Submit a round note using exactly one of --body or --body-file.",
+	"discussion read":         "Read notes visible to the viewer and show the budget.",
+	"discussion advance":      "Advance a collecting round early as moderator.",
+	"discussion synthesize":   "Post synthesis using exactly one of --body or --body-file and close by default.",
+	"discussion close":        "Close after synthesis, or cancel with an operator token and reason.",
 	"control":                 "Manage operator restrictions and enrolled tool gates.",
 	"control pause":           "Pause covered tools while retaining the active lease.",
 	"control stop":            "Stop covered tools and hand off at a verified safe point.",

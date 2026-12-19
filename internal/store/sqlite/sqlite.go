@@ -4,12 +4,14 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -187,24 +189,86 @@ func Migrate(ctx context.Context, db *sql.DB, migrationsFS fs.FS) error {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
 
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("begin migration %s: %w", name, err)
-		}
-
-		if _, err := tx.ExecContext(ctx, string(data)); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("apply migration %s: %w", name, err)
-		}
-
-		if _, err := tx.ExecContext(ctx, "INSERT INTO _migrations (name, applied_at) VALUES (?, ?)", name, time.Now().UTC().Format(time.RFC3339)); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("record migration %s: %w", name, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit migration %s: %w", name, err)
+		if err := applyMigration(ctx, db, name, string(data)); err != nil {
+			return fmt.Errorf("migration %s: %w", name, err)
 		}
 	}
-
 	return nil
+}
+
+func applyMigration(ctx context.Context, db *sql.DB, name, script string) (result error) {
+	begin := db.BeginTx
+	header, _, _ := strings.Cut(script, "\n")
+	rebuild := strings.TrimSpace(header) == "-- dibs:migration:rebuild_with_fk_off"
+	if rebuild {
+		// Pin the connection: foreign_keys is connection-local and cannot be
+		// changed after the transaction starts.
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		if err := checkMigrationForeignKeys(ctx, conn, 1); err != nil {
+			return err
+		}
+		defer func() {
+			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, err := conn.ExecContext(restoreCtx, "PRAGMA foreign_keys = ON"); err != nil {
+				result = errors.Join(result, fmt.Errorf("restore foreign keys: %w", err))
+			}
+			result = errors.Join(result, checkMigrationForeignKeys(restoreCtx, conn, 1))
+		}()
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+			return fmt.Errorf("disable foreign keys: %w", err)
+		}
+		if err := checkMigrationForeignKeys(ctx, conn, 0); err != nil {
+			return err
+		}
+		begin = conn.BeginTx
+	}
+
+	tx, err := begin(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, script); err != nil {
+		return fmt.Errorf("apply: %w", err)
+	}
+	if rebuild {
+		if err := checkMigrationReferences(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO _migrations (name, applied_at) VALUES (?, ?)", name, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		return fmt.Errorf("record: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+func checkMigrationForeignKeys(ctx context.Context, conn *sql.Conn, want int) error {
+	var enabled int
+	if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&enabled); err != nil {
+		return fmt.Errorf("read foreign keys: %w", err)
+	}
+	if enabled != want {
+		return fmt.Errorf("foreign_keys is %d, want %d", enabled, want)
+	}
+	return nil
+}
+
+func checkMigrationReferences(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("check foreign keys: %w", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return fmt.Errorf("foreign_key_check found a violation")
+	}
+	return rows.Err()
 }

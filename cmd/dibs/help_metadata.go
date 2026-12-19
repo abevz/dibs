@@ -10,6 +10,16 @@ type flagHelp struct {
 // flagHelpText is the shared vocabulary for the flags in commandRoutes.
 // Command-specific meanings belong in commandFlagHelpText below.
 var flagHelpText = map[string]flagHelp{
+	"--brief":             {"file|-", "Read the brief from a file or stdin (-)."},
+	"--brief-text":        {"text", "Use the supplied text as the brief."},
+	"--agents":            {"a,b,c", "Two to eight comma-separated participants."},
+	"--moderator":         {"owner|name", "Moderator label; defaults to owner."},
+	"--rounds":            {"1..3", "Maximum rounds; defaults to two."},
+	"--round":             {"1..3", "Discussion round number."},
+	"--max-note-bytes":    {"256..32768", "UTF-8 byte limit per round note; defaults to 8192."},
+	"--as":                {"actor", "Actor, author, or viewer label; defaults to the resolved CLI actor."},
+	"--body-file":         {"file|-", "Read the note from a file or stdin (-)."},
+	"--no-close":          {"", "Keep the discussion open after recording synthesis."},
 	"--global":            {"", "Target this daemon globally."},
 	"--serial":            {"", "Trusted assertion that no in-flight/background tools or subagents exist at the gate."},
 	"--operator-control":  {"", "Enroll the child in operator control for a registered checkout."},
@@ -101,12 +111,18 @@ var flagHelpText = map[string]flagHelp{
 	"--tag":               {"namespace/value", "Issue tag; repeat the flag to add more on creation."},
 	"--title":             {"text", "Short title for the issue or artifact."},
 	"--ttl":               {"seconds", "Lease duration in seconds."},
-	"--type":              {"task|bug|feature|epic|chore", "Issue type; list accepts comma-separated types."},
+	"--type":              {"task|bug|feature|epic|chore|discussion", "Issue type; list accepts comma-separated types."},
 	"--until":             {"time", "End of the stats window as RFC3339 time (default: now)."},
 	"--worktree":          {"id", "Registered worktree ID."},
 }
 
 var commandFlagHelpText = map[string]map[string]flagHelp{
+	"discussion create": {
+		"--project": {"key", "Target project; omitted uses the registered current Git repository."},
+	},
+	"discussion read": {
+		"--round": {"1..3|all|synthesis", "Select one round or the synthesis; defaults to all."},
+	},
 	"hooks activity start": {
 		"--kind":  {"background_command|subagent", "Kind of running work."},
 		"--issue": {"issue-id", "Issue ID or short ID. Defaults to DIBS_ISSUE_ID."},
