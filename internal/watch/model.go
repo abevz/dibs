@@ -64,8 +64,9 @@ type appState struct {
 
 type Model struct {
 	appState
-	data dataCache
-	live liveState
+	data   dataCache
+	live   liveState
+	picker *projectPicker
 
 	ctx      context.Context
 	source   InteractiveSource
@@ -187,6 +188,9 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
+	if m.picker != nil {
+		return m.projectPickerKey(msg)
+	}
 	key := msg.String()
 	if m.search {
 		switch key {
@@ -225,8 +229,8 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 		}
 		return m.afterFilter()
 	case "p":
-		m.cycleProject()
-		return m.afterFilter()
+		m.openProjectPicker()
+		return nil
 	case "/":
 		m.search = true
 		m.detailFocus = false
@@ -298,22 +302,6 @@ func (m *Model) syncDetail() tea.Cmd {
 		return m.requestDetail()
 	}
 	return nil
-}
-
-func (m *Model) cycleProject() {
-	for i, project := range m.data.projects {
-		if m.matchesProject(project) {
-			if i+1 == len(m.data.projects) {
-				m.project = ""
-			} else {
-				m.project = m.data.projects[i+1].Key
-			}
-			return
-		}
-	}
-	if len(m.data.projects) > 0 {
-		m.project = m.data.projects[0].Key
-	}
 }
 
 func (m *Model) matchesProject(project core.Project) bool {

@@ -93,6 +93,22 @@ activates Discussions and adds its detail views, budget and blindness checks.
   (`ceil(B/4)` per entry), per-participant breakdown, Synthesis, Total written
   and Cumulative input/output. Reads leave discussion state and budget intact.
 
+## Stage 2 — Project picker (afc-206)
+
+- **R11. Interactive project scope.** Open a compact picker with `p`.
+  Offer All projects first and list projects by key with a deterministic
+  tie-breaker. Start on the current scope, including a startup key or ID.
+  Match case-insensitive substrings of sanitized keys, names and the
+  All projects label.
+- **R12. Modal input and layout.** Accept text and Unicode Backspace,
+  Up/Down or Ctrl+p/n, Enter to apply and Esc to cancel. Enter with no
+  match does nothing. Keep dashboard selection, scope, search and slice
+  on cancel, and use the existing off-filter behavior on apply. Keep the
+  cursor visible with 40+ projects, preserve its identity across snapshot
+  changes when possible, and fit 80×24 and smaller terminals.
+- Preserve the ingress sanitizer, NO_COLOR, read-only snapshot-driven
+  operation, one-shot contracts and Spec 028 framing.
+
 ## Out of scope
 
 - Mutations of any kind, including claim, release, handoff, close, create,
