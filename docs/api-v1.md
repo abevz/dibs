@@ -145,8 +145,6 @@ This is the compact route-to-implementation inventory for the current daemon.
 - `POST /v1/issues` -> `handleCreateIssue` -> `sqlite.CreateIssue`
 - `GET /v1/issues/{issue_id}` -> `handleGetIssue` -> `sqlite.GetIssue`
 - `GET /v1/issues?...` -> `handleListIssues` -> `sqlite.ListIssues`
-- `GET /v1/issues/search?q=&limit=&after=` -> `handleSearchIssues` ->
-  `sqlite.Store.SearchIssues`
 - `GET /v1/issues/ready?project=&repo=&tag=` -> `handleListReadyIssues` ->
   `sqlite.ListReadyIssues`
 - `POST /v1/issues/{issue_id}/tags` -> `handleAddTag` -> `sqlite.AddTag`
@@ -188,6 +186,11 @@ This is the compact route-to-implementation inventory for the current daemon.
   `sqlite.ListEvents`
 - `GET /v1/events?since=&limit=&wait_ms=` -> `handleWatchEvents` ->
   `sqlite.ListGlobalEvents`
+
+### `internal/api/issue_search.go`
+
+- `GET /v1/issues/search?q=&limit=&after=` -> `handleSearchIssues` ->
+  `sqlite.Store.SearchIssues`
 
 ### `internal/api/stats.go`
 

@@ -86,6 +86,46 @@ func TestWatchSearchPagesScopesAndWiden(t *testing.T) {
 	}
 }
 
+func TestWatchSearchReadyOnlyMatchCannotWiden(t *testing.T) {
+	listed := core.Issue{ID: "listed", ShortID: "demo-1", ProjectID: "p", Status: "open"}
+	late := core.Issue{ID: "late", ShortID: "other-1", ProjectID: "p2", Status: "open"}
+	source := &recordingSource{
+		issues: []core.Issue{listed},
+		ready:  []core.Issue{late},
+		searchPage: func(_ context.Context, params core.IssueSearchParams) (core.IssueSearchPage, error) {
+			if params.Query != "find" {
+				t.Fatalf("unexpected search query: %+v", params)
+			}
+			return core.IssueSearchPage{Matches: []core.IssueSearchMatch{
+				{IssueID: late.ID, MatchedFields: []core.IssueMatchField{core.IssueMatchTitle}},
+			}}, nil
+		},
+	}
+	m := testModel(t, source, Options{Project: "demo"})
+	installBoard(t, m)
+	if _, known := m.data.byID[late.ID]; !known || !slices.Contains(m.data.ready, late.ID) ||
+		slices.Contains(m.data.all, late.ID) {
+		t.Fatal("snapshot did not reproduce an issue added between the two reads")
+	}
+	press(m, "2")
+	press(m, "/")
+	press(m, "find")
+	m.Update(m.searchIssuePage(m.issueSearch.gen, "")())
+	assertNoHint := func(stage string) {
+		t.Helper()
+		if out := checkedFrame(t, m); !m.issueSearch.complete || len(m.visibleIDs()) != 0 ||
+			strings.Contains(out, "Outside scope") || strings.Contains(out, "Ctrl+g") {
+			t.Errorf("%s unexpectedly offers a wider search: %q", stage, out)
+		}
+	}
+	assertNoHint("scoped Ready")
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlG})
+	if m.project != "" || m.slice != allSlice || m.query != "find" {
+		t.Fatalf("widen did not preserve the query and select All: %+v", m.appState)
+	}
+	assertNoHint("All projects / All")
+}
+
 func TestWatchSearchEditClearRefreshAndCancellation(t *testing.T) {
 	source := &recordingSource{issues: []core.Issue{{ID: "one", ShortID: "demo-1", ProjectID: "p", Status: "open"}}}
 	m := testModel(t, source, Options{})

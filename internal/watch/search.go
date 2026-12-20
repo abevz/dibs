@@ -122,11 +122,13 @@ func (m *Model) searchStatus() string {
 		return ""
 	case !state.complete:
 		return "Searching…"
+	case m.project == "" && m.slice == allSlice:
+		return ""
 	case len(m.visibleIDs()) != 0:
 		return ""
 	}
-	for id := range state.matches {
-		if _, known := m.data.byID[id]; known {
+	for _, id := range m.data.all {
+		if _, matched := state.matches[id]; matched {
 			return "Outside scope · Ctrl+g"
 		}
 	}

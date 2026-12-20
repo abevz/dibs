@@ -107,8 +107,9 @@ remains deferred, including exact-title search, duplicate arbitration,
   daemon order and maintain off-filter selection and existing focus/tab
   rules. Do not treat absence from an incomplete search as proof that an
   open issue fails the query. After complete success, show a widening hint
-  when the current projection is empty and at least one matched snapshot
-  issue is outside the project or slice. `Ctrl+g` has no binding in the base
+  when the current projection is empty and a matched issue would become
+  visible in All projects / All. An issue present only in the Ready snapshot
+  cannot trigger this hint. `Ctrl+g` has no binding in the base
   watch model. Use it in the board and query editor to widen both filters,
   keeping the query and reusing its current search generation.
 - Render match labels from the fixed enum allowlist. Sanitize all display
@@ -152,3 +153,6 @@ remains deferred, including exact-title search, duplicate arbitration,
   Ctrl+g, clearing and overlength validation.
 - Formatting, `git diff --check`, `go build ./...`, `go vet ./...` and
   `go test -race ./...` passed. Implementation is ready for independent review.
+- The Ready-only regression reproduced the false hint before the fix and
+  passed afterward alongside the ordinary widening test. The focused race
+  tests, build, full race suite and vet passed on the fix.
