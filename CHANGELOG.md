@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+## v0.5.0 — 2026-12-20
+
+### Added
+
+- **Rich read-only `dibs watch` TUI (`afc-204`, Spec 036).** The live Lip
+  Gloss board uses a 40/60 master–detail split at widths of at least 110
+  columns and stacked cards at 80×24, with `AdaptiveColor` and `NO_COLOR`
+  support. Switch between `1:Active` (active leases and stale issues),
+  `2:Ready` (from `ListReadyIssues`), `3:Done`, `4:Disc` (from the existing
+  snapshot without per-row requests), and `5:All`. Use `p` to switch projects
+  and `/` to search locally.
+
+  Overview shows the full scrollable description, acceptance criteria, and
+  last handoff. History shows all notes, groups attempts by explicit IDs or
+  lease generations, collapses heartbeats, and preserves corrections and
+  unknown events. Deps indexes forward and reverse edges in O(V+E), including
+  terminal history. Use Space to expand Unicode branches to depth 3 with a
+  64-node cap. Ancestor cycles use `↻`, shared paths use `↑`, and
+  Enter/Backspace navigate the dependency stack. Evidence loads on demand
+  through `ListEvidence`.
+
+  Discussions have Brief, R1, R2, optional R3, Synthesis, and History tabs,
+  with a daemon-authoritative Token Budget table, strict Round 1 blindness,
+  and cache isolation by `(issueID, tab, viewer)`. The viewer comes from
+  `--as <viewer>`, then `DIBS_ACTOR`, then `owner`.
+
+  Switch tabs with `[`/`]` or, with Detail focused, `←`/`→` and `h`/`l`.
+  Press `y` to copy the short ID via OSC 52 (`go-osc52/v2`). One fuzz-tested
+  sanitizer at the client-to-model boundary strips ANSI/OSC/DCS/ESC
+  sequences, C0/C1 controls, and Unicode bidi controls. The `--once` and
+  `--json` output contracts and Spec 028 framing are preserved.
+
+### Upgrading from v0.4.3
+
+No SQLite schema migration is required. Back up the database before
+upgrading, run `dibs update --restart` to install matching `dibs`,
+`dibsd`, and `dibs-mcp` binaries, and verify version parity with
+`dibs doctor`.
+
 ## v0.4.3 — 2026-12-20
 
 ### Added
