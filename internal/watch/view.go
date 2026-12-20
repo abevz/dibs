@@ -78,6 +78,16 @@ func (m *Model) View() string {
 	if m.width <= 0 || m.height <= 0 {
 		return ""
 	}
+	if m.picker != nil {
+		rows := m.height
+		if m.wrap {
+			rows -= g.noticeRows + 2
+			if g.noticeRows == 0 || rows < 1 {
+				return ansi.Truncate("Enlarge terminal to show the board.", m.width, "")
+			}
+		}
+		return m.frame(m.projectPickerView(rows))
+	}
 	if m.width < 30 || g.bodyHeight < 1 {
 		return ansi.Truncate("Enlarge terminal to show the board.", m.width, "")
 	}
@@ -102,7 +112,10 @@ func (m *Model) View() string {
 	if m.footer != "" {
 		lines = append(lines, m.styles.muted.Render(ansi.Truncate(m.display(m.footer), m.width, "…")))
 	}
-	frame := strings.Join(lines, "\n")
+	return m.frame(strings.Join(lines, "\n"))
+}
+
+func (m *Model) frame(frame string) string {
 	if !m.wrap {
 		return frame
 	}
@@ -130,7 +143,7 @@ func (m *Model) header() []string {
 	}
 	project := m.project
 	if project == "" {
-		project = "All projects"
+		project = allProjectsLabel
 	} else {
 		for _, option := range m.data.projects {
 			if m.matchesProject(option) {
