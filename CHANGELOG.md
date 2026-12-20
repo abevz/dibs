@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## v0.4.3 — 2026-12-20
+
+### Added
+
+- **Discussion issues (afc-190).** Bounded multi-agent deliberation via
+  `issue_type=discussion` with an independent blind Round 1, a Round 2
+  critique phase after automatic reveal, and an operator-gated moderator
+  synthesis (`DIBS_OPERATOR_TOKEN`) that closes the discussion. Enforces
+  round and note-size caps, peer-data untrusted framing outside
+  `<dibs_untrusted_data>`, and per-round token budget reporting. Adds the
+  `dibs discussion` CLI subcommands (`create`, `list`, `get`, `round`,
+  `post`, `synthesize`, `cancel`), HTTP API routes, Go client methods,
+  7 standard MCP tools, and 3 `dibs-mcp --operator` tools.
+
+### Upgrading from v0.4.2
+
+This release includes SQLite migration `0014_discussion_issues.sql`,
+which rebuilds the `issues` table with foreign-key preservation to allow
+`issue_type='discussion'`. Back up the database before upgrading, run
+`dibs update --restart` to install matching `dibs`, `dibsd`, and
+`dibs-mcp` binaries, and verify version parity with `dibs doctor`.
+
 ## v0.4.2 — 2026-12-14
 
 ### Fixed
