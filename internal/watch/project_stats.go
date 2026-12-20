@@ -143,8 +143,8 @@ func (m *Model) projectStatsView(height int) string {
 			fmt.Sprintf("Open %d · In progress %d · Blocked %d", count["open"], count["in_progress"], count["blocked"]),
 			fmt.Sprintf("Done %d · Cancelled %d · Deferred %d", count["done"], count["cancelled"], count["deferred"]),
 			"Flow · " + period,
-			fmt.Sprintf("Created %d · Closed %d (incl. cancelled %d) · Reopened %d",
-				r.Flow.Created, r.Flow.Closed, r.Flow.Cancelled, r.Flow.Reopened),
+			fmt.Sprintf("Created %d · Reopened %d", r.Flow.Created, r.Flow.Reopened),
+			fmt.Sprintf("Closed %d (incl. cancelled %d)", r.Flow.Closed, r.Flow.Cancelled),
 			fmt.Sprintf("Attempts · Claims %d · Completed %d", r.Attempts.Claims, r.Attempts.Completed),
 			fmt.Sprintf("Handoffs among releases · %d/%d", r.Handoff.Numerator, r.Handoff.Denominator),
 		}

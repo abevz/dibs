@@ -188,6 +188,23 @@ func TestProjectStatsPreservesDashboardAndIsolatesKeys(t *testing.T) {
 	}
 }
 
+func TestProjectStatsCompactFlowPreservesFourDigitCounts(t *testing.T) {
+	source := &recordingSource{stats: func(context.Context, report.Query) (report.Report, error) {
+		return report.Report{Flow: report.Flow{Created: 1001, Closed: 1002, Cancelled: 1000, Reopened: 1003}}, nil
+	}}
+	m := testModel(t, source, Options{Wrap: true})
+	installBoard(t, m)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(press(m, "s")())
+	m.Update(statsKey(m, tea.KeyLeft)())
+	out := checkedFrame(t, m)
+	for _, want := range []string{"Statistics · All · All projects", "Created 1001", "Closed 1002 (incl. cancelled 1000)", "Reopened 1003"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in compact stats frame:\n%s", want, out)
+		}
+	}
+}
+
 func TestProjectStatsRenderingAndRetry(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	renderer := lipgloss.NewRenderer(io.Discard)
@@ -223,7 +240,7 @@ func TestProjectStatsRenderingAndRetry(t *testing.T) {
 	for _, width := range []int{80, 120} {
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 24})
 		out := checkedFrame(t, m)
-		for _, want := range []string{"Total 12 · Ready 3", "Open 5 · In progress 4", "Created 21 · Closed 19 (incl. cancelled 7) · Reopened 2",
+		for _, want := range []string{"Total 12 · Ready 3", "Open 5 · In progress 4", "Created 21 · Reopened 2", "Closed 19 (incl. cancelled 7)",
 			"Claims 17 · Completed 8", "Handoffs among releases · 4/6"} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("missing %q: %q", want, out)
