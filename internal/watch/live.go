@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"cmp"
 	"container/list"
 	"context"
 	"errors"
@@ -222,15 +223,10 @@ func fetchBoard(ctx context.Context, source InteractiveSource, anchor bool) (boa
 	}
 	for i := range result.projects {
 		result.projects[i].Key = singleLine(result.projects[i].Key)
+		result.projects[i].Name = singleLine(result.projects[i].Name)
 	}
 	slices.SortFunc(result.projects, func(a, b core.Project) int {
-		if a.Key < b.Key {
-			return -1
-		}
-		if a.Key > b.Key {
-			return 1
-		}
-		return 0
+		return cmp.Or(cmp.Compare(a.Key, b.Key), cmp.Compare(a.ID, b.ID))
 	})
 	for _, issue := range issues {
 		if validClipboardID.MatchString(issue.ShortID) {
@@ -318,6 +314,9 @@ func (m *Model) acceptSnapshot(msg snapshotMsg) tea.Cmd {
 			issue.LeaseExpiresAt = old.LeaseExpiresAt
 			msg.data.byID[id] = issue
 		}
+	}
+	if m.picker != nil {
+		m.picker.reconcile(m.data.projects, msg.data.projects)
 	}
 	m.data.boardSnapshot = msg.data
 	state.snapshotGen++

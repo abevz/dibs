@@ -388,6 +388,20 @@ run `go build ./...` and `go test ./...` and record results. Use an isolated
 daemon/socket for any end-to-end check. Manually check split/stacked behavior,
 disconnect recovery, and `y` from an OSC 52-capable terminal over SSH for PR 1.
 
+## Stage 2 — Project picker (afc-206)
+
+Keep the picker query and cursor in the existing Bubble Tea model. Route
+modal keys before dashboard bindings, with Ctrl+c still available to quit.
+Filter the live snapshot locally. Sanitize project names alongside keys on
+ingress and sort by sanitized key, then by ID. Store the chosen project ID
+as the scope and apply it through `afterFilter`. The modal itself issues no
+RPCs.
+
+Render the picker with the existing Lipgloss styles and outer text framing.
+Reconcile the cursor by project ID on accepted snapshots, falling back to
+the nearest remaining row when a project disappears. Compute the viewport
+from the cursor and terminal size on render.
+
 ## Out of scope
 
 Stage 1 excludes all mutations (claim, release, handoff, close, create, update,

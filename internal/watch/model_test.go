@@ -36,10 +36,14 @@ type recordingSource struct {
 	watchErr    error
 	watchPage   core.EventPage
 	projectErr  error
+	projects    []core.Project
 }
 
 func (s *recordingSource) ListProjects(context.Context) ([]core.Project, error) {
 	s.calls = append(s.calls, "projects")
+	if s.projects != nil {
+		return s.projects, s.projectErr
+	}
 	return []core.Project{{ID: "p2", Key: "other"}, {ID: "p", Key: "demo"}}, s.projectErr
 }
 
@@ -243,7 +247,8 @@ func TestWatchSelectionFiltersResizeAndCopy(t *testing.T) {
 		t.Fatalf("project filter: %v", m.visibleIDs())
 	}
 	press(m, "p")
-	press(m, "p")
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if !slices.Equal(m.visibleIDs(), []string{"two", "one"}) {
 		t.Fatalf("lost Ready order: %v", m.visibleIDs())
 	}

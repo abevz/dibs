@@ -82,3 +82,12 @@ Land each PR before proceeding to the next. Requirements refer to
   and zero writes or forwarded operator token. Recheck History isolation and
   text framing/sanitizer on discussion views. Format touched Go files,
   build, run the full suite and record delivery evidence.
+
+## Stage 2 — Project picker (afc-206)
+
+- [x] **T4.1 (R11–R12)** Add the local project picker and preserve the board
+  and one-shot contracts. Verify picker input, scope and focus, snapshot
+  updates, scrolling and resizing, terminal safety and zero picker RPCs.
+- [x] **T4.2 (R11–R12)** Record the architect's independent implementation
+  review and the formatting, diff check, build, race suite and vet evidence
+  in `review.md`.

@@ -65,6 +65,8 @@ func TestDiscussionSliceAndBlindCache(t *testing.T) {
 		t.Fatalf("bad discussion slice: %v\n%s", got, m.View())
 	}
 	press(m, "p")
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if got := m.visibleIDs(); !slices.Equal(got, []string{"1"}) {
 		t.Fatalf("project filter: %v", got)
 	}
