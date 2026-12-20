@@ -78,13 +78,16 @@ func (m *Model) View() string {
 	if m.width <= 0 || m.height <= 0 {
 		return ""
 	}
-	if m.picker != nil {
+	if m.picker != nil || m.stats != nil {
 		rows := m.height
 		if m.wrap {
 			rows -= g.noticeRows + 2
 			if g.noticeRows == 0 || rows < 1 {
 				return ansi.Truncate("Enlarge terminal to show the board.", m.width, "")
 			}
+		}
+		if m.stats != nil {
+			return m.frame(m.projectStatsView(rows))
 		}
 		return m.frame(m.projectPickerView(rows))
 	}
@@ -198,6 +201,9 @@ func (m *Model) keyBar() string {
 	if m.help {
 		bindings = [][2]string{{"Esc / ?", "close help"}}
 	}
+	if !m.search && !m.help {
+		bindings = append([][2]string{{"s", "stats"}}, bindings...)
+	}
 	items := make([]string, 0, len(bindings))
 	for _, binding := range bindings {
 		items = append(items, m.styles.key.Render(binding[0])+" "+m.styles.muted.Render(binding[1]))
@@ -206,7 +212,7 @@ func (m *Model) keyBar() string {
 }
 
 func (m *Model) helpLines(width int) []string {
-	text := "1–5 slices · p project · / search · Esc clears search\n" +
+	text := "1–5 slices · p project · s stats · / search · Esc clears search\n" +
 		"Enter open · Esc back · Tab split focus · [ / ] detail tabs\n" +
 		"Detail focus: ←/→ or h/l change tabs\n" +
 		"Deps: Space expand · Enter jump · Backspace back\n" +

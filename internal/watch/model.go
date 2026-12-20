@@ -63,9 +63,11 @@ type appState struct {
 
 type Model struct {
 	appState
-	data   dataCache
-	live   liveState
-	picker *projectPicker
+	data     dataCache
+	live     liveState
+	picker   *projectPicker
+	stats    *projectStatsModal
+	statsGen uint64
 
 	ctx      context.Context
 	source   InteractiveSource
@@ -132,6 +134,8 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyMsg:
 		cmd = m.key(msg)
+	case projectStatsMsg:
+		m.acceptProjectStats(msg)
 	case issueSearchDueMsg:
 		cmd = m.searchIssuePage(msg.gen, "")
 	case issueSearchPageMsg:
@@ -192,6 +196,9 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
+	if m.stats != nil {
+		return m.projectStatsKey(msg.String())
+	}
 	if m.picker != nil {
 		return m.projectPickerKey(msg)
 	}
@@ -238,6 +245,8 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 	case "p":
 		m.openProjectPicker()
 		return nil
+	case "s":
+		return m.openProjectStats()
 	case "/":
 		m.search = true
 		m.detailFocus = false

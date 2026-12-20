@@ -15,6 +15,7 @@ import (
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/core"
+	"github.com/abevz/dibs/internal/report"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -37,6 +38,15 @@ type recordingSource struct {
 	watchPage   core.EventPage
 	projectErr  error
 	projects    []core.Project
+	stats       func(context.Context, report.Query) (report.Report, error)
+}
+
+func (s *recordingSource) GetStats(ctx context.Context, query report.Query) (report.Report, error) {
+	s.calls = append(s.calls, "stats:"+query.Project+":"+query.Since)
+	if s.stats != nil {
+		return s.stats(ctx, query)
+	}
+	return report.Report{}, nil
 }
 
 func (s *recordingSource) ListProjects(context.Context) ([]core.Project, error) {

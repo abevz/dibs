@@ -11,12 +11,14 @@ import (
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/core"
+	"github.com/abevz/dibs/internal/report"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
 // InteractiveSource is the read-only contract for the live board. Source
 // remains the one-shot contract so the existing service needs no changes.
 type InteractiveSource interface {
+	GetStats(context.Context, report.Query) (report.Report, error)
 	ListProjects(context.Context) ([]core.Project, error)
 	ListIssuesWithFilters(context.Context, core.IssueListParams) ([]core.Issue, error)
 	SearchIssues(context.Context, core.IssueSearchParams) (core.IssueSearchPage, error)
@@ -355,7 +357,11 @@ func (m *Model) acceptSnapshot(msg snapshotMsg) tea.Cmd {
 	if (recovered || !m.now.Before(state.retryAt)) && (state.fullPending || state.dirtyReady || state.expiryPending) {
 		pending = m.refresh(state.fullPending)
 	}
-	return tea.Batch(detail, pending, m.scheduleExpiry(), m.poll(), search)
+	var stats tea.Cmd
+	if m.stats != nil && m.stats.waiting {
+		stats = m.requestProjectStats()
+	}
+	return tea.Batch(detail, pending, m.scheduleExpiry(), m.poll(), search, stats)
 }
 
 func (m *Model) disconnected(message string) tea.Cmd {
