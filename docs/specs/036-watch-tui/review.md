@@ -1,0 +1,68 @@
+# Review
+
+Status: **Owner-approved SDD; PR 1 implemented and verified, awaiting independent implementation review**.
+
+Baseline: `origin/main` at `62eea52` (`v0.4.3`). Coordinator issue: `afc-204`.
+
+## Pre-approval reconciliation
+
+- [x] Fact 1. Verified batched dependency population for issue, list and
+  Ready reads, including omission of server reverse edges for terminal
+  blockers. The design derives complete history from forward edges.
+- [x] Fact 2. Verified discussion list/type filtering, issue-only list
+  fields, viewer validation and fallback, and read-only discussion
+  transactions with computed budget.
+- [x] Fact 3. Verified generic notes exclusion for discussion issues and
+  anonymous Round-1 event shape. PR 1 includes History non-leakage coverage.
+- [x] Fact 4. Verified authoritative Ready eligibility/order, richer issue
+  detail fields, in-place heartbeat telemetry, explicit attempt IDs/generations
+  and existing OSC 52 dependency.
+- [x] Recorded owner-approved PR sequence, one-shot compatibility, terminal
+  safety, layout, live refresh, selection and keyboard UX.
+- [x] Recorded dependency bounds and cycle/diamond invariant, evidence
+  fields, viewer-scoped discussion reads and strict blindness.
+- [x] Recorded Stage 1 exclusions and zero new server APIs.
+- [x] Architect review of requirements, design, tasks and baseline references.
+- [x] Owner approval to implement, including approval of the mockups.
+
+## Architect review verdict
+
+**PASS** against `origin/main` at `62eea52`. The architect verified all four
+API facts and their line citations. The three-PR split and Stage 1 boundaries
+align with owner decisions. All five mockup groups were verified, including
+the 118-column split, both exact 80×24 compact cards and the corrected Deps
+diamond indentation. The packet contains zero Go code changes.
+
+## Mockups to review
+
+- [x] Wide split (118 columns, 40/60 content panes), slice keys, search,
+  disconnect status, off-filter selection and footer.
+- [x] Two 80×24 stacked cards, including Enter and Esc navigation.
+- [x] History attempt grouping, heartbeat summary, corrected handoff and
+  unknown event.
+- [x] Deps tree, cycle versus shared node, and navigation breadcrumb.
+- [x] Discussion view in blind and revealed states, including budget tables.
+- [x] Owner visual approval of both layouts and all tab examples.
+
+## Implementation and delivery
+
+- [x] PR 1 implementation and verification complete.
+- [ ] PR 2 implementation and verification complete.
+- [ ] PR 3 implementation and verification complete.
+- [ ] Final independent review and delivery evidence recorded.
+
+## PR 1 verification evidence
+
+- `gofmt -w .`, `go build ./...` and `go vet ./...` completed successfully.
+- `go test -race ./...` passed, including one-shot text/JSON goldens, Spec 028
+  terminal bounds, viewer-safe History, explicit attempt grouping, full-text
+  scroll, stale detail replies and live refresh/recovery.
+- `go test -fuzz=FuzzSanitizeDisplayText -fuzztime=5s ./internal/watch/...`
+  passed.
+- PTY smoke with a scratch daemon verified compact/wide resize, scrolling to
+  the end of Description and STALE-to-LIVE reconnect. A loopback SSH PTY
+  received the exact OSC 52 sequence for the selected short ID.
+- `git diff --check` passed. `go mod tidy -diff` reported only existing
+  indirect annotations for other direct imports. `go.sum` is unchanged and
+  PR 1 does not import `atotto/clipboard`. Smoke checks used a private
+  temporary database and Unix socket.

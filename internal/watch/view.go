@@ -1,0 +1,466 @@
+package watch
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/abevz/dibs/internal/core"
+	"github.com/abevz/dibs/internal/untrusted"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+)
+
+type boardStyles struct {
+	focus, muted, key, selected, title, good, warning, badge, activeTab lipgloss.Style
+}
+
+func newBoardStyles(renderer *lipgloss.Renderer, wrap bool) boardStyles {
+	if renderer == nil {
+		renderer = lipgloss.DefaultRenderer()
+	}
+	base := renderer.NewStyle()
+	plain := boardStyles{base, base, base, base, base, base, base, base, base}
+	if _, noColor := os.LookupEnv("NO_COLOR"); noColor || wrap {
+		return plain
+	}
+	accent := lipgloss.AdaptiveColor{Light: "#165DAD", Dark: "#82BAFF"}
+	muted := lipgloss.AdaptiveColor{Light: "#626C7C", Dark: "#9AA9BC"}
+	onAccent := lipgloss.AdaptiveColor{Light: "#FFFFFF", Dark: "#12223A"}
+	return boardStyles{
+		focus: base.Foreground(accent),
+		muted: base.Foreground(muted),
+		key:   base.Foreground(accent).Bold(true),
+		selected: base.Foreground(lipgloss.AdaptiveColor{Light: "#174983", Dark: "#D3E5FF"}).
+			Background(lipgloss.AdaptiveColor{Light: "#E1EFFD", Dark: "#283B56"}).Bold(true),
+		title:     base.Bold(true),
+		good:      base.Foreground(lipgloss.AdaptiveColor{Light: "#176343", Dark: "#84DBA6"}).Bold(true),
+		warning:   base.Foreground(lipgloss.AdaptiveColor{Light: "#845800", Dark: "#F1BE68"}).Bold(true),
+		badge:     base.Foreground(accent),
+		activeTab: base.Foreground(onAccent).Background(accent).Bold(true),
+	}
+}
+
+type boardGeometry struct {
+	listWidth, detailWidth int
+	bodyHeight             int
+	noticeRows             int
+}
+
+func (m *Model) geometry() boardGeometry {
+	g := boardGeometry{listWidth: m.width, detailWidth: m.width}
+	if m.wide() {
+		g.listWidth = m.width * 4 / 10
+		g.detailWidth = m.width - g.listWidth
+	}
+	rows := m.height
+	if m.wrap && m.width > 0 {
+		template := strings.Split(untrusted.WrapWithID("x", strings.Repeat("0", 32)), "\n")
+		if m.width < max(ansi.StringWidth(template[1]), ansi.StringWidth(template[3])) {
+			return g
+		}
+		g.noticeRows = strings.Count(ansi.Wrap(template[0], m.width, ""), "\n") + 1
+		rows -= g.noticeRows + 2
+	}
+	if m.footer != "" {
+		rows--
+	}
+	// Three header lines, one key bar, and five pane chrome lines:
+	// borders, pane title, divider, and a scroll indicator.
+	g.bodyHeight = max(0, rows-9)
+	return g
+}
+
+func (m *Model) View() string {
+	g := m.geometry()
+	if m.width <= 0 || m.height <= 0 {
+		return ""
+	}
+	if m.width < 30 || g.bodyHeight < 1 {
+		return ansi.Truncate("Enlarge terminal to show the board.", m.width, "")
+	}
+	header := m.header()
+	var rows []string
+	switch {
+	case m.help:
+		rows = m.pane(m.width, g.bodyHeight, "Keyboard shortcuts", m.helpLines(m.width-2), 0, true)
+	case m.wide():
+		left := m.listPane(g)
+		right := m.detailPane(g)
+		for i := range left {
+			rows = append(rows, left[i]+right[i])
+		}
+	case m.detailFocus:
+		rows = m.detailPane(g)
+	default:
+		rows = m.listPane(g)
+	}
+	lines := append(header, rows...)
+	lines = append(lines, m.keyBar())
+	if m.footer != "" {
+		lines = append(lines, m.styles.muted.Render(ansi.Truncate(m.display(m.footer), m.width, "…")))
+	}
+	frame := strings.Join(lines, "\n")
+	if !m.wrap {
+		return frame
+	}
+	parts := strings.SplitN(untrusted.WrapWithID(ansi.Strip(frame), untrusted.NewID()), "\n", 2)
+	return ansi.Wrap(parts[0], m.width, "") + "\n" + parts[1]
+}
+
+func (m *Model) display(text string) string {
+	if m.wrap {
+		return untrusted.Sanitize(text)
+	}
+	return text
+}
+
+func (m *Model) header() []string {
+	status := m.styles.good.Render("● LIVE")
+	switch {
+	case m.live.stale != "":
+		status = m.styles.warning.Render("▲ STALE")
+		if m.now.Before(m.live.retryAt) {
+			status += m.styles.muted.Render(" · retry in " + m.live.retryAt.Sub(m.now).Round(time.Second).String())
+		}
+	case !m.live.ready:
+		status = m.styles.muted.Render("Connecting…")
+	}
+	project := m.project
+	if project == "" {
+		project = "All projects"
+	} else {
+		for _, option := range m.data.projects {
+			if m.matchesProject(option) {
+				project = option.Key
+				break
+			}
+		}
+	}
+	available := m.width - ansi.StringWidth(status) - 1
+	left := ansi.Truncate("dibs watch  /  "+m.display(project), available, "…")
+	top := left + strings.Repeat(" ", max(1, m.width-ansi.StringWidth(left)-ansi.StringWidth(status))) + status
+	var slicesBar []string
+	for i, name := range []string{"1:Active", "2:Ready", "3:Done", "4:Disc", "5:All"} {
+		if issueSlice(i) == m.slice {
+			name = m.styles.activeTab.Render("[" + name + "]")
+		} else {
+			name = m.styles.muted.Render(name)
+		}
+		slicesBar = append(slicesBar, name)
+	}
+	query := m.query
+	if m.search {
+		query += "▏"
+	}
+	if query == "" {
+		query = "—"
+	}
+	search := "Search: " + m.display(query)
+	if m.feedback != "" && m.now.Before(m.feedbackUntil) {
+		search = m.feedback + "  ·  " + search
+	} else if m.live.stale != "" && !m.search && m.query == "" {
+		search = m.display(m.live.stale)
+	}
+	return []string{top, ansi.Truncate(strings.Join(slicesBar, "  "), m.width, "…"), ansi.Truncate(search, m.width, "…")}
+}
+
+func (m *Model) keyBar() string {
+	bindings := [][2]string{{"Enter", "open"}, {"j/k", "move"}, {"Tab", "focus"}, {"p", "project"}, {"/", "search"},
+		{"y", "copy"}, {"r", "refresh"}, {"?", "help"}, {"q", "quit"}}
+	if m.detailFocus {
+		bindings = [][2]string{{"Esc", "back"}, {"[/]", "tabs"}, {"j/k", "scroll"}, {"PgUp/Dn", "page"},
+			{"g/G", "ends"}, {"y", "copy"}, {"?", "help"}, {"q", "quit"}}
+	}
+	if m.search {
+		bindings = [][2]string{{"Enter", "apply"}, {"Esc", "exit search"}, {"Backspace", "delete"}}
+	}
+	if m.help {
+		bindings = [][2]string{{"Esc / ?", "close help"}}
+	}
+	items := make([]string, 0, len(bindings))
+	for _, binding := range bindings {
+		items = append(items, m.styles.key.Render(binding[0])+" "+m.styles.muted.Render(binding[1]))
+	}
+	return ansi.Truncate(strings.Join(items, "  "), m.width, "…")
+}
+
+func (m *Model) helpLines(width int) []string {
+	text := "1–5 slices · p project · / search · Esc clears search\n" +
+		"Enter open · Esc back · Tab split focus · [ / ] detail tabs\n" +
+		"j/k or ↑/↓ move or scroll · g/G top or bottom\n" +
+		"PgUp/PgDn or Ctrl+u/Ctrl+d page\n" +
+		"y copy issue ID · r refresh · ? help · q/Ctrl+c quit"
+	return strings.Split(ansi.Wrap(text, width, ""), "\n")
+}
+
+func (m *Model) pane(width, height int, title string, lines []string, offset int, focused bool) []string {
+	border := lipgloss.RoundedBorder()
+	style := m.styles.muted
+	if focused {
+		style = m.styles.focus
+	}
+	inner := width - 2
+	horizontal := strings.Repeat(border.Top, inner)
+	edge := style.Render(border.Left)
+	boxLine := func(text string) string {
+		return edge + text + strings.Repeat(" ", max(0, inner-ansi.StringWidth(text))) + edge
+	}
+	result := []string{
+		style.Render(border.TopLeft + horizontal + border.TopRight),
+		boxLine(ansi.Truncate(title, inner, "…")),
+		boxLine(m.styles.muted.Render(horizontal)),
+	}
+	offset = clamp(offset, len(lines)-height)
+	end := min(len(lines), offset+height)
+	for _, line := range lines[offset:end] {
+		result = append(result, boxLine(line))
+	}
+	for i := end - offset; i < height; i++ {
+		result = append(result, boxLine(""))
+	}
+	indicator := ""
+	if len(lines) > height {
+		indicator = fmt.Sprintf(" %d–%d of %d", offset+1, end, len(lines))
+		if end < len(lines) {
+			indicator += "  ↓ more"
+		}
+	}
+	result = append(result, boxLine(m.styles.muted.Render(ansi.Truncate(indicator, inner, "…"))),
+		style.Render(border.BottomLeft+horizontal+border.BottomRight))
+	return result
+}
+
+func (m *Model) listPane(g boardGeometry) []string {
+	ids := m.visibleIDs()
+	rows := make([]string, 0, len(ids))
+	for _, id := range ids {
+		issue := m.data.byID[id]
+		lane, style := m.lane(issue)
+		cursor := "  "
+		if id == m.selectedIssueID {
+			cursor = "▸ "
+		}
+		label := cursor + m.display(issue.ShortID)
+		if id == m.selectedIssueID {
+			label = m.styles.selected.Render(label)
+		}
+		badges := " " + style.Render("["+m.display(lane)+"]") + " " + m.styles.badge.Render(fmt.Sprintf("P%d", issue.Priority))
+		if issue.IssueType != "" {
+			kind := issue.IssueType
+			if kind == core.DiscussionIssueType {
+				kind = "DISC"
+			}
+			badges += " " + m.styles.badge.Render(m.display(kind))
+		}
+		rows = append(rows, ansi.Truncate(label+badges+" "+m.display(issue.Title), g.listWidth-2, "…"))
+	}
+	if len(rows) == 0 {
+		text := "No matching issues."
+		if m.slice == discussionSlice {
+			text = "Discussions view lands in PR 3."
+		} else if !m.live.ready {
+			text = "Loading issues…"
+		}
+		rows = append(rows, ansi.Truncate(" "+text, g.listWidth-2, "…"))
+	}
+	offset := max(0, slices.Index(ids, m.selectedIssueID)-g.bodyHeight+1)
+	title := fmt.Sprintf(" List · %d", len(ids))
+	if !m.detailFocus {
+		title += "  ▸"
+	}
+	return m.pane(g.listWidth, g.bodyHeight, m.styles.title.Render(title), rows, offset, !m.detailFocus)
+}
+
+func (m *Model) lane(issue core.Issue) (string, lipgloss.Style) {
+	if terminalStatus(issue.Status) {
+		return "DONE", m.styles.muted
+	}
+	if activeLease(issue, m.now) {
+		return "ACTIVE " + remaining(issue.LeaseExpiresAt, m.now), m.styles.good
+	}
+	if staleLease(issue, m.now) {
+		since := issue.LeaseExpiresAt
+		if since == "" {
+			since = issue.UpdatedAt
+		}
+		if since != "" {
+			return "STALE " + age(since, m.now), m.styles.warning
+		}
+		return "STALE", m.styles.warning
+	}
+	if issue.DispatchBlock != nil {
+		return "SUPPRESSED", m.styles.warning
+	}
+	if m.data.readySet[issue.ID] {
+		return "READY", m.styles.good
+	}
+	if issue.Blocked {
+		return "BLOCKED", m.styles.warning
+	}
+	if issue.IssueType == core.DiscussionIssueType {
+		return "DISC", m.styles.badge
+	}
+	return strings.ToUpper(issue.Status), m.styles.badge
+}
+
+func (m *Model) detailPane(g boardGeometry) []string {
+	tabs := []string{"Overview", "History"}
+	tabs[m.tab] = m.styles.activeTab.Render("[" + tabs[m.tab] + "]")
+	if m.selectedIssueID != "" && !slices.Contains(m.visibleIDs(), m.selectedIssueID) {
+		tabs = append(tabs, m.styles.warning.Render("[off-filter]"))
+	}
+	title := " " + strings.Join(tabs, "  ")
+	if m.detailFocus {
+		title += "  ▸"
+	}
+	return m.pane(g.detailWidth, g.bodyHeight, title, m.detailLines(g.detailWidth-2), m.scroll[m.currentScrollKey()], m.detailFocus)
+}
+
+func (m *Model) maxDetailOffset() int {
+	g := m.geometry()
+	if g.bodyHeight == 0 || g.detailWidth < 4 {
+		return 0
+	}
+	return max(0, len(m.detailLines(g.detailWidth-2))-g.bodyHeight)
+}
+
+func (m *Model) detailLines(width int) []string {
+	if width < 4 || m.selectedIssueID == "" {
+		return []string{" Select an issue."}
+	}
+	var lines []string
+	wrapText := func(text string) []string {
+		wrapped := ansi.Wrap(m.display(text), width-1, "")
+		return strings.Split(ansi.Hardwrap(wrapped, width-1, true), "\n")
+	}
+	add := func(style lipgloss.Style, text string) {
+		for _, line := range wrapText(text) {
+			lines = append(lines, " "+style.Render(line))
+		}
+	}
+	section := func(label string) {
+		lines = append(lines, "")
+		add(m.styles.title, label)
+		add(m.styles.muted, strings.Repeat("─", min(width-1, ansi.StringWidth(label))))
+	}
+	meta := func(label, value string) {
+		if value == "" {
+			value = "—"
+		}
+		for _, line := range wrapText(label + ": " + value) {
+			prefix, rest, found := strings.Cut(line, ": ")
+			if found && prefix == label {
+				line = m.styles.muted.Render(prefix+": ") + rest
+			}
+			lines = append(lines, " "+line)
+		}
+	}
+
+	issue, known := m.data.byID[m.selectedIssueID]
+	entry := m.data.detail(m.currentDetailKey())
+	if entry != nil && m.tab == overviewTab {
+		issue = entry.Value.(detailData).issue
+	}
+	if known || issue.ID != "" {
+		add(m.styles.title, issue.ShortID+"  "+issue.Title)
+	}
+	if m.detailError != "" {
+		add(m.styles.warning, m.detailError)
+	}
+	if m.tab == historyTab {
+		if entry == nil {
+			if m.detailError == "" {
+				add(m.styles.muted, "Loading history…")
+			}
+			return lines
+		}
+		items := entry.Value.(detailData).timeline
+		if len(items) == 0 {
+			add(m.styles.muted, "No history.")
+		}
+		for _, item := range items {
+			lines = append(lines, "")
+			if item.AttemptHead {
+				add(m.styles.badge, "╭─ "+item.Attempt)
+			}
+			if item.Heartbeats > 0 {
+				add(m.styles.muted, fmt.Sprintf("│ %d heartbeats collapsed", item.Heartbeats))
+			}
+			if item.Kind != "" && !(heartbeatEvent(item.Kind) && item.Heartbeats > 0 && item.Correction == "") {
+				label := item.At + "  " + item.Kind
+				if item.Actor != "" {
+					label += "  ·  " + item.Actor
+				}
+				if item.Attempt != "" && !item.AttemptHead {
+					label = "│ " + label + "  ·  " + item.Attempt
+				}
+				add(m.styles.title, label)
+			}
+			if item.Body != "" {
+				if strings.HasPrefix(item.Body, "HANDOFF:") {
+					add(m.styles.badge, item.Body)
+				} else {
+					add(lipgloss.Style{}, item.Body)
+				}
+			}
+			if item.Correction != "" {
+				add(m.styles.warning, item.Correction)
+			}
+		}
+		return lines
+	}
+
+	if !known && entry == nil {
+		add(m.styles.muted, "Issue is outside the current snapshot.")
+		return lines
+	}
+	laneIssue := issue
+	if current, ok := m.data.byID[m.selectedIssueID]; ok {
+		laneIssue = current
+	}
+	lane, _ := m.lane(laneIssue)
+	meta("Status", laneIssue.Status+" ["+lane+"]")
+	meta("Priority", fmt.Sprintf("P%d", issue.Priority))
+	meta("Project", m.projectKey(issue.ProjectID))
+	meta("Type", issue.IssueType)
+	meta("Assignee", issue.Assignee)
+	meta("Holder", laneIssue.Holder)
+	if activeLease(laneIssue, m.now) {
+		meta("Active lease TTL", remaining(laneIssue.LeaseExpiresAt, m.now))
+		if issue.LeasePID > 0 || issue.LeaseHost != "" {
+			meta("Process (advisory)", fmt.Sprintf("%d@%s", issue.LeasePID, issue.LeaseHost))
+		}
+	}
+	if laneIssue.DispatchBlock != nil {
+		add(m.styles.warning, "Dispatch suppressed: "+laneIssue.DispatchBlock.Summary)
+	}
+	meta("Version", fmt.Sprint(issue.Version))
+	meta("Created", issue.CreatedAt)
+	meta("Updated", issue.UpdatedAt)
+	meta("Closed", issue.ClosedAt)
+	meta("Tags", strings.Join(issue.Tags, ", "))
+	section("Description")
+	add(lipgloss.Style{}, emptyText(issue.Description))
+	section("Acceptance criteria")
+	add(lipgloss.Style{}, emptyText(issue.AcceptanceCriteria))
+	section("Last handoff")
+	if issue.LastHandoff != nil {
+		meta("Author", issue.LastHandoff.Author)
+		add(lipgloss.Style{}, emptyText(issue.LastHandoff.Body))
+	} else if entry == nil && m.detailError == "" {
+		add(m.styles.muted, "Loading issue details…")
+	} else {
+		add(m.styles.muted, "—")
+	}
+	return lines
+}
+
+func emptyText(text string) string {
+	if text == "" {
+		return "—"
+	}
+	return text
+}
