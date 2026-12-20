@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## v0.5.1 — 2026-12-20
+
+### Added
+
+- **Searchable project picker (`afc-206`).** Press `p` in `dibs watch` to
+  open the picker, filter projects by key or name, and select with the
+  keyboard.
+- **Bounded full-text issue search (`afc-207`).** Press `/` in `dibs watch`
+  to search descriptions, acceptance criteria, tags, and visible notes
+  through the daemon. Match indicators show which fields matched. Press
+  `Ctrl+g` to widen to All projects / All. Unrevealed Round 1 positions
+  never match.
+
+### Upgrading from v0.5.0
+
+SQLite migration `0015_issue_search_notes.sql` adds an index for generic
+issue notes. Back up the database before running `dibs update --restart`
+to install matching `dibs`, `dibsd`, and `dibs-mcp` binaries. Verify
+version parity with `dibs doctor`.
+
 ## v0.5.0 — 2026-12-20
 
 ### Added
