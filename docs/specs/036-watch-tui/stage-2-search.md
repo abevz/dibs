@@ -118,20 +118,37 @@ remains deferred, including exact-title search, duplicate arbitration,
 
 ## Tasks
 
-- [ ] Implement and verify the store query and GET contract. Cover literal
+- [x] Implement and verify the store query and GET contract. Cover literal
   and Unicode matching, every match class, fixed order, active lease expiry,
   validation, cancellation, bounded query plans and keyset traversal with
   empty pages, lookahead and no duplicates on stable data.
-- [ ] Verify blindness through store and daemon tests. Compare identical
+- [x] Verify blindness through store and daemon tests. Compare identical
   complete projections before and after adding hidden matching content,
   including a public title match that remains `title`-only. Exercise regular,
   operator and viewer requests, missing metadata, excluded generic discussion
   notes and event payloads, and a positive `note` result after live reveal.
-- [ ] Integrate the typed client with interactive watch only. Test edit,
+- [x] Integrate the typed client with interactive watch only. Test edit,
   clear, exit, debounce and snapshot races, including ABA and stale pages.
   Cover partial/error states, known outside-scope hints, widening in edit
   mode, authoritative Ready/order and off-filter behavior. Assert no
   per-issue note reads or fallback and unchanged one-shot goldens.
-- [ ] Verify terminal bounds, ANSI/bidi and Spec 028 escaping for query,
-  labels and errors, and NO_COLOR. Record focused and full checks and
-  obtain independent review before publication.
+- [x] Verify terminal bounds, ANSI/bidi and Spec 028 escaping for query,
+  labels and errors, and NO_COLOR. Record focused and full checks.
+- [ ] Record the independent implementation verdict as a separate DIBS artifact.
+
+## Verification
+
+- The one-shot text and JSON goldens and the Spec 028 frame tests passed
+  before and after the implementation.
+- Store tests on real migrations checked all match classes, literal wildcard
+  characters, Unicode matching, cancellation and paging across 601 issues.
+  The query plan used the issue ID index and issue-scoped note indexes.
+  Tests against the daemon's Unix socket compared complete responses before
+  and after a hidden submission, confirmed a note-only match after the
+  normal reveal route and verified the explicit page timeout.
+- Watch tests covered stale timers and pages, cancellation on a new snapshot,
+  partial results, terminal bounds and scope changes. A real watch PTY at
+  80×24 on a scratch daemon verified note-only search, Ready, the scope hint,
+  Ctrl+g, clearing and overlength validation.
+- Formatting, `git diff --check`, `go build ./...`, `go vet ./...` and
+  `go test -race ./...` passed. Implementation is ready for independent review.

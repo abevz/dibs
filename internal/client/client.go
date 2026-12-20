@@ -339,6 +339,20 @@ func (c *Client) ListIssuesWithFilters(ctx context.Context, params core.IssueLis
 	return result.Issues, nil
 }
 
+// SearchIssues reads one candidate window in issue ID order.
+func (c *Client) SearchIssues(ctx context.Context, params core.IssueSearchParams) (core.IssueSearchPage, error) {
+	query := url.Values{"q": {params.Query}}
+	if params.Limit != 0 {
+		query.Set("limit", strconv.Itoa(params.Limit))
+	}
+	if params.After != "" {
+		query.Set("after", params.After)
+	}
+	var result core.IssueSearchPage
+	err := c.doJSON(ctx, http.MethodGet, "/v1/issues/search?"+query.Encode(), nil, &result)
+	return result, err
+}
+
 // ClaimIssue sends a POST /v1/issues/{issueID}/claim request.
 func (c *Client) ClaimIssue(ctx context.Context, issueID, holder string, ttlSeconds int) (core.ClaimResponse, error) {
 	return c.ClaimIssueWithSession(ctx, issueID, holder, ttlSeconds, "")
