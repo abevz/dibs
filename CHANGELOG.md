@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v0.5.2 — 2026-12-20
+
+### Added
+
+- **Project statistics overlay (`afc-209`).** Press `s` in `dibs watch`
+  to open statistics for the current project or All projects. Switch
+  between 7d, 30d, and All using the existing `GetStats` endpoint. Press
+  Esc or `s` to close the overlay.
+
+### Upgrading from v0.5.1
+
+No SQLite schema migration is required. Run `dibs update --restart` to
+install matching `dibs`, `dibsd`, and `dibs-mcp` binaries, then verify
+version parity with `dibs doctor`.
+
 ## v0.5.1 — 2026-12-20
 
 ### Added
