@@ -24,6 +24,7 @@ type InteractiveSource interface {
 	GetIssue(context.Context, string) (core.Issue, *core.IssueLease, error)
 	ListEvents(context.Context, string) ([]core.Event, error)
 	ListNotes(context.Context, string) ([]core.Note, error)
+	ListEvidence(context.Context, string) ([]core.Evidence, error)
 }
 
 const (
@@ -43,6 +44,7 @@ type boardSnapshot struct {
 	ready    []string
 	readySet map[string]bool
 	copyIDs  map[string]string
+	deps     depIndex
 }
 
 type detailKey struct {
@@ -55,6 +57,7 @@ type detailData struct {
 	key      detailKey
 	issue    core.Issue
 	timeline []TimelineItem
+	evidence []core.Evidence
 }
 
 type dataCache struct {
@@ -243,6 +246,7 @@ func fetchBoard(ctx context.Context, source InteractiveSource, anchor bool) (boa
 		result.ready = append(result.ready, issue.ID)
 		result.readySet[issue.ID] = true
 	}
+	result.deps = indexDeps(result.byID)
 	return result, cursor, ""
 }
 
@@ -331,6 +335,11 @@ func (m *Model) acceptSnapshot(msg snapshotMsg) tea.Cmd {
 	} else if len(msg.dirty) != 0 {
 		m.data.invalidate(msg.dirty)
 	}
+	for id := range m.depPending {
+		if msg.full || msg.dirty[id] {
+			m.depPending[id] = 0
+		}
+	}
 	m.ensureSelection()
 	var detail tea.Cmd
 	if msg.full || msg.dirty[m.selectedIssueID] || m.detailRequested != m.currentDetailKey() {
@@ -390,10 +399,23 @@ func later(a, b time.Time) time.Time {
 func (m *Model) requestDetail() tea.Cmd {
 	key := m.currentDetailKey()
 	m.requestGen++
-	m.detailRequested, m.detailError = key, ""
+	m.detailRequested, m.detailError, m.depError = key, "", ""
 	if key.issueID == "" || !m.detailVisible() {
 		m.detailRequested = detailKey{}
 		return nil
+	}
+	if key.tab == depsTab {
+		return nil
+	}
+	if key.tab == overviewTab {
+		if entry := m.data.detail(detailKey{key.issueID, depsTab, key.viewer}); entry != nil {
+			m.data.details.MoveToFront(entry)
+			return nil
+		}
+		if m.depPending[key.issueID] != 0 {
+			m.depPending[key.issueID] = m.requestGen
+			return nil
+		}
 	}
 	if entry := m.data.detail(key); entry != nil {
 		m.data.details.MoveToFront(entry)
@@ -404,20 +426,29 @@ func (m *Model) requestDetail() tea.Cmd {
 }
 
 func (m *Model) loadDetail(msg detailDueMsg) tea.Cmd {
-	if msg.gen != m.requestGen || msg.key != m.currentDetailKey() {
+	if msg.gen != m.requestGen || msg.key != m.currentDetailKey() || msg.key.tab == depsTab {
 		return nil
 	}
 	ctx, source := m.ctx, m.source
-	issue := m.data.byID[msg.key.issueID]
+	issue, _ := m.depIssue(msg.key.issueID)
 	return func() tea.Msg {
 		data := detailData{key: msg.key}
 		var err error
-		if msg.key.tab == overviewTab {
+		switch msg.key.tab {
+		case overviewTab:
 			data.issue, _, err = source.GetIssue(ctx, msg.key.issueID)
 			if err == nil {
 				data.issue = sanitizeIssue(data.issue)
 			}
-		} else {
+		case evidenceTab:
+			data.evidence, err = source.ListEvidence(ctx, msg.key.issueID)
+			if err == nil {
+				data.evidence = slices.Clone(data.evidence)
+				for i, item := range data.evidence {
+					data.evidence[i] = sanitizeEvidence(item)
+				}
+			}
+		case historyTab:
 			var events []core.Event
 			var notes []core.Note
 			events, err = source.ListEvents(ctx, msg.key.issueID)

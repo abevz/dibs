@@ -1,6 +1,6 @@
 # Review
 
-Status: **Owner-approved SDD; PR 1 implemented and verified, awaiting independent implementation review**.
+Status: **Owner-approved SDD; PR 1–2 implemented and verified, awaiting independent PR 2 review**.
 
 Baseline: `origin/main` at `62eea52` (`v0.4.3`). Coordinator issue: `afc-204`.
 
@@ -47,7 +47,7 @@ diamond indentation. The packet contains zero Go code changes.
 ## Implementation and delivery
 
 - [x] PR 1 implementation and verification complete.
-- [ ] PR 2 implementation and verification complete.
+- [x] PR 2 implementation and verification complete.
 - [ ] PR 3 implementation and verification complete.
 - [ ] Final independent review and delivery evidence recorded.
 
@@ -66,3 +66,18 @@ diamond indentation. The packet contains zero Go code changes.
   indirect annotations for other direct imports. `go.sum` is unchanged and
   PR 1 does not import `atotto/clipboard`. Smoke checks used a private
   temporary database and Unix socket.
+
+## PR 2 verification evidence
+
+- `gofmt -w .`, `go build ./...`, `go vet ./...`, and
+  `TMPDIR=/tmp go test -race ./...` passed.
+- Deps tests cover all edge directions, terminal links, bounded expansion,
+  cycle versus shared-node markers, coalesced missing-node reads, and exact
+  navigation restoration. Evidence tests cover lazy reads, cache invalidation,
+  stale replies, sanitized metadata and scrollable paths.
+- Tests exercised arrow, Vim and bracket tab shortcuts in both layouts and
+  preserved the one-shot/JSON goldens and the Spec 028 frame bounds. A PTY
+  smoke check with an isolated daemon confirmed tab switching, dependency
+  expansion and jump, off-filter Evidence rendering and Backspace.
+- `git diff --check origin/main..HEAD` passed. `go.mod` and `go.sum` match
+  the base. No Go source imports `atotto/clipboard`.

@@ -45,17 +45,17 @@ Land each PR before proceeding to the next. Requirements refer to
 
 ## PR 2 — Deps and Evidence
 
-- [ ] **T2.1 (R8)** Add `internal/watch/deps.go`. Index full issue snapshot
+- [x] **T2.1 (R8)** Add `internal/watch/deps.go`. Index full issue snapshot
   forward/reverse adjacency in O(V+E), including terminal blocking
   history, parent/children, related and discovered-from. Implement lazy
   expansion and missing-ID fallback, max depth 3, 64-node cap with notice,
   ancestor-path cycles versus shared nodes, and exact
   `(issueID, tab, scrollOffset)` stack restoration.
-- [ ] **T2.2 (R2, R4, R9)** Add `internal/watch/evidence.go` and Source
+- [x] **T2.2 (R2, R4, R9)** Add `internal/watch/evidence.go` and Source
   `ListEvidence` reads for the selected tab. Show kind, review status,
   both paths, SHA-256/commit/diff hashes, human-readable size and timestamps
   through sanitized, generation-checked LRU detail rendering.
-- [ ] **T2.3 Verification (R2, R4, R8–R9)** Test terminal edges,
+- [x] **T2.3 Verification (R2, R4, R8–R9)** Test terminal edges,
   complete-snapshot zero-call expansion, one coalesced missing-ID lookup,
   cycles versus diamonds, both limits, off-filter stack restoration,
   evidence errors, sanitized metadata and invalidated requests. Format

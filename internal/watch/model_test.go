@@ -23,14 +23,17 @@ import (
 var testNow = time.Date(2026, 12, 20, 14, 30, 0, 0, time.UTC)
 
 type recordingSource struct {
-	calls      []string
-	issues     []core.Issue
-	ready      []core.Issue
-	events     []core.Event
-	notes      []core.Note
-	watchErr   error
-	watchPage  core.EventPage
-	projectErr error
+	evidence    []core.Evidence
+	evidenceErr error
+	missing     map[string]core.Issue
+	calls       []string
+	issues      []core.Issue
+	ready       []core.Issue
+	events      []core.Event
+	notes       []core.Note
+	watchErr    error
+	watchPage   core.EventPage
+	projectErr  error
 }
 
 func (s *recordingSource) ListProjects(context.Context) ([]core.Project, error) {
@@ -64,6 +67,9 @@ func (s *recordingSource) GetIssue(_ context.Context, id string) (core.Issue, *c
 		if issue.ID == id {
 			return issue, nil, nil
 		}
+	}
+	if issue, ok := s.missing[id]; ok {
+		return issue, nil, nil
 	}
 	return core.Issue{}, nil, errors.New("unknown issue")
 }
@@ -350,4 +356,9 @@ func TestWatchStaleDetailReplyAndBoundedCache(t *testing.T) {
 	if m.data.details.Len() != maxDetails || m.data.detail(m.currentDetailKey()) != nil {
 		t.Fatal("LRU cache did not evict the oldest entry")
 	}
+}
+
+func (s *recordingSource) ListEvidence(_ context.Context, id string) ([]core.Evidence, error) {
+	s.calls = append(s.calls, "evidence:"+id)
+	return s.evidence, s.evidenceErr
 }

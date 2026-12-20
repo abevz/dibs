@@ -171,8 +171,11 @@ func (m *Model) keyBar() string {
 	bindings := [][2]string{{"Enter", "open"}, {"j/k", "move"}, {"Tab", "focus"}, {"p", "project"}, {"/", "search"},
 		{"y", "copy"}, {"r", "refresh"}, {"?", "help"}, {"q", "quit"}}
 	if m.detailFocus {
-		bindings = [][2]string{{"Esc", "back"}, {"[/]", "tabs"}, {"j/k", "scroll"}, {"PgUp/Dn", "page"},
+		bindings = [][2]string{{"Esc", "back"}, {"←/→ or [/]", "tabs"}, {"j/k", "scroll"}, {"PgUp/Dn", "page"},
 			{"g/G", "ends"}, {"y", "copy"}, {"?", "help"}, {"q", "quit"}}
+	}
+	if m.detailFocus && m.tab == depsTab {
+		bindings = [][2]string{{"←/→ or [/]", "tabs"}, {"Space", "expand"}, {"Enter", "jump"}, {"Backspace", "back"}, {"j/k", "move"}, {"?", "help"}}
 	}
 	if m.search {
 		bindings = [][2]string{{"Enter", "apply"}, {"Esc", "exit search"}, {"Backspace", "delete"}}
@@ -190,6 +193,8 @@ func (m *Model) keyBar() string {
 func (m *Model) helpLines(width int) []string {
 	text := "1–5 slices · p project · / search · Esc clears search\n" +
 		"Enter open · Esc back · Tab split focus · [ / ] detail tabs\n" +
+		"Detail focus: ←/→ or h/l change tabs\n" +
+		"Deps: Space expand · Enter jump · Backspace back\n" +
 		"j/k or ↑/↓ move or scroll · g/G top or bottom\n" +
 		"PgUp/PgDn or Ctrl+u/Ctrl+d page\n" +
 		"y copy issue ID · r refresh · ? help · q/Ctrl+c quit"
@@ -307,7 +312,7 @@ func (m *Model) lane(issue core.Issue) (string, lipgloss.Style) {
 }
 
 func (m *Model) detailPane(g boardGeometry) []string {
-	tabs := []string{"Overview", "History"}
+	tabs := []string{"Overview", "History", "Deps", "Evidence"}
 	tabs[m.tab] = m.styles.activeTab.Render("[" + tabs[m.tab] + "]")
 	if m.selectedIssueID != "" && !slices.Contains(m.visibleIDs(), m.selectedIssueID) {
 		tabs = append(tabs, m.styles.warning.Render("[off-filter]"))
@@ -316,7 +321,14 @@ func (m *Model) detailPane(g boardGeometry) []string {
 	if m.detailFocus {
 		title += "  ▸"
 	}
-	return m.pane(g.detailWidth, g.bodyHeight, title, m.detailLines(g.detailWidth-2), m.scroll[m.currentScrollKey()], m.detailFocus)
+	offset := m.scroll[m.currentScrollKey()]
+	if m.tab == depsTab && m.selectedIssueID != "" {
+		lines, rows := m.depLines(g.detailWidth - 2)
+		index := slices.IndexFunc(rows, func(row depPosition) bool { return row.row.key == m.depCursor[m.selectedIssueID] })
+		offset = m.depOffset(rows, max(0, index), offset, g.bodyHeight)
+		return m.pane(g.detailWidth, g.bodyHeight, title, lines, offset, m.detailFocus)
+	}
+	return m.pane(g.detailWidth, g.bodyHeight, title, m.detailLines(g.detailWidth-2), offset, m.detailFocus)
 }
 
 func (m *Model) maxDetailOffset() int {
@@ -330,6 +342,10 @@ func (m *Model) maxDetailOffset() int {
 func (m *Model) detailLines(width int) []string {
 	if width < 4 || m.selectedIssueID == "" {
 		return []string{" Select an issue."}
+	}
+	if m.tab == depsTab {
+		lines, _ := m.depLines(width)
+		return lines
 	}
 	var lines []string
 	wrapText := func(text string) []string {
@@ -359,7 +375,7 @@ func (m *Model) detailLines(width int) []string {
 		}
 	}
 
-	issue, known := m.data.byID[m.selectedIssueID]
+	issue, known := m.depIssue(m.selectedIssueID)
 	entry := m.data.detail(m.currentDetailKey())
 	if entry != nil && m.tab == overviewTab {
 		issue = entry.Value.(detailData).issue
@@ -369,6 +385,14 @@ func (m *Model) detailLines(width int) []string {
 	}
 	if m.detailError != "" {
 		add(m.styles.warning, m.detailError)
+	}
+	if m.tab == evidenceTab {
+		if entry != nil {
+			m.renderEvidence(entry.Value.(detailData).evidence, add, meta)
+		} else if m.detailError == "" {
+			add(m.styles.muted, "Loading evidence…")
+		}
+		return lines
 	}
 	if m.tab == historyTab {
 		if entry == nil {
@@ -450,7 +474,7 @@ func (m *Model) detailLines(width int) []string {
 	if issue.LastHandoff != nil {
 		meta("Author", issue.LastHandoff.Author)
 		add(lipgloss.Style{}, emptyText(issue.LastHandoff.Body))
-	} else if entry == nil && m.detailError == "" {
+	} else if entry == nil && m.data.detail(detailKey{m.selectedIssueID, depsTab, "owner"}) == nil && m.detailError == "" {
 		add(m.styles.muted, "Loading issue details…")
 	} else {
 		add(m.styles.muted, "—")
