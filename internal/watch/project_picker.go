@@ -63,8 +63,13 @@ func (m *Model) projectPickerKey(msg tea.KeyMsg) tea.Cmd {
 	case tea.KeyEnter:
 		matches := p.matches(m.data.projects)
 		if len(matches) > 0 {
-			m.project = matches[p.cursor].ID
+			project := matches[p.cursor]
+			changed := m.project != project.ID && (project.ID == "" || !m.matchesProject(project))
+			m.project = project.ID
 			m.picker = nil
+			if changed {
+				return tea.Batch(m.startIssueSearch(true), m.afterFilter())
+			}
 			return m.afterFilter()
 		}
 	case tea.KeyDown, tea.KeyCtrlN:

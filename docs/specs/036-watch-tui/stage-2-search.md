@@ -112,6 +112,11 @@ remains deferred, including exact-title search, duplicate arbitration,
   cannot trigger this hint. `Ctrl+g` has no binding in the base
   watch model. Use it in the board and query editor to widen both filters,
   keeping the query and reusing its current search generation.
+- Confirming a different project in the picker revalidates the applied
+  query once through the existing debounce and generation. Canceling the
+  picker, selecting the same effective scope by key or ID, and selecting a
+  project with an empty query leave search generation unchanged. Search
+  remains global and the board preserves the slice and focused detail.
 - Render match labels from the fixed enum allowlist. Sanitize all display
   strings and errors before styling, apply the existing Spec 028 escaping
   and framing, and keep machine IDs and cursors separate from display
