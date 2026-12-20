@@ -29,6 +29,11 @@ func watchTestClient(t *testing.T) *client.Client {
 		t.Fatal(err)
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("watch forwarded operator credentials")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		if r.Method != http.MethodGet {
 			t.Errorf("watch issued write: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(405)
@@ -208,5 +213,34 @@ func TestWatchSnapshotContracts(t *testing.T) {
 				t.Fatalf("snapshot mismatch\ngot:  %q\nwant: %q", data, want)
 			}
 		})
+	}
+}
+
+func TestWatchViewerFlagUnprivileged(t *testing.T) {
+	t.Setenv("DIBS_OPERATOR_TOKEN", "test-token")
+	t.Setenv("DIBS_ACTOR", "ignored")
+	c := watchTestClient(t)
+	for _, args := range [][]string{{"--as"}, {"--as", ""}, {"--as", "  "}, {"--as", "--interval"}} {
+		err := validateCommandArgs(append([]string{"watch"}, args...))
+		if err == nil || !strings.Contains(err.Error(), "--as requires a viewer name") {
+			t.Errorf("args %q: expected missing viewer error, got %v", args, err)
+		}
+	}
+	for _, args := range [][]string{{"--as"}, {"--as", ""}, {"--as", "  "}, {"--as", "--once"}, {"--as", "two words"}} {
+		if err := runWatch(context.Background(), c, args); err == nil || !strings.Contains(err.Error(), "--as requires") {
+			t.Errorf("args %q: expected viewer validation, got %v", args, err)
+		}
+	}
+	help, ok := leafHelp([]string{"watch", "--help"})
+	if !ok || !strings.Contains(help, "--as") || !strings.Contains(help, "DIBS_ACTOR then owner") {
+		t.Fatalf("watch help is missing viewer precedence: %s", help)
+	}
+	out := captureCLIStream(t, &os.Stdout, func() {
+		if err := runWatch(context.Background(), c, []string{"--as", "  Claude  ", "--once"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, "demo-1") {
+		t.Fatalf("watch once output missing: %q", out)
 	}
 }

@@ -41,7 +41,7 @@ var commandRoutes = map[string]argRoute{
 	"update":         {"--check? --rollback? --prerelease? --yes? --restart?", 0},
 	"health":         {"", 0}, "doctor": {"", 0}, "protocol": {"", 0}, "version": {"", 0},
 	"init":                  {"--path --dry-run? --project --repo --default-branch", 0},
-	"watch":                 {"--project --interval --once?", 0},
+	"watch":                 {"--project --interval --as --once?", 0},
 	"hooks install":         {"--agent --path", 0},
 	"hooks session-start":   {"--agent --project", 0},
 	"hooks activity-hook":   {"", 0},
@@ -232,13 +232,14 @@ func validateCommandArgs(args []string) error {
 		if !needsValue {
 			continue
 		}
-		if i+1 == len(rest) || strings.HasPrefix(rest[i+1], "--") || rest[i+1] == "-h" {
+		if i+1 == len(rest) || strings.HasPrefix(rest[i+1], "--") || rest[i+1] == "-h" ||
+			strings.TrimSpace(rest[i+1]) == "" {
+			if key == "watch" && a == "--as" {
+				return argumentError("--as requires a viewer name")
+			}
 			return argumentError(a + " requires a value")
 		}
 		v := rest[i+1]
-		if strings.TrimSpace(v) == "" {
-			return argumentError(a + " requires a value")
-		}
 		if err := validateFlagValue(key, a, v); err != nil {
 			return err
 		}

@@ -87,7 +87,7 @@ func (m *Model) depIssue(id string) (core.Issue, bool) {
 	if issue, ok := m.data.byID[id]; ok {
 		return issue, true
 	}
-	if entry := m.data.detail(detailKey{id, depsTab, "owner"}); entry != nil {
+	if entry := m.data.detail(detailKey{id, depsTab, m.viewer}); entry != nil {
 		return entry.Value.(detailData).issue, true
 	}
 	return core.Issue{}, false
@@ -347,9 +347,10 @@ func (m *Model) backDependency() tea.Cmd {
 }
 
 type missingDepMsg struct {
-	id    string
-	issue core.Issue
-	err   string
+	id     string
+	viewer string
+	issue  core.Issue
+	err    string
 }
 
 func (m *Model) loadMissingDependency(id string) tea.Cmd {
@@ -361,13 +362,13 @@ func (m *Model) loadMissingDependency(id string) tea.Cmd {
 	if pending {
 		return nil
 	}
-	ctx, source := m.ctx, m.source
+	ctx, source, viewer := m.ctx, m.source, m.viewer
 	return func() tea.Msg {
 		issue, _, err := source.GetIssue(ctx, id)
 		if err != nil {
-			return missingDepMsg{id: id, err: singleLine(err.Error())}
+			return missingDepMsg{id: id, viewer: viewer, err: singleLine(err.Error())}
 		}
-		return missingDepMsg{id: id, issue: sanitizeIssue(issue)}
+		return missingDepMsg{id: id, viewer: viewer, issue: sanitizeIssue(issue)}
 	}
 }
 
@@ -375,7 +376,7 @@ func (m *Model) acceptMissingDependency(msg missingDepMsg) {
 	gen := m.depPending[msg.id]
 	delete(m.depPending, msg.id)
 	overview := m.tab == overviewTab && m.selectedIssueID == msg.id
-	if gen == 0 || gen != m.requestGen || (m.tab != depsTab && !overview) {
+	if msg.viewer != m.viewer || gen == 0 || gen != m.requestGen || (m.tab != depsTab && !overview) {
 		return
 	}
 	if overview {
@@ -384,7 +385,7 @@ func (m *Model) acceptMissingDependency(msg missingDepMsg) {
 		m.depError = msg.err
 	}
 	if msg.err == "" {
-		m.data.putDetail(detailData{key: detailKey{msg.id, depsTab, "owner"}, issue: msg.issue})
+		m.data.putDetail(detailData{key: detailKey{msg.id, depsTab, m.viewer}, issue: msg.issue})
 	} else {
 		// Leave expandable references collapsed so Space retries a failed read.
 		for _, row := range m.dependencyTree(m.selectedIssueID).rows {

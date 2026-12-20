@@ -23,7 +23,11 @@ const (
 	historyTab
 	depsTab
 	evidenceTab
-	detailTabCount
+	briefTab
+	roundOneTab
+	roundTwoTab
+	roundThreeTab
+	synthesisTab
 )
 
 type issueSlice int
@@ -65,6 +69,7 @@ type Model struct {
 
 	ctx      context.Context
 	source   InteractiveSource
+	viewer   string
 	interval time.Duration
 	now      time.Time
 	wrap     bool
@@ -83,6 +88,7 @@ type Model struct {
 }
 
 type Options struct {
+	Viewer   string
 	Project  string
 	Interval time.Duration
 	Wrap     bool
@@ -103,6 +109,7 @@ func NewModel(ctx context.Context, source InteractiveSource, options Options) *M
 			depExpanded: make(map[string]bool),
 		},
 		ctx: ctx, source: source, interval: interval, now: time.Now(),
+		viewer:     ResolveViewer(options.Viewer, ""),
 		depPending: make(map[string]uint64),
 		wrap:       options.Wrap, footer: singleLine(options.Footer), copyTo: options.CopyTo,
 		styles: newBoardStyles(options.Renderer, options.Wrap),
@@ -162,12 +169,14 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen == m.requestGen && msg.data.key == m.currentDetailKey() {
 			m.detailError = msg.err
 			if msg.err == "" {
+				msg.data.key = cacheDetailKey(msg.data.key)
 				m.data.putDetail(msg.data)
+				cmd = m.syncDetail()
 			}
-			m.clampScroll()
 		}
 	case missingDepMsg:
 		m.acceptMissingDependency(msg)
+		cmd = m.syncDetail()
 	case copyMsg:
 		m.now = later(m.now, msg.at)
 		m.copying = false
@@ -208,6 +217,12 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 	switch key {
 	case "1", "2", "3", "4", "5":
 		m.slice = issueSlice(key[0] - '1')
+		if m.slice == discussionSlice && !m.detailFocus {
+			ids := m.visibleIDs()
+			if len(ids) != 0 && !slices.Contains(ids, m.selectedIssueID) {
+				m.selectedIssueID = ids[0]
+			}
+		}
 		return m.afterFilter()
 	case "p":
 		m.cycleProject()
@@ -255,11 +270,13 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 		if !m.detailFocus && key != "[" && key != "]" {
 			return nil
 		}
-		step := detailTab(1)
+		tabs := m.detailTabs()
+		position := max(0, slices.Index(tabs, m.tab))
+		step := 1
 		if key == "[" || key == "left" || key == "h" {
-			step = detailTabCount - 1
+			step = len(tabs) - 1
 		}
-		m.tab = (m.tab + step) % detailTabCount
+		m.tab = tabs[(position+step)%len(tabs)]
 		return m.syncDetail()
 	case "y":
 		return m.copySelected()
@@ -275,6 +292,7 @@ func (m *Model) afterFilter() tea.Cmd {
 }
 
 func (m *Model) syncDetail() tea.Cmd {
+	m.normalizeTab()
 	m.clampScroll()
 	if m.currentDetailKey() != m.detailRequested {
 		return m.requestDetail()
@@ -315,8 +333,6 @@ func (m *Model) projectKey(id string) string {
 func (m *Model) visibleIDs() []string {
 	var ids []string
 	switch m.slice {
-	case discussionSlice:
-		return nil
 	case readySlice:
 		ids = m.data.ready
 	default:
@@ -345,6 +361,10 @@ func (m *Model) visibleIDs() []string {
 		switch m.slice {
 		case activeSlice:
 			if !activeLease(issue, m.now) && !staleLease(issue, m.now) {
+				continue
+			}
+		case discussionSlice:
+			if issue.IssueType != core.DiscussionIssueType {
 				continue
 			}
 		case doneSlice:
@@ -453,7 +473,7 @@ func (m *Model) wide() bool          { return m.width >= 110 }
 func (m *Model) detailVisible() bool { return m.wide() || m.detailFocus }
 
 func (m *Model) currentDetailKey() detailKey {
-	return detailKey{issueID: m.selectedIssueID, tab: m.tab, viewer: "owner"}
+	return detailKey{issueID: m.selectedIssueID, tab: m.tab, viewer: m.viewer}
 }
 
 func (m *Model) currentScrollKey() scrollKey {
@@ -463,7 +483,7 @@ func (m *Model) currentScrollKey() scrollKey {
 func (m *Model) clampScroll() {
 	key := m.currentScrollKey()
 	// Keep the stored position while an async detail reply is pending.
-	if m.scroll[key] > 0 && m.geometry().bodyHeight > 0 && (m.tab == depsTab || m.data.detail(m.currentDetailKey()) != nil) {
+	if m.scroll[key] > 0 && m.geometry().bodyHeight > 0 && (m.tab == depsTab || m.data.detail(cacheDetailKey(m.currentDetailKey())) != nil) {
 		m.scroll[key] = clamp(m.scroll[key], m.maxDetailOffset())
 	}
 }

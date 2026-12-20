@@ -63,11 +63,11 @@ Land each PR before proceeding to the next. Requirements refer to
 
 ## PR 3 — Discussions and blindness
 
-- [ ] **T3.1 (R5, R10)** Activate slice 4 in `internal/watch/model.go`
+- [x] **T3.1 (R5, R10)** Activate slice 4 in `internal/watch/model.go`
   and `view.go` from existing discussion rows. Show basic issue fields
   and optional cached viewer-specific phase/round badge without row
   fetches or another list read.
-- [ ] **T3.2 (R2, R4, R7, R10)** Add `--as` parsing in
+- [x] **T3.2 (R2, R4, R7, R10)** Add `--as` parsing in
   `cmd/dibs/cmd_watch.go` and `internal/watch/discussion.go` for
   viewer resolution, debounced `GetDiscussion`, viewer-scoped
   `(issueID, tab, viewer)` cache and guarded lazy round reads. Implement
@@ -75,7 +75,7 @@ Land each PR before proceeding to the next. Requirements refer to
   budget table. While blind, never request R1 round notes or cache peer
   positions, and suppress peer sizes and aggregate cost. Keep History
   independent of discussion notes and maintain read-only access.
-- [ ] **T3.3 Verification (R1–R2, R4–R5, R7, R10)** Test viewer precedence,
+- [x] **T3.3 Verification (R1–R2, R4–R5, R7, R10)** Test viewer precedence,
   zero extra row/list calls, blind counts and viewer status, absence of peer
   author/body/bytes/tokens, zero blind R1 round calls, revealed rounds and
   synthesis, budget fidelity, viewer/tab cache isolation, stale responses,

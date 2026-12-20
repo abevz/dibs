@@ -79,7 +79,7 @@ func TestWatchHistoryBlindDiscussion(t *testing.T) {
 	installBoard(t, m)
 	press(m, "5")
 	press(m, "enter")
-	press(m, "]")
+	press(m, "[")
 	source.calls = nil
 	loadCurrentDetail(t, m)
 	if !slices.Equal(source.calls, []string{"events:i", "notes:i"}) {

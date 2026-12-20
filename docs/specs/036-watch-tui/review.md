@@ -1,6 +1,6 @@
 # Review
 
-Status: **Owner-approved SDD; PR 1–2 implemented and verified, awaiting independent PR 2 review**.
+Status: **Implemented and verified (PR 1–3 complete; final independent review PASS)**.
 
 Baseline: `origin/main` at `62eea52` (`v0.4.3`). Coordinator issue: `afc-204`.
 
@@ -48,8 +48,8 @@ diamond indentation. The packet contains zero Go code changes.
 
 - [x] PR 1 implementation and verification complete.
 - [x] PR 2 implementation and verification complete.
-- [ ] PR 3 implementation and verification complete.
-- [ ] Final independent review and delivery evidence recorded.
+- [x] PR 3 implementation and verification complete.
+- [x] Final independent review and delivery evidence recorded.
 
 ## PR 1 verification evidence
 
@@ -79,5 +79,28 @@ diamond indentation. The packet contains zero Go code changes.
   preserved the one-shot/JSON goldens and the Spec 028 frame bounds. A PTY
   smoke check with an isolated daemon confirmed tab switching, dependency
   expansion and jump, off-filter Evidence rendering and Backspace.
+- `git diff --check origin/main..HEAD` passed. `go.mod` and `go.sum` match
+  the base. No Go source imports `atotto/clipboard`.
+
+## Final independent review
+
+**PASS** across PR 1 (#160), PR 2 (#161), and PR 3 (`ec0167a`). All tasks
+`T1.1`–`T3.3` are complete and requirements `R1`–`R10` are satisfied.
+The packet adds zero daemon APIs, external Go modules, or
+`atotto/clipboard` imports. The full `TMPDIR=/tmp go test -race ./...`
+suite and documented PTY smoke checks passed.
+
+## PR 3 verification evidence
+
+- `gofmt -w .`, `go build ./...`, `go vet ./...`, and
+  `TMPDIR=/tmp go test -race ./...` passed.
+- Tests cover viewer precedence, list projection without extra RPCs, dynamic
+  tab routing, viewer-scoped cache and stale replies, blind-response
+  sanitization, History isolation, daemon budget fidelity, and Spec 028
+  framing at 80×24 and 118×24. The one-shot text and JSON goldens still pass.
+- A PTY smoke check with an isolated daemon exercised blind R1, reveal, R2,
+  synthesis, budget and History. The proxy recorded 18 watch requests, all
+  GET without operator authorization. Discussion requests used the explicit
+  viewer and never called a round endpoint.
 - `git diff --check origin/main..HEAD` passed. `go.mod` and `go.sum` match
   the base. No Go source imports `atotto/clipboard`.
