@@ -121,6 +121,13 @@ func sanitizeIssue(issue core.Issue) core.Issue {
 	for i, tag := range issue.Tags {
 		issue.Tags[i] = singleLine(tag)
 	}
+	issue.Dependencies = append([]core.Dependency(nil), issue.Dependencies...)
+	for i := range issue.Dependencies {
+		dep := &issue.Dependencies[i]
+		dep.IssueShortID = singleLine(dep.IssueShortID)
+		dep.DependsOnShortID = singleLine(dep.DependsOnShortID)
+		dep.Kind = singleLine(dep.Kind)
+	}
 	if issue.DispatchBlock != nil {
 		block := *issue.DispatchBlock
 		block.Summary = singleLine(block.Summary)
@@ -133,4 +140,17 @@ func sanitizeIssue(issue core.Issue) core.Issue {
 		issue.LastHandoff = &note
 	}
 	return issue
+}
+
+func sanitizeEvidence(item core.Evidence) core.Evidence {
+	item.Kind = singleLine(item.Kind)
+	item.Status = singleLine(item.Status)
+	item.Path = singleLine(item.Path)
+	item.SourcePath = singleLine(item.SourcePath)
+	item.SHA256 = singleLine(item.SHA256)
+	item.CommitSHA = singleLine(item.CommitSHA)
+	item.DiffHash = singleLine(item.DiffHash)
+	item.CreatedAt = singleLine(item.CreatedAt)
+	item.PrunedAt = singleLine(item.PrunedAt)
+	return item
 }

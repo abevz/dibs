@@ -21,6 +21,9 @@ type detailTab int
 const (
 	overviewTab detailTab = iota
 	historyTab
+	depsTab
+	evidenceTab
+	detailTabCount
 )
 
 type issueSlice int
@@ -50,6 +53,9 @@ type appState struct {
 	detailFocus     bool
 	help            bool
 	scroll          map[scrollKey]int
+	depCursor       map[string]string
+	depExpanded     map[string]bool
+	navStack        []navEntry
 }
 
 type Model struct {
@@ -69,6 +75,8 @@ type Model struct {
 	requestGen      uint64
 	detailRequested detailKey
 	detailError     string
+	depError        string
+	depPending      map[string]uint64
 	copying         bool
 	feedback        string
 	feedbackUntil   time.Time
@@ -91,10 +99,12 @@ func NewModel(ctx context.Context, source InteractiveSource, options Options) *M
 	return &Model{
 		appState: appState{
 			width: 80, height: 24, project: singleLine(options.Project),
-			scroll: make(map[scrollKey]int),
+			scroll: make(map[scrollKey]int), depCursor: make(map[string]string),
+			depExpanded: make(map[string]bool),
 		},
 		ctx: ctx, source: source, interval: interval, now: time.Now(),
-		wrap: options.Wrap, footer: singleLine(options.Footer), copyTo: options.CopyTo,
+		depPending: make(map[string]uint64),
+		wrap:       options.Wrap, footer: singleLine(options.Footer), copyTo: options.CopyTo,
 		styles: newBoardStyles(options.Renderer, options.Wrap),
 	}
 }
@@ -156,6 +166,8 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.clampScroll()
 		}
+	case missingDepMsg:
+		m.acceptMissingDependency(msg)
 	case copyMsg:
 		m.now = later(m.now, msg.at)
 		m.copying = false
@@ -215,6 +227,9 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 			return m.syncDetail()
 		}
 	case "enter":
+		if m.detailFocus && m.tab == depsTab {
+			return m.activateDependency(true)
+		}
 		if m.selectedIssueID != "" {
 			m.detailFocus = true
 			return m.syncDetail()
@@ -228,8 +243,23 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 			m.query = ""
 			return m.afterFilter()
 		}
-	case "[", "]":
-		m.tab = 1 - m.tab
+	case " ":
+		if m.detailFocus && m.tab == depsTab {
+			return m.activateDependency(false)
+		}
+	case "backspace":
+		if m.detailFocus && len(m.navStack) > 0 {
+			return m.backDependency()
+		}
+	case "[", "]", "left", "right", "h", "l":
+		if !m.detailFocus && key != "[" && key != "]" {
+			return nil
+		}
+		step := detailTab(1)
+		if key == "[" || key == "left" || key == "h" {
+			step = detailTabCount - 1
+		}
+		m.tab = (m.tab + step) % detailTabCount
 		return m.syncDetail()
 	case "y":
 		return m.copySelected()
@@ -382,6 +412,10 @@ func (m *Model) move(key string) tea.Cmd {
 		step = max(1, size-2)
 	}
 	if m.detailFocus {
+		if m.tab == depsTab {
+			m.moveDependency(key, step, size)
+			return nil
+		}
 		scroll := m.currentScrollKey()
 		offset := m.scroll[scroll] + step
 		switch key {
@@ -429,7 +463,7 @@ func (m *Model) currentScrollKey() scrollKey {
 func (m *Model) clampScroll() {
 	key := m.currentScrollKey()
 	// Keep the stored position while an async detail reply is pending.
-	if m.scroll[key] > 0 && m.geometry().bodyHeight > 0 && m.data.detail(m.currentDetailKey()) != nil {
+	if m.scroll[key] > 0 && m.geometry().bodyHeight > 0 && (m.tab == depsTab || m.data.detail(m.currentDetailKey()) != nil) {
 		m.scroll[key] = clamp(m.scroll[key], m.maxDetailOffset())
 	}
 }

@@ -206,7 +206,12 @@ without an active lease, or an issue with an expired lease). On silent lease
 expiry, the issue stays visible and its badge changes to `[STALE ...]`.
 Done includes done/cancelled. `5:All` retains every issue in scope in the
 `updated_at DESC` order from `ListIssues`.
-PR 1 keeps the Disc position reserved so All keeps key 5.
+The Disc position stays reserved through PR 2 so All keeps key 5.
+The detail tab order is Overview, History, Deps and Evidence. `[` and `]`
+cycle from either pane. With detail focused, `←`/`→` and `h`/`l` also cycle.
+In Deps, Space expands or collapses the selected branch. Enter jumps and
+stays on Deps. Backspace restores the previous issue, tab, cursor and scroll
+offset from any detail tab after a jump.
 
 The interactive board uses rounded Unicode pane borders, with an accent for
 the focused pane and a muted border for the other. The selected row has a
