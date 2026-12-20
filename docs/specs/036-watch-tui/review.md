@@ -104,3 +104,21 @@ suite and documented PTY smoke checks passed.
   viewer and never called a round endpoint.
 - `git diff --check origin/main..HEAD` passed. `go.mod` and `go.sum` match
   the base. No Go source imports `atotto/clipboard`.
+
+## Stage 2 — Project picker (afc-206)
+
+- Review author: `dibs-architect`. **PASS** for implementation commit
+  `eddbfb4e921e3e92963f73b45c3ee07fa446e315`. The architect reported no
+  code findings and passed the targeted uncached race run
+  (`go test -race -count=1 ./internal/watch -run 'Test.*(Picker|Selection|DelimitsFrames|AppearanceAndNoColor)'`).
+- Formatting, `git diff --check`, `go build ./...`, `go vet ./...`, and
+  the full `go test -race ./...` passed. The full race retry used the
+  normal `umask 022` after the initial run inherited `077` and failed a
+  runtime directory mode assertion. The final result is in `afc-206.race.log`
+  and `afc-206.race.exit`.
+- An isolated PTY at 80×24 verified startup project scope, search, Esc,
+  Enter and quit. The invalid event cursor on a database without issue
+  events also reproduced on the base commit. The picker smoke used a
+  scratch database seeded with one issue event.
+- Local handoff. The final documentation diff awaits owner review before
+  publication and merge.

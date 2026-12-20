@@ -88,5 +88,6 @@ Land each PR before proceeding to the next. Requirements refer to
 - [x] **T4.1 (R11–R12)** Add the local project picker and preserve the board
   and one-shot contracts. Verify picker input, scope and focus, snapshot
   updates, scrolling and resizing, terminal safety and zero picker RPCs.
-- [ ] **T4.2 (R11–R12)** Independently review the final change and its
-  formatting, diff check, build, race suite and vet evidence before publication.
+- [x] **T4.2 (R11–R12)** Record the architect's independent implementation
+  review and the formatting, diff check, build, race suite and vet evidence
+  in `review.md`.
