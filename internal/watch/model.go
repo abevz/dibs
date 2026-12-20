@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -86,6 +85,7 @@ type Model struct {
 	copying         bool
 	feedback        string
 	feedbackUntil   time.Time
+	issueSearch     issueSearchState
 }
 
 type Options struct {
@@ -132,6 +132,10 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyMsg:
 		cmd = m.key(msg)
+	case issueSearchDueMsg:
+		cmd = m.searchIssuePage(msg.gen, "")
+	case issueSearchPageMsg:
+		cmd = m.acceptIssueSearchPage(msg)
 	case clockMsg:
 		m.now = later(m.now, time.Time(msg))
 		m.ensureSelection()
@@ -197,6 +201,8 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 		case "esc", "enter":
 			m.search = false
 			m.detailFocus = false
+		case "ctrl+g":
+			return m.widenIssueSearch()
 		case "backspace", "ctrl+h":
 			_, size := utf8.DecodeLastRuneInString(m.query)
 			m.query = m.query[:len(m.query)-size]
@@ -207,9 +213,10 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 				m.query += " "
 			}
 		}
-		return m.afterFilter()
+		return tea.Batch(m.startIssueSearch(false), m.afterFilter())
 	}
 	if key == "q" || key == "ctrl+c" {
+		m.cancelIssueSearch()
 		return tea.Quit
 	}
 	if m.help {
@@ -240,6 +247,8 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	case "r":
 		return m.refresh(true)
+	case "ctrl+g":
+		return m.widenIssueSearch()
 	case "tab":
 		if m.wide() {
 			m.detailFocus = !m.detailFocus
@@ -260,7 +269,7 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 		}
 		if m.query != "" {
 			m.query = ""
-			return m.afterFilter()
+			return tea.Batch(m.startIssueSearch(false), m.afterFilter())
 		}
 	case " ":
 		if m.detailFocus && m.tab == depsTab {
@@ -319,6 +328,17 @@ func (m *Model) projectKey(id string) string {
 }
 
 func (m *Model) visibleIDs() []string {
+	ids := m.scopedIDs()
+	if m.issueSearch.term != "" {
+		ids = slices.DeleteFunc(ids, func(id string) bool {
+			_, matched := m.issueSearch.matches[id]
+			return !matched
+		})
+	}
+	return ids
+}
+
+func (m *Model) scopedIDs() []string {
 	var ids []string
 	switch m.slice {
 	case readySlice:
@@ -339,7 +359,6 @@ func (m *Model) visibleIDs() []string {
 		}
 	}
 
-	query := strings.ToLower(strings.TrimSpace(m.query))
 	result := make([]string, 0, len(ids))
 	for _, id := range ids {
 		issue := m.data.byID[id]
@@ -359,9 +378,6 @@ func (m *Model) visibleIDs() []string {
 			if !terminalStatus(issue.Status) {
 				continue
 			}
-		}
-		if query != "" && !matchesQuery(issue, query) {
-			continue
 		}
 		result = append(result, id)
 	}
@@ -386,17 +402,6 @@ func staleLease(issue core.Issue, now time.Time) bool {
 }
 
 func terminalStatus(status string) bool { return status == "done" || status == "cancelled" }
-
-func matchesQuery(issue core.Issue, query string) bool {
-	for _, field := range []string{issue.ShortID, issue.Title, issue.Assignee, issue.Holder} {
-		if strings.Contains(strings.ToLower(field), query) {
-			return true
-		}
-	}
-	return slices.ContainsFunc(issue.Tags, func(tag string) bool {
-		return strings.Contains(strings.ToLower(tag), query)
-	})
-}
 
 func (m *Model) ensureSelection() {
 	ids := m.visibleIDs()

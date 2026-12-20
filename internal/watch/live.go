@@ -19,6 +19,7 @@ import (
 type InteractiveSource interface {
 	ListProjects(context.Context) ([]core.Project, error)
 	ListIssuesWithFilters(context.Context, core.IssueListParams) ([]core.Issue, error)
+	SearchIssues(context.Context, core.IssueSearchParams) (core.IssueSearchPage, error)
 	ListReadyIssues(context.Context, string, string, []string) ([]core.Issue, error)
 	RecentEvents(context.Context, int) (core.EventPage, error)
 	WatchEvents(context.Context, string, int, int) (core.EventPage, error)
@@ -342,6 +343,7 @@ func (m *Model) acceptSnapshot(msg snapshotMsg) tea.Cmd {
 			m.depPending[id] = 0
 		}
 	}
+	search := m.startIssueSearch(true)
 	m.ensureSelection()
 	m.normalizeTab()
 	var detail tea.Cmd
@@ -353,7 +355,7 @@ func (m *Model) acceptSnapshot(msg snapshotMsg) tea.Cmd {
 	if (recovered || !m.now.Before(state.retryAt)) && (state.fullPending || state.dirtyReady || state.expiryPending) {
 		pending = m.refresh(state.fullPending)
 	}
-	return tea.Batch(detail, pending, m.scheduleExpiry(), m.poll())
+	return tea.Batch(detail, pending, m.scheduleExpiry(), m.poll(), search)
 }
 
 func (m *Model) disconnected(message string) tea.Cmd {

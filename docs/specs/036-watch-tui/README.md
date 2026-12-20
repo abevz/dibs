@@ -9,6 +9,7 @@ snapshots keep their output contracts.
 - [Design](design.md)
 - [Tasks](tasks.md)
 - [Review](review.md)
+- [Stage 2 — Issue search (afc-207)](stage-2-search.md)
 
 Baseline: `origin/main` at `62eea52` (`v0.4.3`).
 

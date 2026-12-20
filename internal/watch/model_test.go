@@ -24,6 +24,7 @@ var testNow = time.Date(2026, 12, 20, 14, 30, 0, 0, time.UTC)
 
 type recordingSource struct {
 	discussions map[string]core.Discussion
+	searchPage  func(context.Context, core.IssueSearchParams) (core.IssueSearchPage, error)
 	evidence    []core.Evidence
 	evidenceErr error
 	missing     map[string]core.Issue
@@ -49,6 +50,14 @@ func (s *recordingSource) ListProjects(context.Context) ([]core.Project, error) 
 func (s *recordingSource) ListIssuesWithFilters(_ context.Context, params core.IssueListParams) ([]core.Issue, error) {
 	s.calls = append(s.calls, "issues")
 	return s.issues, nil
+}
+
+func (s *recordingSource) SearchIssues(ctx context.Context, params core.IssueSearchParams) (core.IssueSearchPage, error) {
+	s.calls = append(s.calls, "search:"+params.Query+":"+params.After)
+	if s.searchPage != nil {
+		return s.searchPage(ctx, params)
+	}
+	return core.IssueSearchPage{}, errors.New("unexpected issue search")
 }
 
 func (s *recordingSource) ListReadyIssues(_ context.Context, project, repo string, tags []string) ([]core.Issue, error) {
@@ -219,7 +228,17 @@ func TestWatchInteractiveAppearanceAndNoColor(t *testing.T) {
 func TestWatchSelectionFiltersResizeAndCopy(t *testing.T) {
 	one := core.Issue{ID: "one", ShortID: "demo-1", ProjectID: "p", Status: "open", Tags: []string{"area/Cli"}}
 	two := core.Issue{ID: "two", ShortID: "other-1", ProjectID: "p2", Status: "open", Title: "Watch issue"}
-	source := &recordingSource{issues: []core.Issue{one, two}, ready: []core.Issue{two, one}}
+	source := &recordingSource{
+		issues: []core.Issue{one, two}, ready: []core.Issue{two, one},
+		searchPage: func(_ context.Context, params core.IssueSearchParams) (core.IssueSearchPage, error) {
+			if params.Query != "CLI" {
+				t.Fatalf("unexpected query %q", params.Query)
+			}
+			return core.IssueSearchPage{Matches: []core.IssueSearchMatch{
+				{IssueID: "one", MatchedFields: []core.IssueMatchField{core.IssueMatchTag}},
+			}}, nil
+		},
+	}
 	var clipboard bytes.Buffer
 	m := testModel(t, source, Options{CopyTo: &clipboard, Project: "p"})
 	installBoard(t, m)
@@ -255,13 +274,14 @@ func TestWatchSelectionFiltersResizeAndCopy(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	press(m, "5")
 	press(m, "/")
-	if cmd := press(m, "q"); cmd != nil || m.query != "q" {
-		t.Fatal("search q triggered a command")
+	if cmd := press(m, "q"); cmd == nil || m.query != "q" {
+		t.Fatal("search q did not schedule literal search")
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
 	m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("CLI"), Paste: true})
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m.Update(m.searchIssuePage(m.issueSearch.gen, "")())
 	if !slices.Equal(m.visibleIDs(), []string{"one"}) {
 		t.Fatalf("case-insensitive tag search failed: %v (%q)", m.visibleIDs(), m.query)
 	}

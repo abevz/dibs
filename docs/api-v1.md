@@ -187,6 +187,11 @@ This is the compact route-to-implementation inventory for the current daemon.
 - `GET /v1/events?since=&limit=&wait_ms=` -> `handleWatchEvents` ->
   `sqlite.ListGlobalEvents`
 
+### `internal/api/issue_search.go`
+
+- `GET /v1/issues/search?q=&limit=&after=` -> `handleSearchIssues` ->
+  `sqlite.Store.SearchIssues`
+
 ### `internal/api/stats.go`
 
 - `GET /v1/stats?project=&repo=&since=&until=&by=&top=` -> `handleStats` ->
@@ -322,6 +327,15 @@ This is the compact route-to-implementation inventory for the current daemon.
   enables bounded long-poll up to 30000 ms. During the compatibility window,
   the daemon also resolves an existing `v1` `(created_at, id)` cursor to its
   migrated sequence; malformed or unknown cursors return `validation_failed`.
+- `GET  /v1/issues/search?q=&limit=&after=` — unprivileged literal,
+  Unicode case-insensitive search. `q` is trimmed, valid UTF-8 and 1–256
+  bytes. `limit` defaults to 200 and caps the number of candidate issues
+  examined in immutable ID order. A page may return empty `matches` with
+  a `next_cursor`. Continue with the same query and limit and pass the
+  cursor as `after`. The matches contain issue IDs and match classes only.
+  Discussion note matches require durable Round 1 reveal for all callers.
+  A timed-out page returns HTTP 504 (`search_timeout`).
+  See the [Stage 2 search contract](specs/036-watch-tui/stage-2-search.md).
 - `GET  /v1/issues/ready?project=&repo=&tag=` — computed ready view; excludes
   epics (they are containers, not units of work). When `repo` is given
   alongside `project`, repository logical-name resolution is scoped to that

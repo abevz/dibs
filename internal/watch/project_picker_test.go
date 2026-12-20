@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"slices"
@@ -45,12 +46,21 @@ func TestProjectPickerInputAndOffFilter(t *testing.T) {
 			{ID: "i1", ShortID: "demo-1", ProjectID: "p", Status: "open", Title: "match demo"},
 			{ID: "i2", ShortID: "other-1", ProjectID: "p2", Status: "open", Title: "match other"},
 		},
+		searchPage: func(_ context.Context, params core.IssueSearchParams) (core.IssueSearchPage, error) {
+			if params.Query != "match" || params.After != "" {
+				t.Fatalf("unexpected search request: %+v", params)
+			}
+			return core.IssueSearchPage{Matches: []core.IssueSearchMatch{
+				{IssueID: "i1", MatchedFields: []core.IssueMatchField{core.IssueMatchTitle}},
+				{IssueID: "i2", MatchedFields: []core.IssueMatchField{core.IssueMatchTitle}},
+			}}, nil
+		},
 	}
 	m := testModel(t, source, Options{Project: "demo"})
 	installBoard(t, m)
 	press(m, "5")
 	press(m, "/")
-	press(m, "match")
+	runPickerCommands(m, press(m, "match"))
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	press(m, "enter")
 	loadCurrentDetail(t, m)
@@ -61,10 +71,10 @@ func TestProjectPickerInputAndOffFilter(t *testing.T) {
 			t.Fatalf("key %q returned a command", msg)
 		}
 	}
-	assertDashboard := func(scope string) {
+	assertDashboard := func(scope string, calls ...string) {
 		t.Helper()
 		if m.project != scope || m.query != "match" || m.search || m.slice != allSlice ||
-			m.selectedIssueID != "i1" || !m.detailFocus || len(source.calls) != 0 {
+			m.selectedIssueID != "i1" || !m.detailFocus || !slices.Equal(source.calls, calls) {
 			t.Fatalf("dashboard changed: %+v; calls: %v", m.appState, source.calls)
 		}
 	}
@@ -84,8 +94,34 @@ func TestProjectPickerInputAndOffFilter(t *testing.T) {
 	if _, ok := quit().(tea.QuitMsg); !ok {
 		t.Fatal("Ctrl+C returned an unexpected message")
 	}
+	gen := m.issueSearch.gen
 	checkKey(tea.KeyMsg{Type: tea.KeyEsc})
 	assertDashboard("demo")
+	for _, prior := range []string{"demo", "p"} {
+		assertDashboard(prior)
+		press(m, "p")
+		checkKey(tea.KeyMsg{Type: tea.KeyEnter})
+		assertDashboard("p")
+		if m.issueSearch.gen != gen {
+			t.Fatal("Esc or confirming the same project changed search generation")
+		}
+	}
+
+	applyScope := func(scope string) {
+		t.Helper()
+		gen := m.issueSearch.gen
+		source.calls = nil
+		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		assertDashboard(scope)
+		if cmd == nil || m.issueSearch.gen != gen+1 || m.issueSearch.complete {
+			t.Fatal("scope change did not schedule exactly one revalidation")
+		}
+		runPickerCommands(m, cmd)
+		assertDashboard(scope, "search:match:")
+		if !m.issueSearch.complete {
+			t.Fatal("scope revalidation did not finish")
+		}
+	}
 
 	press(m, "p")
 	checkKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ÉQUIPE界"), Paste: true})
@@ -93,8 +129,7 @@ func TestProjectPickerInputAndOffFilter(t *testing.T) {
 	if out := checkedFrame(t, m); !strings.Contains(out, "▸ other") || strings.Contains(out, "All projects") {
 		t.Fatalf("Unicode name or Backspace did not filter: %q", out)
 	}
-	checkKey(tea.KeyMsg{Type: tea.KeyEnter})
-	assertDashboard("p2")
+	applyScope("p2")
 	if !slices.Equal(m.visibleIDs(), []string{"i2"}) || !strings.Contains(m.View(), "[off-filter]") {
 		t.Fatalf("applying project lost off-filter detail: %q", m.View())
 	}
@@ -109,8 +144,64 @@ func TestProjectPickerInputAndOffFilter(t *testing.T) {
 	press(m, "ALL")
 	checkKey(tea.KeyMsg{Type: tea.KeySpace})
 	press(m, "pro")
-	checkKey(tea.KeyMsg{Type: tea.KeyEnter})
-	assertDashboard("")
+	applyScope("")
+	if !slices.Equal(m.visibleIDs(), []string{"i1", "i2"}) || strings.Contains(m.View(), "[off-filter]") {
+		t.Fatal("widened picker scope did not restore both matches and clear off-filter")
+	}
+}
+
+// Execute the same command/message chain as the Bubble Tea event loop.
+func runPickerCommands(m *Model, cmd tea.Cmd) {
+	for cmd != nil {
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, child := range batch {
+				runPickerCommands(m, child)
+			}
+			return
+		}
+		_, cmd = m.Update(msg)
+	}
+}
+
+func TestProjectPickerRevalidationFencesOldSearch(t *testing.T) {
+	source := &recordingSource{searchPage: func(context.Context, core.IssueSearchParams) (core.IssueSearchPage, error) {
+		return core.IssueSearchPage{Matches: []core.IssueSearchMatch{
+			{IssueID: "i1", MatchedFields: []core.IssueMatchField{core.IssueMatchTitle}},
+		}}, nil
+	}}
+	m := testModel(t, source, Options{Project: "demo"})
+	installBoard(t, m)
+	source.calls = nil
+	press(m, "p")
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil || m.project != "p2" ||
+		m.issueSearch.gen != 0 || len(source.calls) != 0 {
+		t.Fatal("changing project with no query scheduled search work")
+	}
+
+	press(m, "/")
+	timer := press(m, "match")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	old := m.issueSearch
+	due := timer()
+	_, request := m.Update(due)
+	reply := request()
+	press(m, "p")
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	_, next := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if next == nil || m.project != "p" || m.issueSearch.gen != old.gen+1 || old.ctx.Err() == nil {
+		t.Fatal("changing scope did not supersede the pending search")
+	}
+	for _, stale := range []tea.Msg{due, reply} {
+		if _, cmd := m.Update(stale); cmd != nil || m.issueSearch.complete || len(m.issueSearch.matches) != 0 {
+			t.Fatal("superseded search work changed the current search")
+		}
+	}
+	runPickerCommands(m, next)
+	if !m.issueSearch.complete || !slices.Equal(source.calls, []string{"search:match:", "search:match:"}) {
+		t.Fatalf("expected one old and one replacement query, got %v", source.calls)
+	}
 }
 
 func TestProjectPickerScrollResizeAndSnapshot(t *testing.T) {

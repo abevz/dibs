@@ -73,6 +73,9 @@ func TestDiscussionSliceAndBlindCache(t *testing.T) {
 	press(m, "/")
 	press(m, "1")
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m.Update(issueSearchPageMsg{gen: m.issueSearch.gen, page: core.IssueSearchPage{Matches: []core.IssueSearchMatch{
+		{IssueID: "1", MatchedFields: []core.IssueMatchField{core.IssueMatchID}},
+	}}})
 	press(m, "g")
 	checkedFrame(t, m)
 	if len(source.calls) != 0 || m.discussionBadge("1") != "" {

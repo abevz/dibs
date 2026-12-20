@@ -172,7 +172,9 @@ func (m *Model) header() []string {
 		query = "—"
 	}
 	search := "Search: " + m.display(query)
-	if m.feedback != "" && m.now.Before(m.feedbackUntil) {
+	if status := m.searchStatus(); status != "" {
+		search = status + " · " + search
+	} else if m.feedback != "" && m.now.Before(m.feedbackUntil) {
 		search = m.feedback + "  ·  " + search
 	} else if m.live.stale != "" && !m.search && m.query == "" {
 		search = m.display(m.live.stale)
@@ -280,7 +282,11 @@ func (m *Model) listPane(g boardGeometry) []string {
 				badges += " " + m.styles.badge.Render("["+phase+"]")
 			}
 		}
-		row := label + badges + " " + m.display(issue.Title)
+		row := label
+		if match := searchMatchLabel(m.issueSearch.matches[id]); match != "" {
+			row += " " + m.styles.badge.Render(match)
+		}
+		row += badges + " " + m.display(issue.Title)
 		if m.slice == discussionSlice && issue.UpdatedAt != "" && ansi.StringWidth(row+"  "+m.display(issue.UpdatedAt)) <= g.listWidth-2 {
 			row += "  " + m.styles.muted.Render(m.display(issue.UpdatedAt))
 		}
@@ -291,10 +297,16 @@ func (m *Model) listPane(g boardGeometry) []string {
 		if !m.live.ready {
 			text = "Loading issues…"
 		}
+		if status := m.searchStatus(); status != "" {
+			text = status
+		}
 		rows = append(rows, ansi.Truncate(" "+text, g.listWidth-2, "…"))
 	}
 	offset := max(0, slices.Index(ids, m.selectedIssueID)-g.bodyHeight+1)
 	title := fmt.Sprintf(" List · %d", len(ids))
+	if m.issueSearch.term != "" && !m.issueSearch.complete {
+		title = " List"
+	}
 	if !m.detailFocus {
 		title += "  ▸"
 	}
@@ -342,7 +354,7 @@ func (m *Model) detailPane(g boardGeometry) []string {
 		}
 		tabs = append(tabs, label)
 	}
-	if m.selectedIssueID != "" && !slices.Contains(m.visibleIDs(), m.selectedIssueID) {
+	if m.offFilter() {
 		tabs = append(tabs, m.styles.warning.Render("[off-filter]"))
 	}
 	title := " " + strings.Join(tabs, "  ")
