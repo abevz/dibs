@@ -395,3 +395,62 @@ func TestWatchJSONPreservesSnapshot(t *testing.T) {
 		t.Fatalf("invalid snapshot: %s (%v)", data, err)
 	}
 }
+
+func TestWatchSnapshotContracts(t *testing.T) {
+	c := watchTestClient(t)
+	now := time.Date(2026, 10, 1, 10, 15, 0, 0, time.UTC)
+	oldJSON := jsonOutput
+	t.Cleanup(func() { jsonOutput = oldJSON })
+	for _, tc := range []struct {
+		name, project string
+		asJSON, wrap  bool
+	}{
+		{name: "watch-once-scoped", project: "demo", wrap: true},
+		{name: "watch-once-human"},
+		{name: "watch-json", asJSON: true, wrap: true},
+		{name: "watch-json-scoped", project: "demo", asJSON: true, wrap: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := "never"
+			if tc.wrap {
+				policy = "always"
+			}
+			t.Setenv("DIBS_UNTRUSTED_DELIMITERS", policy)
+			args := []string{"--once"}
+			if tc.project != "" {
+				args = append(args, "--project", tc.project)
+			}
+			jsonOutput = tc.asJSON
+			var data string
+			switch {
+			case tc.asJSON:
+				data = captureCLIStream(t, &os.Stdout, func() {
+					if err := runWatch(context.Background(), c, args[1:]); err != nil {
+						t.Fatal(err)
+					}
+				})
+				// The CLI records wall time. Freeze just that field, leaving the
+				// encoding and all other bytes under the golden comparison.
+				data = regexp.MustCompile(`"updated_at":"[^"]+","catching_up_events":`).ReplaceAllString(data, `"updated_at":"`+now.Format(time.RFC3339)+`","catching_up_events":`)
+			default:
+				snapshot, err := watch.New(c, tc.project).Refresh(context.Background(), now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data = formatCLIRead(watch.RenderOnce(snapshot, now), true, func() bool { return false }) + "\n"
+				if tc.wrap {
+					readCLIDataBlock(t, data)
+					data = regexp.MustCompile(`id="[0-9a-f]{32}"`).ReplaceAllString(data, `id="<id>"`)
+				}
+			}
+			path := filepath.Join("testdata", tc.name+".golden")
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if data != string(want) {
+				t.Fatalf("snapshot mismatch\ngot:  %q\nwant: %q", data, want)
+			}
+		})
+	}
+}
