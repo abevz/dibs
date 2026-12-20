@@ -120,5 +120,4 @@ suite and documented PTY smoke checks passed.
   Enter and quit. The invalid event cursor on a database without issue
   events also reproduced on the base commit. The picker smoke used a
   scratch database seeded with one issue event.
-- Local handoff. The final documentation diff awaits owner review before
-  publication and merge.
+- Publication is via a pull request. Merge requires owner approval.
