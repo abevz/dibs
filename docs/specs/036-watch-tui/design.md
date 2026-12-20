@@ -36,8 +36,9 @@ Stage 1 needs zero new daemon APIs or SQLite changes.
   use `GetIssue` for its richer payload, independently of the dependency
   fallback rule. Evidence reads use `ListEvidence` lazily even though
   `GetIssue` also includes evidence.
-- Reuse the pinned Bubble Tea, Lip Gloss and x/ansi modules. Use the existing
-  go-osc52 pin directly. Zero new external modules.
+- Reuse Bubble Tea and x/ansi. Promote the existing Lip Gloss v1.1.0 and
+  go-osc52 pins to direct dependencies. Lip Gloss provides one built-in
+  interactive style with adaptive colors. Zero new external modules.
 
 ## 3. Data flow, concurrency and state separation
 
@@ -206,6 +207,17 @@ expiry, the issue stays visible and its badge changes to `[STALE ...]`.
 Done includes done/cancelled. `5:All` retains every issue in scope in the
 `updated_at DESC` order from `ListIssues`.
 PR 1 keeps the Disc position reserved so All keeps key 5.
+
+The interactive board uses rounded Unicode pane borders, with an accent for
+the focused pane and a muted border for the other. The selected row has a
+`▸` marker, and the header highlights the active slice, the detail tab and
+`● LIVE` or `▲ STALE`. Issue lanes, types and priorities use compact badges.
+The footer highlights keys. Overview and History wrap their full content
+under section dividers, with a line-range indicator when scrolling is
+available. Formatting happens after sanitization. `NO_COLOR` and Spec 028
+delimited frames keep the Unicode structure with plain text styling. The
+mockups below show the content layout. PR 2 Deps uses `├─`, `└─` and `│` for
+its rendered tree branches.
 
 ### 6.1 Wide split (118 columns, 46/69 content split)
 

@@ -8,35 +8,35 @@ Land each PR before proceeding to the next. Requirements refer to
 
 ## PR 1 — Core shell, safety, live updates, Overview and History
 
-- [ ] **T1.1 (R1)** Establish golden coverage first for `runWatch` in
+- [x] **T1.1 (R1)** Establish golden coverage first for `runWatch` in
   `cmd/dibs/cmd_watch.go`, `internal/watch/RenderOnce` and the existing
   snapshot path. Capture text, raw JSON, project filtering and Spec 028
   framed/unframed text with fixed time. Confirm the baseline before
   refactoring the interactive path.
-- [ ] **T1.2 (R1–R3, R5)** Move interactive Bubble Tea behavior into
+- [x] **T1.2 (R1–R3, R5)** Move interactive Bubble Tea behavior into
   `internal/watch/model.go` and `view.go`. Keep the CLI entrypoint thin
   and preserve one-shot paths. Implement the ≥110-column 40/60 split and
   80×24 stacked cards with stable selection, tab, scroll and filters.
   Implement slices and all documented bindings. Reserve slice 4, keep
   All at 5, and promote the pinned go-osc52 module to direct in `go.mod`.
-- [ ] **T1.3 (R2, R5)** Add `internal/watch/sanitize.go` and
+- [x] **T1.3 (R2, R5)** Add `internal/watch/sanitize.go` and
   `sanitize_test.go`. Apply ingress sanitizer to text exactly once,
   use x/ansi for layout widths/truncation, preserve Spec 028 frame
   boundaries, and verify OSC 52 contains only the validated selected ID.
   Add `FuzzSanitizeDisplayText`.
-- [ ] **T1.4 (R4, R5)** Implement `internal/watch/live.go` with a
+- [x] **T1.4 (R4, R5)** Implement `internal/watch/live.go` with a
   fakeable read-only Source. Capture recent-event cursor, load projects/
   all issues/authoritative Ready, use one ≤4000 ms long poll, 300 ms
   dirty debounce, 60 s default full resync, lease-expiry wakeup and
   capped exponential reconnect with STALE. Add 150 ms detail debounce,
   bounded viewer-keyed LRU, `requestGen` checks and off-filter behavior.
-- [ ] **T1.5 (R6, R7)** Add Overview and pure `BuildTimeline` in
+- [x] **T1.5 (R6, R7)** Add Overview and pure `BuildTimeline` in
   `internal/watch/timeline.go`. Use generic `ListEvents` and
   `ListNotes`, explicitly key attempt groups, collapse heartbeat counts,
   display corrections and retain unknown event type names. Prove History
   renders no Round-1 peer identity, body, bytes or estimated tokens and
   never reads discussion notes through either discussion endpoint.
-- [ ] **T1.6 Verification (R1–R7)** Check unchanged goldens, fuzz ingress,
+- [x] **T1.6 Verification (R1–R7)** Check unchanged goldens, fuzz ingress,
   test pure `Update` with fake client/time for resize and refresh state,
   Ready order, filters, stale responses, disconnect/recovery and silent
   expiry. Verify Overview and timeline cases including blindness. Check

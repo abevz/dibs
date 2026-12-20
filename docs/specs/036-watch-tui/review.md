@@ -1,6 +1,6 @@
 # Review
 
-Status: **SDD review PASS — awaiting owner approval before implementation**.
+Status: **Owner-approved SDD; PR 1 implemented and verified, awaiting independent implementation review**.
 
 Baseline: `origin/main` at `62eea52` (`v0.4.3`). Coordinator issue: `afc-204`.
 
@@ -23,7 +23,7 @@ Baseline: `origin/main` at `62eea52` (`v0.4.3`). Coordinator issue: `afc-204`.
   fields, viewer-scoped discussion reads and strict blindness.
 - [x] Recorded Stage 1 exclusions and zero new server APIs.
 - [x] Architect review of requirements, design, tasks and baseline references.
-- [ ] Owner approval to implement, including approval of the mockups.
+- [x] Owner approval to implement, including approval of the mockups.
 
 ## Architect review verdict
 
@@ -42,11 +42,27 @@ diamond indentation. The packet contains zero Go code changes.
   unknown event.
 - [x] Deps tree, cycle versus shared node, and navigation breadcrumb.
 - [x] Discussion view in blind and revealed states, including budget tables.
-- [ ] Owner visual approval of both layouts and all tab examples.
+- [x] Owner visual approval of both layouts and all tab examples.
 
 ## Implementation and delivery
 
-- [ ] PR 1 implementation and verification complete.
+- [x] PR 1 implementation and verification complete.
 - [ ] PR 2 implementation and verification complete.
 - [ ] PR 3 implementation and verification complete.
 - [ ] Final independent review and delivery evidence recorded.
+
+## PR 1 verification evidence
+
+- `gofmt -w .`, `go build ./...` and `go vet ./...` completed successfully.
+- `go test -race ./...` passed, including one-shot text/JSON goldens, Spec 028
+  terminal bounds, viewer-safe History, explicit attempt grouping, full-text
+  scroll, stale detail replies and live refresh/recovery.
+- `go test -fuzz=FuzzSanitizeDisplayText -fuzztime=5s ./internal/watch/...`
+  passed.
+- PTY smoke with a scratch daemon verified compact/wide resize, scrolling to
+  the end of Description and STALE-to-LIVE reconnect. A loopback SSH PTY
+  received the exact OSC 52 sequence for the selected short ID.
+- `git diff --check` passed. `go mod tidy -diff` reported only existing
+  indirect annotations for other direct imports. `go.sum` is unchanged and
+  PR 1 does not import `atotto/clipboard`. Smoke checks used a private
+  temporary database and Unix socket.

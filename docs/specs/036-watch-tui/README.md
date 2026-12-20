@@ -12,4 +12,4 @@ snapshots keep their output contracts.
 
 Baseline: `origin/main` at `62eea52` (`v0.4.3`).
 
-Status: **Architect-reviewed SDD packet (PASS) — awaiting owner approval before implementation**.
+Status: **Owner-approved; PR 1 implemented and verified (PR 2–3 pending)**.

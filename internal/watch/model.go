@@ -1,0 +1,459 @@
+package watch
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/abevz/dibs/internal/core"
+	"github.com/aymanbagabas/go-osc52/v2"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+type detailTab int
+
+const (
+	overviewTab detailTab = iota
+	historyTab
+)
+
+type issueSlice int
+
+const (
+	activeSlice issueSlice = iota
+	readySlice
+	doneSlice
+	discussionSlice
+	allSlice
+)
+
+type scrollKey struct {
+	issueID string
+	tab     detailTab
+}
+
+type appState struct {
+	width, height   int
+	selectedIssueID string
+	listAnchor      int
+	tab             detailTab
+	slice           issueSlice
+	project         string
+	query           string
+	search          bool
+	detailFocus     bool
+	help            bool
+	scroll          map[scrollKey]int
+}
+
+type Model struct {
+	appState
+	data dataCache
+	live liveState
+
+	ctx      context.Context
+	source   InteractiveSource
+	interval time.Duration
+	now      time.Time
+	wrap     bool
+	footer   string
+	copyTo   io.Writer
+	styles   boardStyles
+
+	requestGen      uint64
+	detailRequested detailKey
+	detailError     string
+	copying         bool
+	feedback        string
+	feedbackUntil   time.Time
+}
+
+type Options struct {
+	Project  string
+	Interval time.Duration
+	Wrap     bool
+	Footer   string
+	CopyTo   io.Writer
+	Renderer *lipgloss.Renderer
+}
+
+func NewModel(ctx context.Context, source InteractiveSource, options Options) *Model {
+	interval := options.Interval
+	if interval <= 0 {
+		interval = DefaultResyncInterval
+	}
+	return &Model{
+		appState: appState{
+			width: 80, height: 24, project: singleLine(options.Project),
+			scroll: make(map[scrollKey]int),
+		},
+		ctx: ctx, source: source, interval: interval, now: time.Now(),
+		wrap: options.Wrap, footer: singleLine(options.Footer), copyTo: options.CopyTo,
+		styles: newBoardStyles(options.Renderer, options.Wrap),
+	}
+}
+
+func (m *Model) Init() tea.Cmd {
+	return tea.Batch(m.refresh(true), m.clock())
+}
+
+func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch msg := message.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		m.clampScroll()
+		if m.detailVisible() && m.detailRequested != m.currentDetailKey() {
+			cmd = m.requestDetail()
+		}
+	case tea.KeyMsg:
+		cmd = m.key(msg)
+	case clockMsg:
+		m.now = later(m.now, time.Time(msg))
+		m.ensureSelection()
+		m.clampScroll()
+		if m.live.ready && m.live.stale == "" && !m.live.refreshing && !m.now.Before(m.live.nextResync) {
+			cmd = m.refresh(true)
+		}
+		cmd = tea.Batch(cmd, m.clock())
+	case snapshotMsg:
+		cmd = m.acceptSnapshot(msg)
+	case watchPageMsg:
+		cmd = m.acceptPage(msg)
+	case dirtyDueMsg:
+		if m.live.dirty != nil && msg.gen == m.live.dirtyGen {
+			m.live.dirtyReady = true
+			if !m.live.refreshing {
+				cmd = m.refresh(false)
+			}
+		}
+	case expiryMsg:
+		m.now = later(m.now, msg.at)
+		if msg.gen == m.live.snapshotGen {
+			m.live.expiryPending = true
+			if !m.live.refreshing {
+				cmd = m.refresh(false)
+			}
+		}
+	case retryMsg:
+		m.now = later(m.now, msg.at)
+		if m.live.stale != "" && !m.now.Before(m.live.retryAt) {
+			cmd = m.refresh(true)
+		}
+	case detailDueMsg:
+		cmd = m.loadDetail(msg)
+	case detailMsg:
+		if msg.gen == m.requestGen && msg.data.key == m.currentDetailKey() {
+			m.detailError = msg.err
+			if msg.err == "" {
+				m.data.putDetail(msg.data)
+			}
+			m.clampScroll()
+		}
+	case copyMsg:
+		m.now = later(m.now, msg.at)
+		m.copying = false
+		m.feedback = msg.text
+		m.feedbackUntil = m.now.Add(2 * time.Second)
+	}
+	return m, cmd
+}
+
+func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
+	key := msg.String()
+	if m.search {
+		switch key {
+		case "esc", "enter":
+			m.search = false
+			m.detailFocus = false
+		case "backspace", "ctrl+h":
+			_, size := utf8.DecodeLastRuneInString(m.query)
+			m.query = m.query[:len(m.query)-size]
+		default:
+			if msg.Type == tea.KeyRunes {
+				m.query += singleLine(string(msg.Runes))
+			} else if msg.Type == tea.KeySpace {
+				m.query += " "
+			}
+		}
+		return m.afterFilter()
+	}
+	if key == "q" || key == "ctrl+c" {
+		return tea.Quit
+	}
+	if m.help {
+		if key == "?" || key == "esc" {
+			m.help = false
+		}
+		return nil
+	}
+	switch key {
+	case "1", "2", "3", "4", "5":
+		m.slice = issueSlice(key[0] - '1')
+		return m.afterFilter()
+	case "p":
+		m.cycleProject()
+		return m.afterFilter()
+	case "/":
+		m.search = true
+		m.detailFocus = false
+		return nil
+	case "?":
+		m.help = true
+		return nil
+	case "r":
+		return m.refresh(true)
+	case "tab":
+		if m.wide() {
+			m.detailFocus = !m.detailFocus
+			return m.syncDetail()
+		}
+	case "enter":
+		if m.selectedIssueID != "" {
+			m.detailFocus = true
+			return m.syncDetail()
+		}
+	case "esc":
+		if m.detailFocus {
+			m.detailFocus = false
+			return nil
+		}
+		if m.query != "" {
+			m.query = ""
+			return m.afterFilter()
+		}
+	case "[", "]":
+		m.tab = 1 - m.tab
+		return m.syncDetail()
+	case "y":
+		return m.copySelected()
+	case "j", "down", "k", "up", "g", "G", "pgdown", "pgup", "ctrl+d", "ctrl+u":
+		return m.move(key)
+	}
+	return nil
+}
+
+func (m *Model) afterFilter() tea.Cmd {
+	m.ensureSelection()
+	return m.syncDetail()
+}
+
+func (m *Model) syncDetail() tea.Cmd {
+	m.clampScroll()
+	if m.currentDetailKey() != m.detailRequested {
+		return m.requestDetail()
+	}
+	return nil
+}
+
+func (m *Model) cycleProject() {
+	for i, project := range m.data.projects {
+		if m.matchesProject(project) {
+			if i+1 == len(m.data.projects) {
+				m.project = ""
+			} else {
+				m.project = m.data.projects[i+1].Key
+			}
+			return
+		}
+	}
+	if len(m.data.projects) > 0 {
+		m.project = m.data.projects[0].Key
+	}
+}
+
+func (m *Model) matchesProject(project core.Project) bool {
+	return m.project != "" && (m.project == project.Key || m.project == project.ID)
+}
+
+func (m *Model) projectKey(id string) string {
+	for _, project := range m.data.projects {
+		if project.ID == id {
+			return project.Key
+		}
+	}
+	// The internal ID is never used as a fallback display value.
+	return "—"
+}
+
+func (m *Model) visibleIDs() []string {
+	var ids []string
+	switch m.slice {
+	case discussionSlice:
+		return nil
+	case readySlice:
+		ids = m.data.ready
+	default:
+		ids = m.data.all
+	}
+	projectID := ""
+	if m.project != "" {
+		for _, project := range m.data.projects {
+			if m.matchesProject(project) {
+				projectID = project.ID
+				break
+			}
+		}
+		if projectID == "" {
+			return nil
+		}
+	}
+
+	query := strings.ToLower(strings.TrimSpace(m.query))
+	result := make([]string, 0, len(ids))
+	for _, id := range ids {
+		issue := m.data.byID[id]
+		if projectID != "" && issue.ProjectID != projectID {
+			continue
+		}
+		switch m.slice {
+		case activeSlice:
+			if !activeLease(issue, m.now) && !staleLease(issue, m.now) {
+				continue
+			}
+		case doneSlice:
+			if !terminalStatus(issue.Status) {
+				continue
+			}
+		}
+		if query != "" && !matchesQuery(issue, query) {
+			continue
+		}
+		result = append(result, id)
+	}
+	if m.slice == doneSlice {
+		slices.SortFunc(result, func(a, b string) int {
+			return cmp.Or(cmp.Compare(m.data.byID[b].UpdatedAt, m.data.byID[a].UpdatedAt), cmp.Compare(a, b))
+		})
+	}
+	return result
+}
+
+func activeLease(issue core.Issue, now time.Time) bool {
+	return issue.Holder != "" && leaseActive(issue.LeaseExpiresAt, now)
+}
+
+func staleLease(issue core.Issue, now time.Time) bool {
+	if terminalStatus(issue.Status) || activeLease(issue, now) {
+		return false
+	}
+	expires, err := time.Parse(time.RFC3339, issue.LeaseExpiresAt)
+	return issue.Status == "in_progress" || err == nil && !expires.After(now)
+}
+
+func terminalStatus(status string) bool { return status == "done" || status == "cancelled" }
+
+func matchesQuery(issue core.Issue, query string) bool {
+	for _, field := range []string{issue.ShortID, issue.Title, issue.Assignee, issue.Holder} {
+		if strings.Contains(strings.ToLower(field), query) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(issue.Tags, func(tag string) bool {
+		return strings.Contains(strings.ToLower(tag), query)
+	})
+}
+
+func (m *Model) ensureSelection() {
+	ids := m.visibleIDs()
+	if m.selectedIssueID == "" && len(ids) != 0 {
+		m.selectedIssueID = ids[0]
+	}
+	if index := slices.Index(ids, m.selectedIssueID); index >= 0 {
+		m.listAnchor = index
+	}
+}
+
+func (m *Model) move(key string) tea.Cmd {
+	step := 1
+	size := m.geometry().bodyHeight
+	switch key {
+	case "k", "up":
+		step = -1
+	case "pgup", "ctrl+u":
+		step = -max(1, size-2)
+	case "pgdown", "ctrl+d":
+		step = max(1, size-2)
+	}
+	if m.detailFocus {
+		scroll := m.currentScrollKey()
+		offset := m.scroll[scroll] + step
+		switch key {
+		case "g":
+			offset = 0
+		case "G":
+			offset = m.maxDetailOffset()
+		}
+		m.scroll[scroll] = clamp(offset, m.maxDetailOffset())
+		return nil
+	}
+	ids := m.visibleIDs()
+	if len(ids) == 0 {
+		return nil
+	}
+	index := slices.Index(ids, m.selectedIssueID)
+	switch {
+	case key == "g":
+		index = 0
+	case key == "G":
+		index = len(ids) - 1
+	case index >= 0:
+		index += step
+	case step < 0:
+		index = m.listAnchor + step
+	default:
+		index = m.listAnchor + step - 1
+	}
+	m.listAnchor = clamp(index, len(ids)-1)
+	m.selectedIssueID = ids[m.listAnchor]
+	return m.syncDetail()
+}
+
+func (m *Model) wide() bool          { return m.width >= 110 }
+func (m *Model) detailVisible() bool { return m.wide() || m.detailFocus }
+
+func (m *Model) currentDetailKey() detailKey {
+	return detailKey{issueID: m.selectedIssueID, tab: m.tab, viewer: "owner"}
+}
+
+func (m *Model) currentScrollKey() scrollKey {
+	return scrollKey{issueID: m.selectedIssueID, tab: m.tab}
+}
+
+func (m *Model) clampScroll() {
+	key := m.currentScrollKey()
+	// Keep the stored position while an async detail reply is pending.
+	if m.scroll[key] > 0 && m.geometry().bodyHeight > 0 && m.data.detail(m.currentDetailKey()) != nil {
+		m.scroll[key] = clamp(m.scroll[key], m.maxDetailOffset())
+	}
+}
+
+func clamp(value, upper int) int { return min(max(0, upper), max(0, value)) }
+
+type copyMsg struct {
+	text string
+	at   time.Time
+}
+
+func (m *Model) copySelected() tea.Cmd {
+	id := m.data.copyIDs[m.selectedIssueID]
+	if id == "" || m.copyTo == nil || m.copying {
+		return nil
+	}
+	m.copying = true
+	out := m.copyTo
+	return func() tea.Msg {
+		_, err := osc52.New(id).WriteTo(out)
+		text := fmt.Sprintf("Copied %s", id)
+		if err != nil {
+			text = "Clipboard write failed"
+		}
+		return copyMsg{text, time.Now()}
+	}
+}
