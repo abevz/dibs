@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -16,8 +17,10 @@ import (
 	"github.com/abevz/dibs/internal/watch"
 )
 
+var watchViewerName = regexp.MustCompile(`^[a-z0-9._-]{1,64}$`)
+
 func runWatch(ctx context.Context, c *client.Client, args []string) error {
-	var project string
+	var project, viewer string
 	interval := watch.DefaultResyncInterval
 	once := jsonOutput
 	for i := 0; i < len(args); i++ {
@@ -27,6 +30,18 @@ func runWatch(ctx context.Context, c *client.Client, args []string) error {
 				return argumentError("--project requires a key")
 			}
 			project = args[i+1]
+			i++
+		case "--as":
+			if i+1 >= len(args) {
+				return argumentError("--as requires a viewer name")
+			}
+			viewer = strings.ToLower(strings.TrimSpace(args[i+1]))
+			if viewer == "" || strings.HasPrefix(viewer, "-") {
+				return argumentError("--as requires a viewer name")
+			}
+			if !watchViewerName.MatchString(viewer) {
+				return argumentError("--as requires a valid viewer name")
+			}
 			i++
 		case "--interval":
 			if i+1 >= len(args) {
@@ -65,7 +80,7 @@ func runWatch(ctx context.Context, c *client.Client, args []string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	model := watch.NewModel(ctx, c, watch.Options{
-		Project: project, Interval: interval,
+		Project: project, Interval: interval, Viewer: watch.ResolveViewer(viewer, os.Getenv("DIBS_ACTOR")),
 		Wrap:   shouldWrapCLIRead(term.IsTerminal(os.Stdout.Fd()), hasKnownAgentAncestor),
 		Footer: updateNotice(true), CopyTo: os.Stdout,
 	})

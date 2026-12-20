@@ -25,6 +25,8 @@ type InteractiveSource interface {
 	ListEvents(context.Context, string) ([]core.Event, error)
 	ListNotes(context.Context, string) ([]core.Note, error)
 	ListEvidence(context.Context, string) ([]core.Evidence, error)
+	GetDiscussion(context.Context, string, string) (core.Discussion, error)
+	ReadDiscussionRound(context.Context, string, string, string) (core.DiscussionRound, error)
 }
 
 const (
@@ -54,10 +56,11 @@ type detailKey struct {
 }
 
 type detailData struct {
-	key      detailKey
-	issue    core.Issue
-	timeline []TimelineItem
-	evidence []core.Evidence
+	key        detailKey
+	issue      core.Issue
+	timeline   []TimelineItem
+	evidence   []core.Evidence
+	discussion *core.Discussion
 }
 
 type dataCache struct {
@@ -341,6 +344,7 @@ func (m *Model) acceptSnapshot(msg snapshotMsg) tea.Cmd {
 		}
 	}
 	m.ensureSelection()
+	m.normalizeTab()
 	var detail tea.Cmd
 	if msg.full || msg.dirty[m.selectedIssueID] || m.detailRequested != m.currentDetailKey() {
 		detail = m.requestDetail()
@@ -417,7 +421,7 @@ func (m *Model) requestDetail() tea.Cmd {
 			return nil
 		}
 	}
-	if entry := m.data.detail(key); entry != nil {
+	if entry := m.data.detail(cacheDetailKey(key)); entry != nil {
 		m.data.details.MoveToFront(entry)
 		return nil
 	}
@@ -446,6 +450,15 @@ func (m *Model) loadDetail(msg detailDueMsg) tea.Cmd {
 				data.evidence = slices.Clone(data.evidence)
 				for i, item := range data.evidence {
 					data.evidence[i] = sanitizeEvidence(item)
+				}
+			}
+		case briefTab, roundOneTab, roundTwoTab, roundThreeTab, synthesisTab:
+			if issue.IssueType == core.DiscussionIssueType {
+				var d core.Discussion
+				d, err = source.GetDiscussion(ctx, msg.key.issueID, msg.key.viewer)
+				if err == nil {
+					d = sanitizeDiscussion(d)
+					data.discussion = &d
 				}
 			}
 		case historyTab:

@@ -23,6 +23,7 @@ import (
 var testNow = time.Date(2026, 12, 20, 14, 30, 0, 0, time.UTC)
 
 type recordingSource struct {
+	discussions map[string]core.Discussion
 	evidence    []core.Evidence
 	evidenceErr error
 	missing     map[string]core.Issue
@@ -84,8 +85,11 @@ func (s *recordingSource) ListNotes(_ context.Context, id string) ([]core.Note, 
 	return s.notes, nil
 }
 
-func (s *recordingSource) GetDiscussion(context.Context, string, string) (core.Discussion, error) {
-	s.calls = append(s.calls, "get-discussion")
+func (s *recordingSource) GetDiscussion(_ context.Context, id, viewer string) (core.Discussion, error) {
+	s.calls = append(s.calls, "discussion:"+id+":"+viewer)
+	if d, ok := s.discussions[id+":"+viewer]; ok {
+		return d, nil
+	}
 	return core.Discussion{}, errors.New("unexpected discussion read")
 }
 
@@ -262,8 +266,8 @@ func TestWatchSelectionFiltersResizeAndCopy(t *testing.T) {
 		t.Fatal("cursor did not move to next visible issue")
 	}
 	press(m, "4")
-	if len(m.visibleIDs()) != 0 || !strings.Contains(m.View(), "Discussions view lands in PR 3.") {
-		t.Fatal("Discussion slot was not reserved")
+	if len(m.visibleIDs()) != 0 || !strings.Contains(m.View(), "No matching issues.") {
+		t.Fatal("empty discussion slice included regular issues")
 	}
 }
 

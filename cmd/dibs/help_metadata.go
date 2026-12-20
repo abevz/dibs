@@ -17,7 +17,7 @@ var flagHelpText = map[string]flagHelp{
 	"--rounds":            {"1..3", "Maximum rounds; defaults to two."},
 	"--round":             {"1..3", "Discussion round number."},
 	"--max-note-bytes":    {"256..32768", "UTF-8 byte limit per round note; defaults to 8192."},
-	"--as":                {"actor", "Actor, author, or viewer label; defaults to the resolved CLI actor."},
+	"--as":                {"actor", "Actor, author, or viewer label. Watch uses DIBS_ACTOR then owner when omitted."},
 	"--body-file":         {"file|-", "Read the note from a file or stdin (-)."},
 	"--no-close":          {"", "Keep the discussion open after recording synthesis."},
 	"--global":            {"", "Target this daemon globally."},

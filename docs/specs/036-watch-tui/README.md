@@ -12,4 +12,4 @@ snapshots keep their output contracts.
 
 Baseline: `origin/main` at `62eea52` (`v0.4.3`).
 
-Status: **Owner-approved; PR 1–2 implemented and verified (PR 3 pending)**.
+Status: **Owner-approved; PR 1–3 implemented and verified (PR 3 awaiting independent review & owner merge)**.

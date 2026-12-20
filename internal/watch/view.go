@@ -256,17 +256,26 @@ func (m *Model) listPane(g boardGeometry) []string {
 		if issue.IssueType != "" {
 			kind := issue.IssueType
 			if kind == core.DiscussionIssueType {
-				kind = "DISC"
+				kind = ""
 			}
-			badges += " " + m.styles.badge.Render(m.display(kind))
+			if kind != "" {
+				badges += " " + m.styles.badge.Render(m.display(kind))
+			}
 		}
-		rows = append(rows, ansi.Truncate(label+badges+" "+m.display(issue.Title), g.listWidth-2, "…"))
+		if issue.IssueType == core.DiscussionIssueType {
+			if phase := m.discussionBadge(id); phase != "" {
+				badges += " " + m.styles.badge.Render("["+phase+"]")
+			}
+		}
+		row := label + badges + " " + m.display(issue.Title)
+		if m.slice == discussionSlice && issue.UpdatedAt != "" && ansi.StringWidth(row+"  "+m.display(issue.UpdatedAt)) <= g.listWidth-2 {
+			row += "  " + m.styles.muted.Render(m.display(issue.UpdatedAt))
+		}
+		rows = append(rows, ansi.Truncate(row, g.listWidth-2, "…"))
 	}
 	if len(rows) == 0 {
 		text := "No matching issues."
-		if m.slice == discussionSlice {
-			text = "Discussions view lands in PR 3."
-		} else if !m.live.ready {
+		if !m.live.ready {
 			text = "Loading issues…"
 		}
 		rows = append(rows, ansi.Truncate(" "+text, g.listWidth-2, "…"))
@@ -282,6 +291,9 @@ func (m *Model) listPane(g boardGeometry) []string {
 func (m *Model) lane(issue core.Issue) (string, lipgloss.Style) {
 	if terminalStatus(issue.Status) {
 		return "DONE", m.styles.muted
+	}
+	if issue.IssueType == core.DiscussionIssueType {
+		return "DISC", m.styles.badge
 	}
 	if activeLease(issue, m.now) {
 		return "ACTIVE " + remaining(issue.LeaseExpiresAt, m.now), m.styles.good
@@ -305,15 +317,18 @@ func (m *Model) lane(issue core.Issue) (string, lipgloss.Style) {
 	if issue.Blocked {
 		return "BLOCKED", m.styles.warning
 	}
-	if issue.IssueType == core.DiscussionIssueType {
-		return "DISC", m.styles.badge
-	}
 	return strings.ToUpper(issue.Status), m.styles.badge
 }
 
 func (m *Model) detailPane(g boardGeometry) []string {
-	tabs := []string{"Overview", "History", "Deps", "Evidence"}
-	tabs[m.tab] = m.styles.activeTab.Render("[" + tabs[m.tab] + "]")
+	var tabs []string
+	for _, tab := range m.detailTabs() {
+		label := tabLabels[tab]
+		if tab == m.tab {
+			label = m.styles.activeTab.Render("[" + label + "]")
+		}
+		tabs = append(tabs, label)
+	}
 	if m.selectedIssueID != "" && !slices.Contains(m.visibleIDs(), m.selectedIssueID) {
 		tabs = append(tabs, m.styles.warning.Render("[off-filter]"))
 	}
@@ -385,6 +400,14 @@ func (m *Model) detailLines(width int) []string {
 	}
 	if m.detailError != "" {
 		add(m.styles.warning, m.detailError)
+	}
+	if discussionTab(m.tab) {
+		if d := m.discussionDetail(m.selectedIssueID); d != nil {
+			m.renderDiscussion(d, add, meta, section)
+		} else if m.detailError == "" {
+			add(m.styles.muted, "Loading discussion…")
+		}
+		return lines
 	}
 	if m.tab == evidenceTab {
 		if entry != nil {
@@ -474,7 +497,7 @@ func (m *Model) detailLines(width int) []string {
 	if issue.LastHandoff != nil {
 		meta("Author", issue.LastHandoff.Author)
 		add(lipgloss.Style{}, emptyText(issue.LastHandoff.Body))
-	} else if entry == nil && m.data.detail(detailKey{m.selectedIssueID, depsTab, "owner"}) == nil && m.detailError == "" {
+	} else if entry == nil && m.data.detail(detailKey{m.selectedIssueID, depsTab, m.viewer}) == nil && m.detailError == "" {
 		add(m.styles.muted, "Loading issue details…")
 	} else {
 		add(m.styles.muted, "—")

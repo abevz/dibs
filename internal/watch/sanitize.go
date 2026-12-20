@@ -154,3 +154,55 @@ func sanitizeEvidence(item core.Evidence) core.Evidence {
 	item.PrunedAt = singleLine(item.PrunedAt)
 	return item
 }
+
+func sanitizeDiscussion(d core.Discussion) core.Discussion {
+	d.Issue = sanitizeIssue(d.Issue)
+	d.Moderator = singleLine(d.Moderator)
+	d.ModeratorKind = singleLine(d.ModeratorKind)
+	d.Phase = singleLine(d.Phase)
+	d.Round1RevealedAt = singleLine(d.Round1RevealedAt)
+	d.CreatedAt = singleLine(d.CreatedAt)
+	d.UpdatedAt = singleLine(d.UpdatedAt)
+	d.Participants = append([]string(nil), d.Participants...)
+	for i, participant := range d.Participants {
+		d.Participants[i] = singleLine(participant)
+	}
+	d.SubmittedParticipants, d.PendingParticipants = nil, nil
+	d.Budget.TokenEstimateMethod = singleLine(d.Budget.TokenEstimateMethod)
+	if d.Blind || !d.Revealed {
+		d.Blind, d.Revealed = true, false
+		d.Notes = nil
+		round := core.RoundBudget{Round: 1, NotesCount: d.SubmittedCount}
+		for _, supplied := range d.Budget.Rounds {
+			if supplied.Round == 1 {
+				round.NotesCount = supplied.NotesCount
+				break
+			}
+		}
+		d.Budget = core.DiscussionBudget{
+			TokenEstimateMethod: d.Budget.TokenEstimateMethod,
+			BriefBytes:          d.Budget.BriefBytes, BriefEstTokens: d.Budget.BriefEstTokens,
+			Rounds: []core.RoundBudget{round},
+		}
+		return d
+	}
+	d.Notes = append([]core.DiscussionNote(nil), d.Notes...)
+	for i := range d.Notes {
+		note := &d.Notes[i]
+		note.Kind = singleLine(note.Kind)
+		note.Author = singleLine(note.Author)
+		note.CreatedAt = singleLine(note.CreatedAt)
+		note.Body = multiline(note.Body)
+	}
+	d.Budget.Rounds = append([]core.RoundBudget(nil), d.Budget.Rounds...)
+	for i := range d.Budget.Rounds {
+		round := &d.Budget.Rounds[i]
+		round.Kind = singleLine(round.Kind)
+		round.ByParticipant = append([]core.ParticipantBudget(nil), round.ByParticipant...)
+		for j := range round.ByParticipant {
+			participant := &round.ByParticipant[j]
+			participant.Participant = singleLine(participant.Participant)
+		}
+	}
+	return d
+}
