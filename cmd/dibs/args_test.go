@@ -163,3 +163,29 @@ func TestMalformedJSONCommandNeverContactsDaemon(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingRequiredFlags(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("test-token\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, command, token, file, want string
+	}{
+		{"single", "project add --key p", "", "", "project add requires --name"},
+		{"multiple", "project add", "", "", "project add requires --key, --name"},
+		{"close", "issue close afc-1 --resolution done", "", "", "issue close requires --expected-version, --lease-token, --lease-generation (supply --lease-token via DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE; use dibs issue run)"},
+		{"token only missing", "issue close afc-1 --resolution done --expected-version 2 --lease-generation 1", "", "", "issue close requires DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE; use dibs issue run"},
+		{"environment", "issue close afc-1 --resolution done", "test-token", "", "issue close requires --expected-version, --lease-generation"},
+		{"file", "issue close afc-1 --resolution done", "", path, "issue close requires --expected-version, --lease-generation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DIBS_LEASE_TOKEN", tc.token)
+			t.Setenv("DIBS_LEASE_TOKEN_FILE", tc.file)
+			err := validateCommandArgs(strings.Fields(tc.command))
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
