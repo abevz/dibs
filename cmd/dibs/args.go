@@ -66,7 +66,7 @@ var commandRoutes = map[string]argRoute{
 	"issue create-form": {"--allow-duplicate?", 0},
 	"issue get":         {"--full?", 1}, "issue list": {"--project --status --type --repo --worktree --assignee --external-key --tag --limit --offset --columns", 0},
 	"issue ready":     {"--project --repo --tag --columns", 0},
-	"issue claim":     {"--holder --actor --ttl --session-id --invocation-mode --operation-id --retry-last? --operator-override? --reason", 1},
+	"issue claim":     {"--token-file --holder --actor --ttl --session-id --invocation-mode --operation-id --retry-last? --operator-override? --reason", 1},
 	"issue heartbeat": {"--lease-token --lease-generation --ttl --operation-id", 1}, "issue release": {"--lease-token --lease-generation --expected-version --operation-id", 1},
 	"issue handoff":          {"--lease-token --lease-generation --expected-version --note --invocation-mode --operation-id", 1},
 	"issue run":              {"--actor --ttl --close-resolution --branch --pr-url --commit-sha --note --invocation-mode --require-complete? --operator-control? --operator-override? --reason --publish?", 1},
@@ -124,6 +124,10 @@ var requiredCommandFlags = map[string]string{
 // validateCommandArgs checks the whole route before main's revision probe or
 // any command-specific parsing. No handler may silently ignore malformed input.
 func validateCommandArgs(args []string) error {
+	return validateCommandInputs(args, new(leaseFile))
+}
+
+func validateCommandInputs(args []string, lease *leaseFile) error {
 	if len(args) == 0 {
 		return argumentError("command is required")
 	}
@@ -282,6 +286,20 @@ func validateCommandArgs(args []string) error {
 		if _, err := github.ParseIssueRef(rest[0]); err != nil {
 			return argumentError(err.Error())
 		}
+	}
+	if key == "issue claim" && seen["--token-file"] {
+		if err := checkTokenPath(values["--token-file"]); err != nil {
+			return argumentError(err.Error())
+		}
+	}
+	if strings.Contains(requiredCommandFlags[key], "--lease-token") && !seen["--lease-token"] && usesLeaseFile() {
+		generation, _ := strconv.ParseInt(values["--lease-generation"], 10, 64)
+		file, err := readLeaseFile(rest[0], generation)
+		if err != nil {
+			return argumentError(err.Error())
+		}
+		*lease = file
+		seen["--lease-generation"] = seen["--lease-generation"] || file.Generation > 0
 	}
 	var missing []string
 	for _, flag := range strings.Fields(requiredCommandFlags[key]) {

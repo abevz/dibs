@@ -85,7 +85,8 @@ func main() {
 	if printLocalHelp(filtered) {
 		return
 	}
-	if err := validateCommandArgs(filtered); err != nil {
+	var lease leaseFile
+	if err := validateCommandInputs(filtered, &lease); err != nil {
 		if filtered[0] == "projects" {
 			fail(argumentError(err.Error() + "\nDid you mean: " + helpPath(filtered) + "?"))
 		}
@@ -98,6 +99,9 @@ func main() {
 	c := client.New(cfg.SocketPath)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if lease.Token != "" {
+		ctx = context.WithValue(ctx, leaseFileKey{}, lease)
+	}
 	if commandNeedsDaemon(filtered) {
 		if err := firstuse.EnsureDaemon(ctx, cfg, firstuse.FindDaemon()); err != nil {
 			fail(err)
