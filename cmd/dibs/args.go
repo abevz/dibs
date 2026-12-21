@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -282,16 +283,23 @@ func validateCommandArgs(args []string) error {
 			return argumentError(err.Error())
 		}
 	}
+	var missing []string
 	for _, flag := range strings.Fields(requiredCommandFlags[key]) {
-		if !seen[flag] {
-			if flag == "--lease-token" {
-				if leaseTokenSourceAvailable() {
-					continue
-				}
-				return argumentError(key + " requires DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE; use dibs issue run")
-			}
-			return argumentError(key + " requires " + flag)
+		if seen[flag] || (flag == "--lease-token" && leaseTokenSourceAvailable()) {
+			continue
 		}
+		missing = append(missing, flag)
+	}
+	if len(missing) > 0 {
+		message := key + " requires " + strings.Join(missing, ", ")
+		if slices.Contains(missing, "--lease-token") {
+			const sources = "DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE; use dibs issue run"
+			if len(missing) == 1 {
+				return argumentError(key + " requires " + sources)
+			}
+			message += " (supply --lease-token via " + sources + ")"
+		}
+		return argumentError(message)
 	}
 	switch key {
 	case "discussion create":

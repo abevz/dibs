@@ -44,7 +44,11 @@ out of argv, logs, notes, and Git. Legacy `AF_*` variables are no longer read. U
 
 For a manual token file, delete it only after close, handoff, or release exits
 0. Use `cmd && rm`, never `cmd; rm` or a cleanup trap that runs regardless of
-exit status. On failure, keep the file and run `dibs issue get <id> --json` to
+exit status. Prefer a direct command without a pipe. Without `set -o pipefail`,
+`dibs issue close ... | grep ... && rm ...` uses the exit status of `grep`
+and can delete the token file even when `close` fails.
+
+On failure, keep the file and run `dibs issue get <id> --json` to
 reread the issue version and active lease generation. Reconcile the failure,
 verify that the generation still matches your claim, and retry within the
 lease window. If the token is lost, stop and report. Never re-claim by holder
