@@ -42,6 +42,13 @@ transcripts. If a manual lifecycle command is unavoidable, let the CLI read
 `DIBS_LEASE_TOKEN_FILE` to a private token file (mode `0600`); keep the token
 out of argv, logs, notes, and Git. Legacy `AF_*` variables are no longer read. Use canonical `DIBS_*` names.
 
+When `dibs issue run` cannot be used, the safer manual fallback is
+`dibs issue claim <issue-id> --token-file <path>`. It creates a new mode-`0600`
+JSON file without overwriting or displaying the token. Set `DIBS_LEASE_TOKEN_FILE`
+to that path and reuse the exact same short ID or UUID for heartbeat, release,
+handoff, or close. The file supplies `--lease-generation`. Plaintext files still
+require that flag. Close always requires `--resolution` and `--expected-version N|latest`.
+
 For a manual token file, delete it only after close, handoff, or release exits
 0. Use `cmd && rm`, never `cmd; rm` or a cleanup trap that runs regardless of
 exit status. Prefer a direct command without a pipe. Without `set -o pipefail`,

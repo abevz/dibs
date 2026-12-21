@@ -135,7 +135,7 @@ func leafHelp(args []string) (string, bool) {
 	}
 	required := make(map[string]bool)
 	for _, flag := range strings.Fields(requiredCommandFlags[key]) {
-		required[flag] = true
+		required[flag] = flag != "--lease-generation"
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Usage: dibs %s", key)
@@ -175,7 +175,7 @@ func leafHelp(args []string) (string, bool) {
 		}
 	}
 	for _, flag := range strings.Fields(requiredCommandFlags[key]) {
-		if flag != "--lease-token" {
+		if flag != "--lease-token" && required[flag] {
 			requiredParts = append(requiredParts, flag)
 		}
 	}

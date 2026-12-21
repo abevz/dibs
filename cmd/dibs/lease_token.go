@@ -6,8 +6,7 @@ import (
 	"strings"
 )
 
-// leaseTokenSourceAvailable is used by the early argument validator. The
-// actual value is read only by a lifecycle handler and never copied to argv.
+// Tokens from the environment or a file must never be copied to argv.
 func leaseTokenSourceAvailable() bool {
 	canonical := os.Getenv("DIBS_LEASE_TOKEN")
 	return canonical != "" || os.Getenv("DIBS_LEASE_TOKEN_FILE") != ""

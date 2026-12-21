@@ -809,6 +809,9 @@ func TestClaimIssue(t *testing.T) {
 	if claimResp.LeaseToken == "" {
 		t.Error("expected non-empty lease_token")
 	}
+	if strings.HasPrefix(strings.TrimSpace(claimResp.LeaseToken), "{") {
+		t.Error("generated token conflicts with the structured lease file prefix")
+	}
 	if claimResp.ExpiresAt == "" {
 		t.Error("expected non-empty expires_at")
 	}

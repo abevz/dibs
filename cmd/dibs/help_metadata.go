@@ -71,6 +71,7 @@ var flagHelpText = map[string]flagHelp{
 	"--invocation-mode":   {"interactive|scheduled|unknown", "How this action was started; recorded in the audit trail."},
 	"--key":               {"project-key", "Unique lowercase project slug, at most 16 characters; prefixes issue IDs."},
 	"--kind":              {"kind", "Artifact kind, for example spec, tasks, code, or doc."},
+	"--token-file":        {"path", "Manual fallback. Save a new mode-0600 lease file without overwriting. Prefer dibs issue run."},
 	"--lease-generation":  {"number", "Generation of the active issue lease."},
 	"--lease-token":       {"token", "Read from DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE; never pass in argv."},
 	"--limit":             {"number", "Maximum results to return (0–1000)."},

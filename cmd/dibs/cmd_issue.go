@@ -38,7 +38,7 @@ func hasHelpFlag(args []string) bool {
 // of a claim/close/handoff-family command at the authoritative lifecycle
 // contract, instead of leaving it to rediscover required flags one error at
 // a time.
-const lifecycleHint = "run: dibs protocol   (full issue lifecycle: ready -> claim -> heartbeat -> close/handoff)\nAgents: use `dibs issue run`; never put a lease token in argv. Manual commands read DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE when --lease-token is omitted."
+const lifecycleHint = "run: dibs protocol   (full issue lifecycle: ready -> claim -> heartbeat -> close/handoff)\nAgents: use `dibs issue run`; never put a lease token in argv. Manual commands read DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE when --lease-token is omitted. Only structured lease files supply --lease-generation."
 
 // usageErr builds a validation error that always shows the full usage line,
 // not just the one missing or malformed flag, so a caller sees every
@@ -569,10 +569,11 @@ func runIssueReady(ctx context.Context, c *client.Client, args []string) error {
 	return nil
 }
 
-const issueClaimUsage = "Usage: dibs issue claim <issue-id> [--holder <name>|--actor <name>] [--ttl <seconds>] [--session-id <id>] [--invocation-mode interactive|scheduled|unknown] [--operation-id <id>] [--retry-last] [--operator-override --reason <text>]\n" +
+const issueClaimUsage = "Usage: dibs issue claim <issue-id> [--token-file <path>] [--holder <name>|--actor <name>] [--ttl <seconds>] [--session-id <id>] [--invocation-mode interactive|scheduled|unknown] [--operation-id <id>] [--retry-last] [--operator-override --reason <text>]\n" +
 	"\n" +
 	"  --operation-id  reuse an explicit idempotency key; an exact retry returns the\n" +
 	"                  original claim outcome instead of claiming again\n" +
+	"  --token-file    manual fallback; prefer dibs issue run. Save a new private lease file.\n" +
 	"  --retry-last    retry the previous claim for this issue using its journaled\n" +
 	"                  operation ID; use this when a claim's response was lost\n" + lifecycleHint
 
@@ -600,6 +601,7 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 	}
 
 	issueID := args[0]
+	tokenPath := ""
 	holder := ""
 	ttl := 3600
 	sessionID := ""
@@ -612,6 +614,12 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
+		case "--token-file":
+			if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" {
+				return usageErr(issueClaimUsage, "--token-file requires a path")
+			}
+			tokenPath = args[i+1]
+			i++
 		case "--holder", "--actor":
 			if i+1 < len(args) {
 				holder = args[i+1]
@@ -761,13 +769,36 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 		fmt.Fprintf(os.Stderr, "retry safely: dibs issue claim %s --retry-last\n", issueID)
 		fail(err)
 	}
+	if tokenPath != "" {
+		// The daemon resolves aliases but returns neither ID. Bind to the exact
+		// short ID or UUID the caller used so validation needs no lookup.
+		file := leaseFile{Version: 1, IssueID: issueID, Token: resp.LeaseToken, Generation: resp.LeaseGeneration}
+		if err := publishLeaseFile(tokenPath, file); err != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			req := core.ReleaseRequest{LeaseToken: resp.LeaseToken, LeaseGeneration: resp.LeaseGeneration}
+			if c.ReleaseLeaseWithOperation(cleanup, issueID, req) != nil {
+				return fmt.Errorf("cannot publish --token-file: %w; compensating release failed; ask the owner to check the lease and use dibs-op issue operator-release", err)
+			}
+			return fmt.Errorf("cannot publish --token-file: %w; compensating release succeeded", err)
+		}
+		if jsonOutput {
+			// Shadow the secret field so the public response omits it entirely.
+			return json.NewEncoder(os.Stdout).Encode(struct {
+				core.ClaimResponse
+				LeaseToken string `json:"lease_token,omitempty"`
+			}{ClaimResponse: resp})
+		}
+	}
 	if jsonOutput {
 		json.NewEncoder(os.Stdout).Encode(resp)
 		return nil
 	}
 	printRecoveryContext(resp.LastHandoff, resp.Evidence)
 	fmt.Printf("Operation ID: %s\n", operationID)
-	fmt.Printf("Lease Token: %s\n", resp.LeaseToken)
+	if tokenPath == "" {
+		fmt.Printf("Lease Token: %s\n", resp.LeaseToken)
+	}
 	fmt.Printf("Attempt ID:  %s\n", resp.AttemptID)
 	fmt.Printf("Generation:  %d\n", resp.LeaseGeneration)
 	fmt.Printf("Expires At:  %s\n", resp.ExpiresAt)
@@ -803,7 +834,7 @@ func claimCallerPID() int {
 	return os.Getppid()
 }
 
-const issueHeartbeatUsage = "Usage: dibs issue heartbeat <issue-id> --lease-generation <generation> [--ttl <seconds>] [--operation-id <id>] [--lease-token <token>]\n" + lifecycleHint
+const issueHeartbeatUsage = "Usage: dibs issue heartbeat <issue-id> [--lease-generation <generation>] [--ttl <seconds>] [--operation-id <id>] [--lease-token <token>]\n" + lifecycleHint
 
 func runIssueHeartbeat(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
@@ -847,7 +878,7 @@ func runIssueHeartbeat(ctx context.Context, c *client.Client, args []string) err
 
 	if leaseToken == "" {
 		var err error
-		leaseToken, err = leaseTokenFromEnvironment()
+		leaseToken, leaseGeneration, err = lifecycleCredentials(ctx, issueID, leaseGeneration)
 		if err != nil {
 			return usageErr(issueHeartbeatUsage, err.Error())
 		}
@@ -887,7 +918,7 @@ func runIssueHeartbeat(ctx context.Context, c *client.Client, args []string) err
 	return nil
 }
 
-const issueReleaseUsage = "Usage: dibs issue release <issue-id> --lease-generation <generation> [--expected-version latest] [--operation-id <id>] [--lease-token <token>]\n" + lifecycleHint
+const issueReleaseUsage = "Usage: dibs issue release <issue-id> [--lease-generation <generation>] [--expected-version latest] [--operation-id <id>] [--lease-token <token>]\n" + lifecycleHint
 
 func runIssueRelease(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
@@ -930,7 +961,7 @@ func runIssueRelease(ctx context.Context, c *client.Client, args []string) error
 
 	if leaseToken == "" {
 		var err error
-		leaseToken, err = leaseTokenFromEnvironment()
+		leaseToken, leaseGeneration, err = lifecycleCredentials(ctx, issueID, leaseGeneration)
 		if err != nil {
 			return usageErr(issueReleaseUsage, err.Error())
 		}
@@ -950,7 +981,7 @@ func runIssueRelease(ctx context.Context, c *client.Client, args []string) error
 	return nil
 }
 
-const issueHandoffUsage = "Usage: dibs issue handoff <issue-id> --lease-generation <generation> --note \"HANDOFF: next steps\" [--invocation-mode interactive|scheduled|unknown] [--expected-version latest] [--operation-id <id>] [--lease-token <token>]\n" + lifecycleHint
+const issueHandoffUsage = "Usage: dibs issue handoff <issue-id> [--lease-generation <generation>] --note \"HANDOFF: next steps\" [--invocation-mode interactive|scheduled|unknown] [--expected-version latest] [--operation-id <id>] [--lease-token <token>]\n" + lifecycleHint
 
 func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
@@ -1005,7 +1036,7 @@ func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error
 	}
 	if leaseToken == "" {
 		var err error
-		leaseToken, err = leaseTokenFromEnvironment()
+		leaseToken, leaseGeneration, err = lifecycleCredentials(ctx, issueID, leaseGeneration)
 		if err != nil {
 			return usageErr(issueHandoffUsage, err.Error())
 		}
@@ -1170,7 +1201,7 @@ func runIssueUpdate(ctx context.Context, c *client.Client, args []string) error 
 	return nil
 }
 
-const issueCloseUsage = "Usage: dibs issue close <issue-id> --resolution done|cancelled --expected-version N|latest --lease-generation <generation> [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note \"what was done\"] [--invocation-mode interactive|scheduled|unknown] [--operation-id <id>] [--publish] [--lease-token <token>]\n" + lifecycleHint
+const issueCloseUsage = "Usage: dibs issue close <issue-id> --resolution done|cancelled --expected-version N|latest [--lease-generation <generation>] [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note \"what was done\"] [--invocation-mode interactive|scheduled|unknown] [--operation-id <id>] [--publish] [--lease-token <token>]\n" + lifecycleHint
 
 func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
@@ -1264,7 +1295,7 @@ func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 	}
 	if req.LeaseToken == "" {
 		var tokenErr error
-		req.LeaseToken, tokenErr = leaseTokenFromEnvironment()
+		req.LeaseToken, req.LeaseGeneration, tokenErr = lifecycleCredentials(ctx, issueID, req.LeaseGeneration)
 		if tokenErr != nil {
 			return usageErr(issueCloseUsage, tokenErr.Error())
 		}
