@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## v0.5.3 — 2026-12-21
+
+### Added
+
+- **Manual lease file ergonomics (`afc-212`).** Added `dibs issue claim --token-file <path>` (manual fallback to `dibs issue run`) writing an atomic mode-`0600` non-overwriting JSON lease file (`version`, `issue_id`, `lease_token`, `lease_generation`) with best-effort compensating `release` on write failure and no token output.
+- **Structured `DIBS_LEASE_TOKEN_FILE` parsing (`afc-212`).** `heartbeat`, `release`, `handoff`, and `close` now derive `lease_generation` client-side from structured JSON lease files while rejecting malformed JSON, unknown versions, `issue_id` mismatches, or `--lease-generation` mismatches locally before RPC. Legacy plaintext token files remain supported with explicit `--lease-generation`, and Spec 015 server CAS is unchanged.
+
+### Changed
+
+- **All missing required flags reported at once (`afc-212`).** CLI validation now lists every missing required flag in a single deterministic error before any RPC.
+- **Protocol pipeline warning (`afc-212`).** Documented the `cmd | grep && rm` pitfall without `pipefail` in both copies of `agent-protocol-v1.md`.
+
+### Upgrading from v0.5.2
+
+No SQLite schema migration is required. Run `dibs update --restart` to
+install matching `dibs`, `dibsd`, and `dibs-mcp` binaries, then verify
+version parity with `dibs doctor`.
+
 ## v0.5.2 — 2026-12-20
 
 ### Added
