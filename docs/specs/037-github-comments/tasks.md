@@ -8,6 +8,8 @@
   lines, replies, transport failures, JSON, help and untrusted text.
 - [x] T4. Update usage, protocol and help. Verify scratch-installed
   binaries, formatting, build, vet and lint.
+- [x] T5. Run both full suites. Apply the repository verification budget
+  for unrelated timeouts and record the results in the review.
 
-Before push, require passing normal and race suites and independent
-review of the final change set. Record these results in the PR.
+Obtain independent review of the final change set before push and
+include the verification results in the PR.

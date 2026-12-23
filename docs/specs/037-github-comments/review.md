@@ -40,3 +40,14 @@ bodies. Tests reproduced the difference with CRLF, escape and bidi
 characters. Storage now preserves the original body. Only CLI text
 views filter terminal controls. The MCP test checks the original bytes
 in structured output for both import and review reads.
+
+## Full suites
+
+`go test ./...` passed. In both `go test -race ./...` runs every
+changed package passed, but the full command exited 1. The unchanged
+`internal/store/sqlite` package exceeded Go's ten-minute deadline.
+The first run timed out during the coordination matrix, the second
+during parallel tests including `TestGetRepo` and `TestReleaseLease`.
+Neither run reported a data race. The SQLite test dependency list
+excludes the changed packages. Follow-up afc-214 tracks the timeout
+under the repository verification budget.
