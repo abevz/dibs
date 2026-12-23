@@ -32,3 +32,11 @@ permalinks for marker detection. It needs more fields for review context.
 - Formatting, build, vet and repository lint passed. The PR records the
   full-suite results and independent review for the delivery revision.
   No schema change, service switch or new GitHub write is part of 037.
+
+## Review correction
+
+The first review found that display filtering changed stored comment
+bodies. Tests reproduced the difference with CRLF, escape and bidi
+characters. Storage now preserves the original body. Only CLI text
+views filter terminal controls. The MCP test checks the original bytes
+in structured output for both import and review reads.

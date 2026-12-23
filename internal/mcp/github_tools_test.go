@@ -263,13 +263,15 @@ func TestMCPClosePublishFailureAndSecretCode(t *testing.T) {
 }
 
 func TestMCPGitHubComments(t *testing.T) {
+	const rawComment = untrustedMCPFixture + "\r\nsecond\x1b\u202e"
+
 	c := startMCPTestDaemon(t)
 	if _, err := c.CreateProject(t.Context(), "app", "Demo", ""); err != nil {
 		t.Fatal(err)
 	}
 	gh := &fakeGitHub{
 		issue:    github.Issue{Title: "task", Body: "body", HTMLURL: "https://github.com/o/r/issues/7", CommentsURL: "https://api.github.com/repos/moved/r/issues/7/comments"},
-		comments: []github.Comment{{Body: untrustedMCPFixture, User: github.CommentUser{Login: "alice"}}},
+		comments: []github.Comment{{Body: rawComment, User: github.CommentUser{Login: "alice"}}},
 	}
 	s := NewServerWithGitHub(c, gh, "tester", "test")
 	args := map[string]any{"source": "o/r#7", "project": "app", "with_comments": true}
@@ -294,14 +296,14 @@ func TestMCPGitHubComments(t *testing.T) {
 	imported := mcpWireCall(t, s, "import_issue", args)
 	checkMCPDataBlock(t, imported)
 	data := githubContent(t, imported)
-	if data["imported"] != true || gh.commentsURL != gh.issue.CommentsURL || !strings.Contains(data["issue"].(map[string]any)["description"].(string), untrustedMCPFixture) {
+	if data["imported"] != true || gh.commentsURL != gh.issue.CommentsURL || !strings.Contains(data["issue"].(map[string]any)["description"].(string), rawComment) {
 		t.Fatalf("import: %v", data)
 	}
 	gh.comments[0].Path = "code.go"
 	reviews := mcpWireCall(t, s, "list_pr_comments", map[string]any{"source": "https://github.com/o/r/pull/12"})
 	checkMCPDataBlock(t, reviews)
 	comments := githubContent(t, reviews)["comments"].([]any)
-	if gh.commentsURL != "https://api.github.com/repos/o/r/pulls/12/comments" || gh.createCalls != 0 || len(comments) != 1 || comments[0].(map[string]any)["body"] != untrustedMCPFixture || comments[0].(map[string]any)["path"] != "code.go" {
+	if gh.commentsURL != "https://api.github.com/repos/o/r/pulls/12/comments" || gh.createCalls != 0 || len(comments) != 1 || comments[0].(map[string]any)["body"] != rawComment || comments[0].(map[string]any)["path"] != "code.go" {
 		t.Fatalf("PR: %v", reviews)
 	}
 }

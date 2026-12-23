@@ -547,7 +547,11 @@ func printIssueFull(i core.Issue, l *core.IssueLease, events []core.Event, notes
 		fmt.Printf("External Key:  %s\n", i.ExternalKey)
 	}
 	if i.Description != "" {
-		fmt.Fprintf(&body, "Description:   %s\n", i.Description)
+		description := i.Description
+		if strings.HasPrefix(i.ExternalKey, "github:") {
+			description = githubDisplayText(description)
+		}
+		fmt.Fprintf(&body, "Description:   %s\n", description)
 	}
 	if i.AcceptanceCriteria != "" {
 		fmt.Fprintf(&body, "Acceptance:    %s\n", i.AcceptanceCriteria)

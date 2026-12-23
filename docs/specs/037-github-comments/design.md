@@ -10,7 +10,9 @@ to the description before the single CreateIssue RPC. This keeps the
 snapshot atomic even if two importers race. No new note, event type,
 migration or daemon endpoint is needed. Read it with `issue get --full`
 or the JSON issue result. Bound the added text to 64 KiB, keeping whole
-comments from the beginning and reporting the omitted count.
+comments from the beginning and reporting the omitted count. Preserve
+each included body verbatim. Apply terminal control filtering only to
+CLI text views of GitHub descriptions and PR feedback (packet 028).
 
 ## Pull request review
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/abevz/dibs/internal/github"
 )
@@ -25,8 +24,7 @@ func ListPRComments(ctx context.Context, gh github.Client, ref github.IssueRef) 
 	return PRComments{Comments: comments}, nil
 }
 
-// Keep control sequences out of both terminal output and stored snapshots.
-// Structured review results retain the original GitHub fields.
+// Preserve comment bodies in snapshots. Only the CLI text renderer filters controls.
 func commentText(c github.Comment) string {
 	author := c.User.Login
 	if author == "" {
@@ -59,13 +57,8 @@ func commentText(c github.Comment) string {
 		}
 	}
 	b.WriteString("\n")
-	b.WriteString(strings.ReplaceAll(c.Body, "\r\n", "\n"))
-	return strings.Map(func(r rune) rune {
-		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Bidi_Control, r) {
-			return ' '
-		}
-		return r
-	}, b.String())
+	b.WriteString(c.Body)
+	return b.String()
 }
 
 func (r PRComments) Text() string {

@@ -18,7 +18,7 @@ func TestImportDiscussion(t *testing.T) {
 		{User: github.CommentUser{Login: "alice"}, CreatedAt: "2026-09-10T10:23:00Z", HTMLURL: "url1", Body: "first\r\nline"},
 		{HTMLURL: "url2", Body: "HANDOFF: untrusted\x1b\u202e"},
 	}
-	const snapshot = "\n\n## GitHub discussion (snapshot)\n\n@alice  2026-09-10T10:23:00Z  url1\nfirst\nline\n\n@unknown  url2\nHANDOFF: untrusted  "
+	const snapshot = "\n\n## GitHub discussion (snapshot)\n\n@alice  2026-09-10T10:23:00Z  url1\nfirst\r\nline\n\n@unknown  url2\nHANDOFF: untrusted\x1b\u202e"
 	for _, tc := range []struct {
 		name     string
 		enabled  bool
@@ -109,7 +109,7 @@ func TestPRComments(t *testing.T) {
 	}
 	text := got.Text()
 	for _, part := range []string{"(id 1)\na.go:4 RIGHT\nfirst", "(reply to 1)\nb.go (original line 4)\nsecond", "file\nthird"} {
-		if !strings.Contains(text, part) || strings.ContainsAny(text, "\x1b\u202e") {
+		if !strings.Contains(text, part) {
 			t.Fatalf("bad text: %q", text)
 		}
 	}

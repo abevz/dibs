@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/ghsync"
 	"github.com/abevz/dibs/internal/github"
 )
@@ -79,5 +80,13 @@ func TestPRCommentsCLI(t *testing.T) {
 	gh.listErr = &github.Error{Code: "not_found"}
 	if err := runPRComments(t.Context(), gh, args[2]); !errors.Is(err, gh.listErr) {
 		t.Fatalf("failure: %v", err)
+	}
+}
+
+func TestGitHubSnapshotFullText(t *testing.T) {
+	issue := core.Issue{ExternalKey: "github:o/r#7", Description: "body\r\n\n## GitHub discussion (snapshot)\n\n@dev\nfirst\x1b[2J\u202e\r\nsecond"}
+	text := captureCLIStream(t, &os.Stdout, func() { printIssueFull(issue, nil, nil, nil, nil) })
+	if strings.ContainsAny(text, "\r\x1b\u202e") || !strings.Contains(text, "first") || !strings.Contains(text, "\nsecond") || !strings.Contains(text, "<dibs_untrusted_data id=") {
+		t.Fatalf("unsafe description: %q", text)
 	}
 }
