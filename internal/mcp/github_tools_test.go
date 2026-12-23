@@ -11,6 +11,7 @@ import (
 )
 
 type fakeGitHub struct {
+	listErr     error
 	issue       github.Issue
 	getErr      error
 	comments    []github.Comment
@@ -23,7 +24,7 @@ func (f *fakeGitHub) GetIssue(context.Context, github.IssueRef) (github.Issue, e
 }
 func (f *fakeGitHub) ListComments(_ context.Context, commentsURL string) ([]github.Comment, error) {
 	f.commentsURL = commentsURL
-	return append([]github.Comment(nil), f.comments...), nil
+	return append([]github.Comment(nil), f.comments...), f.listErr
 }
 func (f *fakeGitHub) CreateComment(_ context.Context, commentsURL, body string) (github.Comment, error) {
 	f.commentsURL = commentsURL
@@ -258,5 +259,49 @@ func TestMCPClosePublishFailureAndSecretCode(t *testing.T) {
 	bad := mcpWireCall(t, s, "publish_issue", map[string]any{"issue_id": secretID})
 	if bad["isError"] != true || bad["structuredContent"].(map[string]any)["error"].(map[string]any)["code"] != "secret_in_text" {
 		t.Fatalf("secret publish error = %v", bad)
+	}
+}
+
+func TestMCPGitHubComments(t *testing.T) {
+	c := startMCPTestDaemon(t)
+	if _, err := c.CreateProject(t.Context(), "app", "Demo", ""); err != nil {
+		t.Fatal(err)
+	}
+	gh := &fakeGitHub{
+		issue:    github.Issue{Title: "task", Body: "body", HTMLURL: "https://github.com/o/r/issues/7", CommentsURL: "https://api.github.com/repos/moved/r/issues/7/comments"},
+		comments: []github.Comment{{Body: untrustedMCPFixture, User: github.CommentUser{Login: "alice"}}},
+	}
+	s := NewServerWithGitHub(c, gh, "tester", "test")
+	args := map[string]any{"source": "o/r#7", "project": "app", "with_comments": true}
+	gh.listErr = &github.Error{Code: "rate_limited", Remedy: "try later"}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		code string
+	}{
+		{"list_pr_comments", map[string]any{}, "validation_failed"},
+		{"list_pr_comments", map[string]any{"source": 42}, "validation_failed"},
+		{"list_pr_comments", map[string]any{"source": "https://github.com/o/r/issues/1"}, "validation_failed"},
+		{"import_issue", args, "rate_limited"},
+		{"list_pr_comments", map[string]any{"source": "o/r#7"}, "rate_limited"},
+	} {
+		result := mcpWireCall(t, s, tc.name, tc.args)
+		if result["isError"] != true || result["structuredContent"].(map[string]any)["code"] != tc.code || (tc.code == "validation_failed" && gh.commentsURL != "") {
+			t.Fatalf("%s %v: %v", tc.name, tc.args, result)
+		}
+	}
+	gh.listErr = nil
+	imported := mcpWireCall(t, s, "import_issue", args)
+	checkMCPDataBlock(t, imported)
+	data := githubContent(t, imported)
+	if data["imported"] != true || gh.commentsURL != gh.issue.CommentsURL || !strings.Contains(data["issue"].(map[string]any)["description"].(string), untrustedMCPFixture) {
+		t.Fatalf("import: %v", data)
+	}
+	gh.comments[0].Path = "code.go"
+	reviews := mcpWireCall(t, s, "list_pr_comments", map[string]any{"source": "https://github.com/o/r/pull/12"})
+	checkMCPDataBlock(t, reviews)
+	comments := githubContent(t, reviews)["comments"].([]any)
+	if gh.commentsURL != "https://api.github.com/repos/o/r/pulls/12/comments" || gh.createCalls != 0 || len(comments) != 1 || comments[0].(map[string]any)["body"] != untrustedMCPFixture || comments[0].(map[string]any)["path"] != "code.go" {
+		t.Fatalf("PR: %v", reviews)
 	}
 }

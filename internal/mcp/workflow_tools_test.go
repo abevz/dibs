@@ -207,8 +207,12 @@ func TestMCPWorkflowSchemasAndAuthorities(t *testing.T) {
 			return schemas
 		}
 		schemas := list()
+		if field, ok := schemas["import_issue"]["properties"].(map[string]any)["with_comments"].(map[string]any); !ok || field["type"] != "boolean" {
+			t.Fatalf("import schema: %v", schemas["import_issue"])
+		}
 		want := map[string][]string{
 			"add_dependency": {"issue_id", "depends_on"}, "remove_dependency": {"issue_id", "depends_on"},
+			"list_pr_comments":    {"source"},
 			"list_artifact_roots": nil, "list_artifacts": nil, "create_artifact": {"repo", "kind", "relative_path"},
 			"list_issue_links": {"issue_id"}, "link_artifact": {"issue_id", "artifact"}, "unlink_artifact": {"issue_id", "artifact"},
 		}

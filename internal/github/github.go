@@ -1,5 +1,5 @@
-// Package github contains the CLI-only GitHub boundary used by issue import
-// and result publication. The coordinator daemon does not call GitHub.
+// Package github contains the GitHub boundary for CLI and MCP clients.
+// The coordinator daemon does not call GitHub.
 package github
 
 import (
@@ -25,25 +25,33 @@ type IssueRef struct {
 var shortRef = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)#([1-9][0-9]*)$`)
 
 func ParseIssueRef(raw string) (IssueRef, error) {
+	return parseRef(raw, "issues", "issue")
+}
+
+func ParsePullRef(raw string) (IssueRef, error) {
+	return parseRef(raw, "pull", "pull request")
+}
+
+func parseRef(raw, segment, kind string) (IssueRef, error) {
 	if strings.HasPrefix(strings.ToLower(raw), "https://") {
 		u, err := url.Parse(raw)
-		if err != nil || !strings.EqualFold(u.Hostname(), "github.com") || u.User != nil || u.Port() != "" {
-			return IssueRef{}, fmt.Errorf("invalid GitHub issue URL: %q", raw)
+		if err != nil || u.User != nil || !strings.EqualFold(u.Host, "github.com") {
+			return IssueRef{}, fmt.Errorf("invalid GitHub %s URL: %q", kind, raw)
 		}
 		path := strings.TrimSuffix(u.EscapedPath(), "/")
 		parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
-		if len(parts) != 4 || parts[2] != "issues" {
-			return IssueRef{}, fmt.Errorf("expected a GitHub issue URL, not a pull request: %q", raw)
+		if len(parts) != 4 || parts[2] != segment {
+			return IssueRef{}, fmt.Errorf("expected a GitHub %s URL: %q", kind, raw)
 		}
 		raw = parts[0] + "/" + parts[1] + "#" + parts[3]
 	}
 	m := shortRef.FindStringSubmatch(raw)
-	if m == nil {
-		return IssueRef{}, fmt.Errorf("invalid GitHub issue reference %q; use https://github.com/owner/repo/issues/N or owner/repo#N", raw)
+	if m == nil || m[2] == "." || m[2] == ".." {
+		return IssueRef{}, fmt.Errorf("invalid GitHub %s reference %q; use https://github.com/owner/repo/%s/N or owner/repo#N", kind, raw, segment)
 	}
 	n, err := strconv.ParseInt(m[3], 10, 64)
 	if err != nil || n < 1 {
-		return IssueRef{}, fmt.Errorf("invalid GitHub issue number in %q", raw)
+		return IssueRef{}, fmt.Errorf("invalid GitHub %s number in %q", kind, raw)
 	}
 	return IssueRef{Owner: m[1], Repo: m[2], Number: n}, nil
 }
@@ -70,9 +78,23 @@ type Issue struct {
 
 func (i Issue) IsPullRequest() bool { return len(i.PullRequest) > 0 && string(i.PullRequest) != "null" }
 
+type CommentUser struct {
+	Login string `json:"login"`
+}
+
 type Comment struct {
-	Body    string `json:"body"`
-	HTMLURL string `json:"html_url"`
+	ID               int64       `json:"id"`
+	User             CommentUser `json:"user"`
+	CreatedAt        string      `json:"created_at"`
+	Path             string      `json:"path,omitempty"`
+	Line             *int        `json:"line,omitempty"`
+	OriginalLine     *int        `json:"original_line,omitempty"`
+	Side             string      `json:"side,omitempty"`
+	InReplyToID      int64       `json:"in_reply_to_id,omitempty"`
+	CommitID         string      `json:"commit_id,omitempty"`
+	OriginalCommitID string      `json:"original_commit_id,omitempty"`
+	Body             string      `json:"body"`
+	HTMLURL          string      `json:"html_url"`
 }
 
 type Client interface {
@@ -164,7 +186,7 @@ func (c CLI) GetIssue(ctx context.Context, ref IssueRef) (Issue, error) {
 	return issue, nil
 }
 
-// commentsEndpoint only accepts the GitHub API URL returned by GetIssue.
+// commentsEndpoint accepts GitHub API URLs for issue and review comments.
 // In particular, no arbitrary host or URL credentials reach gh api.
 func commentsEndpoint(raw string) (string, error) {
 	u, err := url.Parse(raw)

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `dibs issue import --with-comments` includes a discussion snapshot on
+  first import. `dibs pr comments` reads inline GitHub review comments
+  and replies. Both are available through MCP (afc-173).
+
 ## v0.5.3 — 2026-12-21
 
 ### Added

@@ -69,6 +69,8 @@ var commandDescriptions = map[string]string{
 	"issue claim":             "Acquire a lease to work on an issue. Operators can use --operator-override with --reason.",
 	"issue close":             "Close a leased issue as done or cancelled.",
 	"issue create":            "Create an issue.",
+	"pr":                      "Read GitHub pull request feedback.",
+	"pr comments":             "List inline GitHub review comments and replies (gh >= 2.48.0).",
 	"issue import":            "Import one GitHub issue into the current project.",
 	"issue publish":           "Publish a closed issue's result, closing note, and branch publicly to GitHub (gh >= 2.48.0).",
 	"issue create-form":       "Create an issue with an interactive form.",

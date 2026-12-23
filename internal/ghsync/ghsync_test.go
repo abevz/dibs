@@ -41,6 +41,7 @@ func (f *testCoordinator) ListNotes(context.Context, string) ([]core.Note, error
 }
 
 type testGitHub struct {
+	listErr                          error
 	source                           github.Issue
 	comments                         []github.Comment
 	getCalls, listCalls, createCalls int
@@ -55,7 +56,7 @@ func (f *testGitHub) GetIssue(context.Context, github.IssueRef) (github.Issue, e
 func (f *testGitHub) ListComments(_ context.Context, url string) ([]github.Comment, error) {
 	f.listCalls++
 	f.url = url
-	return f.comments, nil
+	return f.comments, f.listErr
 }
 func (f *testGitHub) CreateComment(_ context.Context, url, body string) (github.Comment, error) {
 	f.createCalls++

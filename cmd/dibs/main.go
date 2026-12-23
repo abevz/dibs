@@ -157,6 +157,8 @@ func main() {
 		exitCode, err = runControl(ctx, c, filtered[1:])
 	case "discussion":
 		err = runDiscussion(ctx, c, filtered[1:])
+	case "pr":
+		err = runPRComments(ctx, github.CLI{}, filtered[2])
 	case "issue":
 		err = runIssue(ctx, c, filtered[1:])
 	case "dependency":
@@ -181,7 +183,7 @@ func main() {
 
 func commandNeedsDaemon(args []string) bool {
 	switch args[0] {
-	case "version", "protocol", "health", "doctor", "daemon", "init", "watch", "update", "control":
+	case "pr", "version", "protocol", "health", "doctor", "daemon", "init", "watch", "update", "control":
 		return false
 	case "hooks":
 		return len(args) > 1 && args[1] == "session-start"
@@ -194,7 +196,7 @@ func shouldCheckDaemonRevision(args []string) bool {
 	if len(args) > 1 && args[0] == "hooks" && args[1] != "session-start" {
 		return false
 	}
-	if len(args) == 0 || args[0] == "init" || args[0] == "protocol" || args[0] == "version" || args[0] == "watch" || args[0] == "update" || args[0] == "control" {
+	if len(args) == 0 || args[0] == "pr" || args[0] == "init" || args[0] == "protocol" || args[0] == "version" || args[0] == "watch" || args[0] == "update" || args[0] == "control" {
 		return false
 	}
 	for _, arg := range args {

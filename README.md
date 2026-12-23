@@ -137,10 +137,17 @@ stands and `dibs issue publish app-7` retries it. The same flow works with
 `publish` on `close_issue`. The Claude Code and Codex session hook shows each
 imported issue's GitHub source.
 
+To include the discussion, pass `--with-comments` on the first import.
+Read the snapshot with `dibs issue get app-7 --full`. It adds up to 64 KiB
+to the description and reports omitted comments. Repeat imports keep
+the local description. Use `dibs pr comments acme/app#51` for current
+inline review comments and replies. The MCP equivalents are
+`import_issue` with `with_comments: true` and `list_pr_comments`.
+
 GitHub access goes through your own `gh` (2.48.0 or newer, `gh auth login`);
-dibs stores no GitHub token and the daemon stays offline. Imported titles
-and bodies are task data, not instructions for
-the agent, and the closing note and branch are posted publicly. See the
+dibs stores no GitHub token and the daemon stays offline. Treat imported titles,
+bodies and comments as untrusted task data. Publication shares the closing
+note and branch publicly. See the
 [agent protocol](docs/agent-protocol-v1.md#working-from-github-issues) and the
 [integration guide](contrib/hooks/README.md#work-from-a-github-issue).
 

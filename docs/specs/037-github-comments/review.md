@@ -10,4 +10,25 @@ share `ghsync.Import`. The current paginated reader returns bodies and
 permalinks for marker detection. It needs more fields for review context.
 `issue get --full` already displays the stored description.
 
-Implementation and verification pending.
+## Implementation and verification
+
+- R1–R2. The CLI and MCP share one opt-in snapshot before issue creation.
+  Focused tests cover defaults, repeat imports, source rejection, canonical
+  URLs, empty and oversized discussions, control characters, unchanged
+  acceptance criteria and API errors without partial creation.
+- R3–R4. Both clients read inline PR feedback through the existing
+  paginated GitHub client. Tests cover invalid references, multiple pages,
+  replies, current and original lines, file comments, missing users,
+  malformed JSON, API failures, text delimiters and structured output.
+- Focused coverage reached every statement in the new shared comment
+  functions, PR reference parser and both PR handlers. The 64 KiB limit
+  applies to stored discussion text. The GitHub client still buffers all
+  fetched pages before rendering.
+- Scratch installations of all three binaries passed read-only GitHub
+  checks using an isolated HOME, database and socket. Verified CLI and
+  MCP imports, repeat import, full details and empty PR results against
+  the sandbox. On a PR with two inline comments both clients returned
+  identical arrays without a running scratch daemon.
+- Formatting, build, vet and repository lint passed. The PR records the
+  full-suite results and independent review for the delivery revision.
+  No schema change, service switch or new GitHub write is part of 037.
