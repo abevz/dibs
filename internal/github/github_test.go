@@ -144,3 +144,54 @@ func TestShortStderr(t *testing.T) {
 		t.Fatalf("long stderr not truncated at rune boundary: %q", got)
 	}
 }
+
+func TestParsePullRef(t *testing.T) {
+	for _, source := range []string{"Org/Repo#7", "https://github.com/Org/Repo/pull/7", "https://GITHUB.COM/Org/Repo/pull/7/?x=1#discussion_r42"} {
+		if got, err := ParsePullRef(source); err != nil || got != (IssueRef{"Org", "Repo", 7}) {
+			t.Errorf("parse %q = %+v, %v", source, got, err)
+		}
+	}
+	for _, source := range []string{"", "Org/Repo#0", "o/..#7", "o/.#7", "o/r#9223372036854775808", "--help", "http://github.com/o/r/pull/7", "https://other.example/o/r/pull/7", "https://github.com:443/o/r/pull/7", "https://u@github.com/o/r/pull/7", "https://github.com/o/r/issues/7", "https://github.com/o/r/pull/7/files", "https://github.com/o/r/pull%2F7"} {
+		if _, err := ParsePullRef(source); err == nil {
+			t.Errorf("accepted %q", source)
+		}
+	}
+}
+
+func TestReviewCommentPages(t *testing.T) {
+	dir := t.TempDir()
+	const script = `#!/bin/sh
+case "$*" in
+ 'api repos/o/r/pulls/7/comments --paginate --slurp')
+ printf '%s' '[[{"id":12,"user":{"login":"dev"},"created_at":"2026-09-10T10:23:00Z","path":"a.go","line":3,"side":"RIGHT","commit_id":"abc","body":"first","html_url":"url"}],[{"id":13,"user":null,"line":null,"original_line":7,"original_commit_id":"old","in_reply_to_id":12,"body":"second"}]]' ;;
+ 'api repos/o/r/pulls/8/comments --paginate --slurp') echo invalid ;;
+ *) echo 'gh: API rate limit exceeded' >&2; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	list := func(n string) ([]Comment, error) {
+		return (CLI{}).ListComments(t.Context(), "https://api.github.com/repos/o/r/pulls/"+n+"/comments")
+	}
+	got, err := list("7")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	a, b := got[0], got[1]
+	if a.ID != 12 || a.User.Login != "dev" || a.Path != "a.go" || a.CreatedAt != "2026-09-10T10:23:00Z" || a.Body != "first" || a.HTMLURL != "url" || a.Line == nil || *a.Line != 3 || a.Side != "RIGHT" || a.CommitID != "abc" ||
+		b.ID != 13 || b.User.Login != "" || b.Line != nil || b.OriginalLine == nil || *b.OriginalLine != 7 || b.OriginalCommitID != "old" || b.InReplyToID != 12 || b.Body != "second" {
+		t.Fatalf("pages: %+v", got)
+	}
+	if _, err := list("8"); err == nil || !strings.Contains(err.Error(), "invalid comments response") {
+		t.Fatalf("bad JSON: %v", err)
+	}
+	var ghErr *Error
+	if _, err := list("9"); !errors.As(err, &ghErr) || ghErr.Code != "rate_limited" {
+		t.Fatalf("rate limit: %v", err)
+	}
+	if _, err := (CLI{}).ListComments(t.Context(), "https://evil.example/repos/o/r/pulls/7/comments"); err == nil || !strings.Contains(err.Error(), "invalid comments_url") {
+		t.Fatalf("host: %v", err)
+	}
+}

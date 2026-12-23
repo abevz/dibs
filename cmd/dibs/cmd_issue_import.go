@@ -17,13 +17,13 @@ import (
 	"github.com/abevz/dibs/internal/github"
 )
 
-const issueImportUsage = "Usage: dibs issue import <url|owner/repo#n> [--project <key>] [--repo <name>] [--scope-kind project|repository] [--type <type>] [--priority <n>] [--acceptance <text>] [--tag <namespace/value>]... [--allow-closed]"
+const issueImportUsage = "Usage: dibs issue import <url|owner/repo#n> [--project <key>] [--repo <name>] [--scope-kind project|repository] [--type <type>] [--priority <n>] [--acceptance <text>] [--tag <namespace/value>]... [--allow-closed] [--with-comments]"
 
 type importOptions struct {
 	Project, Repo, ScopeKind, IssueType, Acceptance string
 	Priority                                        int
 	Tags                                            []string
-	AllowClosed                                     bool
+	AllowClosed, WithComments                       bool
 }
 
 type importResult = ghsync.ImportResult
@@ -62,6 +62,10 @@ func parseImportArgs(args []string) (github.IssueRef, importOptions, error) {
 	}
 	var opts importOptions
 	for i := 1; i < len(args); i++ {
+		if args[i] == "--with-comments" {
+			opts.WithComments = true
+			continue
+		}
 		if args[i] == "--allow-closed" {
 			opts.AllowClosed = true
 			continue
@@ -187,7 +191,7 @@ func importIssue(ctx context.Context, c *client.Client, gh github.Client, args [
 		Source: ref, ProjectID: project.ID, ProjectKey: project.Key,
 		Repo: repoName, ScopeKind: scope, IssueType: opts.IssueType,
 		AcceptanceCriteria: opts.Acceptance, Priority: opts.Priority,
-		Tags: opts.Tags, AllowClosed: opts.AllowClosed,
+		Tags: opts.Tags, AllowClosed: opts.AllowClosed, WithComments: opts.WithComments,
 		ResolveActor: func() (string, error) { return resolveActor("") },
 	})
 	return result, ref, err

@@ -34,6 +34,7 @@ var flagHelpText = map[string]flagHelp{
 	"--acceptance":        {"text", "Conditions that must be met to finish the issue."},
 	"--actor":             {"name", "Identity recorded as the acting agent or user."},
 	"--allow-duplicate":   {"", "Allow another issue with the same external key."},
+	"--with-comments":     {"", "Include a GitHub discussion snapshot on first import (up to 64 KiB)."},
 	"--allow-closed":      {"", "Allow importing a closed GitHub issue."},
 	"--issue":             {"issue-id", "Issue owning the evidence."},
 	"--file":              {"path", "Local regular evidence source copied to durable state."},

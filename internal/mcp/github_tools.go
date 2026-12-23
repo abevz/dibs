@@ -52,6 +52,7 @@ func (s *Server) importIssue(ctx context.Context, raw json.RawMessage) (any, err
 		AcceptanceCriteria string   `json:"acceptance_criteria"`
 		Tags               []string `json:"tags"`
 		AllowClosed        bool     `json:"allow_closed"`
+		WithComments       bool     `json:"with_comments"`
 		Actor              string   `json:"actor"`
 	}
 	if err := unmarshalArgs(raw, &args); err != nil {
@@ -115,7 +116,7 @@ func (s *Server) importIssue(ctx context.Context, raw json.RawMessage) (any, err
 		Source: ref, ProjectID: project.ID, ProjectKey: project.Key,
 		Repo: repoName, ScopeKind: scope, IssueType: args.IssueType,
 		Priority: args.Priority, AcceptanceCriteria: args.AcceptanceCriteria,
-		Tags: args.Tags, AllowClosed: args.AllowClosed,
+		Tags: args.Tags, AllowClosed: args.AllowClosed, WithComments: args.WithComments,
 		ResolveActor: func() (string, error) { return s.resolveActor(args.Actor, "") },
 	})
 	if err != nil {
@@ -157,4 +158,22 @@ func (s *Server) publishIssue(ctx context.Context, raw json.RawMessage) (any, er
 		Issue string `json:"issue"`
 		ghsync.PublishResult
 	}{shortID, result}, nil
+}
+
+func (s *Server) listPRComments(ctx context.Context, raw json.RawMessage) (any, error) {
+	var args struct {
+		Source string `json:"source"`
+	}
+	if err := unmarshalArgs(raw, &args); err != nil {
+		return nil, githubValidation(err.Error())
+	}
+	ref, err := github.ParsePullRef(args.Source)
+	if err != nil {
+		return nil, githubValidation(err.Error())
+	}
+	result, err := ghsync.ListPRComments(ctx, s.github, ref)
+	if err != nil {
+		return nil, githubToolFailure(err)
+	}
+	return result, nil
 }

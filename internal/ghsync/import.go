@@ -28,7 +28,7 @@ type ImportRequest struct {
 	IssueType, AcceptanceCriteria          string
 	Priority                               int
 	Tags                                   []string
-	AllowClosed                            bool
+	AllowClosed, WithComments              bool
 	Actor                                  string
 	// ResolveActor is called only when a new issue must be created. The CLI
 	// retains its process-tree fallback without changing repeated imports.
@@ -97,6 +97,13 @@ func Import(ctx context.Context, c Coordinator, gh github.Client, req ImportRequ
 		Description:        "Source: " + source.HTMLURL + "\n\n" + source.Body,
 		AcceptanceCriteria: req.AcceptanceCriteria, Actor: actor,
 		OperationID: ImportOperationID(req.ProjectID, key),
+	}
+	if req.WithComments {
+		comments, err := gh.ListComments(ctx, source.CommentsURL)
+		if err != nil {
+			return ImportResult{}, err
+		}
+		create.Description += discussionSnapshot(comments)
 	}
 	issue, err := c.CreateIssue(ctx, create)
 	if err != nil {

@@ -61,7 +61,8 @@ var commandRoutes = map[string]argRoute{
 	"artifact list":     {"--repo --issue", 0}, "artifact prune": {"--issue --days --apply?", 0}, "artifact cleanup": {"--issue --apply?", 0}, "export jsonl": {"", 0},
 	"stats":             {"--project --repo --since --until --by --top", 0},
 	"issue create":      {"--project --scope-kind --title --type --repo --worktree --external-key --description --acceptance --priority --tag --allow-duplicate? --operation-id --retry-last?", 0},
-	"issue import":      {"--project --repo --scope-kind --type --priority --acceptance --tag --allow-closed?", 1},
+	"pr comments":       {"", 1},
+	"issue import":      {"--project --repo --scope-kind --type --priority --acceptance --tag --allow-closed? --with-comments?", 1},
 	"issue publish":     {"--require-evidence --diff-hash", 1},
 	"issue create-form": {"--allow-duplicate?", 0},
 	"issue get":         {"--full?", 1}, "issue list": {"--project --status --type --repo --worktree --assignee --external-key --tag --limit --offset --columns", 0},
@@ -133,7 +134,7 @@ func validateCommandInputs(args []string, lease *leaseFile) error {
 	}
 	path := []string{args[0]}
 	switch args[0] {
-	case "project", "repo", "worktree", "artifact-root", "artifact", "export", "daemon", "hooks", "control", "discussion":
+	case "pr", "project", "repo", "worktree", "artifact-root", "artifact", "export", "daemon", "hooks", "control", "discussion":
 		if len(args) < 2 {
 			return argumentError(args[0] + " subcommand is required")
 		}
@@ -207,6 +208,9 @@ func validateCommandInputs(args []string, lease *leaseFile) error {
 		rest = rest[:separator]
 	}
 	if route.pos == 1 && key != "issue get" && (len(rest) == 0 || strings.HasPrefix(rest[0], "-")) {
+		if key == "pr comments" {
+			return argumentError("pr comments requires a GitHub pull request URL or owner/repo#n")
+		}
 		if key == "issue import" {
 			return argumentError("issue import requires a GitHub issue URL or owner/repo#n before flags")
 		}
@@ -281,6 +285,11 @@ func validateCommandInputs(args []string, lease *leaseFile) error {
 	}
 	if key == "artifact list" && seen["--repo"] && seen["--issue"] {
 		return argumentError("choose --repo or --issue")
+	}
+	if key == "pr comments" {
+		if _, err := github.ParsePullRef(rest[0]); err != nil {
+			return argumentError(err.Error())
+		}
 	}
 	if key == "issue import" {
 		if _, err := github.ParseIssueRef(rest[0]); err != nil {

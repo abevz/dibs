@@ -139,12 +139,15 @@ func leafHelp(args []string) (string, bool) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Usage: dibs %s", key)
+	argument, description := "<issue-id>", "Issue ID or short ID (for example, afc-147)."
+	switch key {
+	case "issue import":
+		argument, description = "<url|owner/repo#n>", "GitHub issue URL or shorthand."
+	case "pr comments":
+		argument, description = "<url|owner/repo#n>", "GitHub pull request URL or shorthand."
+	}
 	if route.pos == 1 {
-		if key == "issue import" {
-			b.WriteString(" <url|owner/repo#n>")
-		} else {
-			b.WriteString(" <issue-id>")
-		}
+		fmt.Fprintf(&b, " %s", argument)
 	}
 	for _, raw := range strings.Fields(route.flags) {
 		flag := strings.TrimSuffix(raw, "?")
@@ -168,11 +171,7 @@ func leafHelp(args []string) (string, bool) {
 	fmt.Fprintf(&b, "\n\n%s\n", commandDescriptions[key])
 	var requiredParts []string
 	if route.pos == 1 {
-		if key == "issue import" {
-			requiredParts = append(requiredParts, "<url|owner/repo#n>")
-		} else {
-			requiredParts = append(requiredParts, "<issue-id>")
-		}
+		requiredParts = append(requiredParts, argument)
 	}
 	for _, flag := range strings.Fields(requiredCommandFlags[key]) {
 		if flag != "--lease-token" && required[flag] {
@@ -183,11 +182,7 @@ func leafHelp(args []string) (string, bool) {
 		b.WriteString("\nRequired: " + strings.Join(requiredParts, ", ") + "\n")
 	}
 	if route.pos == 1 {
-		if key == "issue import" {
-			b.WriteString("\nArgument:\n  <url|owner/repo#n>  GitHub issue URL or shorthand.\n")
-		} else {
-			b.WriteString("\nArgument:\n  <issue-id>  Issue ID or short ID (for example, afc-147).\n")
-		}
+		fmt.Fprintf(&b, "\nArgument:\n  %s  %s\n", argument, description)
 	}
 	if route.flags != "" {
 		b.WriteString("\nFlags:\n")
