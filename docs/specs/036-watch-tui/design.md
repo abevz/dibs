@@ -402,6 +402,22 @@ Reconcile the cursor by project ID on accepted snapshots, falling back to
 the nearest remaining row when a project disappears. Compute the viewport
 from the cursor and terminal size on render.
 
+## Stage 2 — Full statistics overlay (afc-211)
+
+Use the existing generation-checked statistics response. Reuse the CLI's
+project ordering (open descending, ready descending, then key), inventory
+share calculation and percentile formatting. Use aggregate fields directly
+for totals. Show sample sizes or an explicit empty sample, sorted
+outcomes, and each rate with its numerator and denominator. Sanitize
+project and outcome labels before measuring, wrapping or styling.
+
+Use a modal row cursor and a viewport sized after Spec 028 framing, title,
+border and key hints. Shorten column headings at compact widths and clip by
+terminal cells. Keep the project key separate from the displayed row.
+On Enter resolve it against the current snapshot and reuse the picker’s
+scope change and search revalidation. Ignore missing rows and stale replies.
+Reset navigation on a new report. Scrolling and resizing reuse that report.
+
 ## Out of scope
 
 Stage 1 excludes all mutations (claim, release, handoff, close, create, update,

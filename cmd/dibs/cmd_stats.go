@@ -13,6 +13,7 @@ import (
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/report"
+	"github.com/abevz/dibs/internal/statsfmt"
 )
 
 const statsUsage = `Usage: dibs stats [filters]
@@ -120,9 +121,9 @@ func writeStats(w io.Writer, stats report.Report) {
 	}
 
 	fmt.Fprintf(w, "\nFlow\n  %d created, %d closed, %d cancelled, %d reopened\n", stats.Flow.Created, stats.Flow.Closed, stats.Flow.Cancelled, stats.Flow.Reopened)
-	writePercentiles(w, "  Lead time", stats.Flow.LeadTime)
+	fmt.Fprintln(w, "  Lead time:", statsfmt.Percentiles(stats.Flow.LeadTime))
 	fmt.Fprintln(w, "\nAttempts")
-	writePercentiles(w, "  Duration", stats.Attempts.Duration)
+	fmt.Fprintln(w, "  Duration:", statsfmt.Percentiles(stats.Attempts.Duration))
 	fmt.Fprintf(w, "  %d claims, %d completed, %d/%d multi-attempt issues (%.1f%%)\n",
 		stats.Attempts.Claims,
 		stats.Attempts.Completed,
@@ -159,55 +160,17 @@ func writeProjectStats(w io.Writer, projects map[string]report.ProjectStats, tot
 	if len(projects) == 0 {
 		return
 	}
-	keys := make([]string, 0, len(projects))
-	for key := range projects {
-		keys = append(keys, key)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		a, b := projects[keys[i]], projects[keys[j]]
-		if a.Open != b.Open {
-			return a.Open > b.Open
-		}
-		if a.Ready != b.Ready {
-			return a.Ready > b.Ready
-		}
-		return keys[i] < keys[j]
-	})
+	keys := statsfmt.ProjectKeys(projects)
 	table := tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
 	fmt.Fprintln(table, "  PROJECT\tTOTAL\tOPEN\tREADY\tIN PROGRESS\tBLOCKED\tDONE\tCANCEL\tDEFER\t7D CREATE/CLOSE\tSHARE")
 	for _, key := range keys {
 		row := projects[key]
-		share := 0.0
-		if total > 0 {
-			share = float64(row.Total) / float64(total) * 100
-		}
+		share := statsfmt.Share(row.Total, total)
 		fmt.Fprintf(table, "  %s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d/%d\t%.1f%%\n",
 			key, row.Total, row.Open, row.Ready, row.InProgress, row.Blocked, row.Done, row.Cancelled, row.Deferred,
 			row.Created7d, row.Closed7d, share)
 	}
 	_ = table.Flush()
-}
-
-func writePercentiles(w io.Writer, label string, values report.Percentiles) {
-	if values.SampleSize == 0 {
-		fmt.Fprintf(w, "%s: no samples\n", label)
-		return
-	}
-	fmt.Fprintf(w, "%s: n=%d p50=%s p75=%s p90=%s\n", label, values.SampleSize,
-		humanDuration(values.P50Seconds), humanDuration(values.P75Seconds), humanDuration(values.P90Seconds))
-}
-
-func humanDuration(seconds float64) string {
-	switch {
-	case seconds < 60:
-		return fmt.Sprintf("%.0fs", seconds)
-	case seconds < 3600:
-		return fmt.Sprintf("%.0fm", seconds/60)
-	case seconds < 86400:
-		return fmt.Sprintf("%.1fh", seconds/3600)
-	default:
-		return fmt.Sprintf("%.1fd", seconds/86400)
-	}
 }
 
 func writeActorStats(w io.Writer, actors map[string]report.ActorStats) {
@@ -231,7 +194,7 @@ func writeActorStats(w io.Writer, actors map[string]report.ActorStats) {
 		r := actors[a]
 		median := "no samples"
 		if r.Duration.SampleSize > 0 {
-			median = humanDuration(r.Duration.P50Seconds)
+			median = statsfmt.Duration(r.Duration.P50Seconds)
 		}
 		fmt.Fprintf(t, "  %s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.1f%%\t%s\n", a, r.Claims, r.Outcomes["done"], r.Outcomes["cancelled"], r.Outcomes["released"], r.Outcomes["handoff"], r.Outcomes["expired"], r.Outcomes["operator_released"], r.CloseRate.Ratio*100, median)
 	}
@@ -250,7 +213,7 @@ func writeIssueCosts(w io.Writer, rows []report.IssueCost) {
 		if r.ClaimWithoutProgress {
 			flag = "claim without progress"
 		}
-		fmt.Fprintf(t, "  %s\t%d\t%s\t%d\t%d\t%d\t%d\t%d\t%s\t%d %s\t%d\n", r.ShortID, r.Claims, humanDuration(r.AttemptSeconds), r.Released, r.Handoffs, r.Expired, r.OperatorReleased, r.Notes, humanDuration(r.LeadTimeSeconds), r.NoProgressReleases, flag, r.UnclassifiedReleases)
+		fmt.Fprintf(t, "  %s\t%d\t%s\t%d\t%d\t%d\t%d\t%d\t%s\t%d %s\t%d\n", r.ShortID, r.Claims, statsfmt.Duration(r.AttemptSeconds), r.Released, r.Handoffs, r.Expired, r.OperatorReleased, r.Notes, statsfmt.Duration(r.LeadTimeSeconds), r.NoProgressReleases, flag, r.UnclassifiedReleases)
 	}
 	t.Flush()
 }

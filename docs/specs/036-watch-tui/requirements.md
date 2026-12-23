@@ -109,6 +109,19 @@ activates Discussions and adds its detail views, budget and blindness checks.
 - Preserve the ingress sanitizer, NO_COLOR, read-only snapshot-driven
   operation, one-shot contracts and Spec 028 framing.
 
+## Stage 2 — Full statistics overlay (afc-211)
+
+- **R13. Report parity.** Extend the [project statistics modal](stage-2-project-stats.md)
+  with the default `dibs stats` metrics. Keep current inventory and show all
+  project columns in All projects, including fixed seven-day throughput and
+  share. Show flow and lead time, attempts and duration, multi-attempt rate,
+  outcomes, handoffs, notes, spec links, SCM coverage and legacy ordering.
+  Keep the existing periods, request lifecycle and read-only API.
+- **R14. Navigation.** Support j/k, PgUp/PgDn and g/G with a visible scroll
+  indicator. Enter on a project row applies that scope and closes the modal.
+  Esc or s preserves board selection, scroll, tab and search. Keep R1–R2,
+  NO_COLOR and 80×24 support, allowing compact or truncated table columns.
+
 ## Out of scope
 
 - Mutations of any kind, including claim, release, handoff, close, create,

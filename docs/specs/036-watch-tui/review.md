@@ -121,3 +121,25 @@ suite and documented PTY smoke checks passed.
   events also reproduced on the base commit. The picker smoke used a
   scratch database seeded with one issue event.
 - Publication is via a pull request. Merge requires owner approval.
+
+## Stage 2 — Full statistics overlay (afc-211)
+
+- R13–R14 use the existing read-only report. CLI and watch share project
+  ordering, inventory share and percentile formatting. The table keeps its
+  seven-day counts when the flow period changes. The modal owns its cursor
+  and Enter applies the selected project through the picker’s scope logic.
+- New tests initially failed against the summary view. They now pass for
+  report values, empty samples, compact and wide columns, scrolling across
+  45 projects, resize, jump with search, stale rows and pending reads.
+  Tests cover colored output, NO_COLOR, ANSI and bidi controls, Spec 028
+  framing, dashboard state and the existing one-shot text and JSON contracts.
+- A terminal smoke test with scratch-installed binaries and an isolated
+  HOME, database and socket passed at 80×24 and 120×24. It exercised the
+  report against the same data as `dibs stats`, all three periods, Esc,
+  Enter with a search active, scoped statistics, `s`, `--once` and `--json`.
+- `gofmt -l cmd internal` was clean. `git diff --check`, `go build ./...`,
+  `make vet`, `make lint`, `go test ./...` and `go test -race ./...` passed.
+  Lint reported zero issues using a private temporary directory after the
+  first invocation encountered a busy runner lock.
+- Independent review is tracked on the delivery revision. Merge requires
+  owner approval.

@@ -128,6 +128,9 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := message.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.stats != nil && len(m.stats.rows) != 0 {
+			m.layoutStats()
+		}
 		m.clampScroll()
 		if m.detailVisible() && m.detailRequested != m.currentDetailKey() {
 			cmd = m.requestDetail()

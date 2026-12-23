@@ -91,3 +91,13 @@ Land each PR before proceeding to the next. Requirements refer to
 - [x] **T4.2 (R11–R12)** Record the architect's independent implementation
   review and the formatting, diff check, build, race suite and vet evidence
   in `review.md`.
+
+## Stage 2 — Full statistics overlay (afc-211)
+
+- [x] **T5.1 (R13)** Render all default statistics sections, including the
+  responsive, ordered All projects table and empty data.
+- [x] **T5.2 (R14)** Add scrolling and project selection, preserve the
+  keyboard and request boundaries, and document the controls.
+- [x] **T5.3 (R1–R2, R13–R14)** Verify metric fidelity, navigation, compact
+  and wide layouts, safety and snapshot compatibility. Record the checks
+  and scratch terminal results in `review.md`.

@@ -438,6 +438,14 @@ the last complete view stale if the daemon becomes unavailable. Use
 `dibs watch --project <key> --once` for a text snapshot or add `--json` for a
 machine-readable snapshot. Watch reads the daemon API and does not claim work.
 
+Press `s` in the list or detail view to open statistics for the current
+project scope. Left and Right cycle through 7 days, 30 days and all retained
+history. Inventory stays current. In All projects the table always shows
+the last seven days of creations and closures (`7D +/-` in compact mode).
+Use `j`/`k`, PgUp/PgDn or `g`/`G` to navigate the report. Press Enter on a
+project row to filter the board to that project. Esc or `s` returns to the
+board with the current selection, tab, scroll position and search intact.
+
 On a human terminal the live board, issue details and `watch --once` omit
 the agent notice and tags. Automated terminals retain them by default.
 `DIBS_UNTRUSTED_DELIMITERS=always` or `never` overrides terminal detection.
