@@ -63,14 +63,8 @@ func (m *Model) projectPickerKey(msg tea.KeyMsg) tea.Cmd {
 	case tea.KeyEnter:
 		matches := p.matches(m.data.projects)
 		if len(matches) > 0 {
-			project := matches[p.cursor]
-			changed := m.project != project.ID && (project.ID == "" || !m.matchesProject(project))
-			m.project = project.ID
 			m.picker = nil
-			if changed {
-				return tea.Batch(m.startIssueSearch(true), m.afterFilter())
-			}
-			return m.afterFilter()
+			return m.applyProject(matches[p.cursor])
 		}
 	case tea.KeyDown, tea.KeyCtrlN:
 		p.cursor = clamp(p.cursor+1, len(p.matches(m.data.projects))-1)
@@ -88,6 +82,15 @@ func (m *Model) projectPickerKey(msg tea.KeyMsg) tea.Cmd {
 		p.cursor = 0
 	}
 	return nil
+}
+
+func (m *Model) applyProject(project core.Project) tea.Cmd {
+	changed := m.project != project.ID && (project.ID == "" || !m.matchesProject(project))
+	m.project = project.ID
+	if changed {
+		return tea.Batch(m.startIssueSearch(true), m.afterFilter())
+	}
+	return m.afterFilter()
 }
 
 func (m *Model) projectPickerView(height int) string {

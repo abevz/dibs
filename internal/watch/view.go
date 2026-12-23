@@ -73,21 +73,28 @@ func (m *Model) geometry() boardGeometry {
 	return g
 }
 
+func (m *Model) modalHeight(g boardGeometry) int {
+	if !m.wrap {
+		return m.height
+	}
+	if g.noticeRows == 0 {
+		return 0
+	}
+	return m.height - g.noticeRows - 2
+}
+
 func (m *Model) View() string {
 	g := m.geometry()
 	if m.width <= 0 || m.height <= 0 {
 		return ""
 	}
 	if m.picker != nil || m.stats != nil {
-		rows := m.height
-		if m.wrap {
-			rows -= g.noticeRows + 2
-			if g.noticeRows == 0 || rows < 1 {
-				return ansi.Truncate("Enlarge terminal to show the board.", m.width, "")
-			}
+		rows := m.modalHeight(g)
+		if rows < 1 {
+			return ansi.Truncate("Enlarge terminal to show the board.", m.width, "")
 		}
 		if m.stats != nil {
-			return m.frame(m.projectStatsView(rows))
+			return m.frame(m.projectStatsView())
 		}
 		return m.frame(m.projectPickerView(rows))
 	}
@@ -215,6 +222,7 @@ func (m *Model) helpLines(width int) []string {
 	text := "1–5 slices · p project · s stats · / search · Esc clears search\n" +
 		"Enter open · Esc back · Tab split focus · [ / ] detail tabs\n" +
 		"Detail focus: ←/→ or h/l change tabs\n" +
+		"Stats: ←/→ period · Enter scope to project · Esc/s close\n" +
 		"Deps: Space expand · Enter jump · Backspace back\n" +
 		"j/k or ↑/↓ move or scroll · g/G top or bottom\n" +
 		"PgUp/PgDn or Ctrl+u/Ctrl+d page\n" +
