@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,28 +9,10 @@ import (
 	"testing"
 
 	"github.com/abevz/dibs/internal/core"
-	"github.com/abevz/dibs/migrations"
 )
 
-func issueSearchDB(t *testing.T) *sql.DB {
-	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(t.Context(), "PRAGMA foreign_keys=ON"); err != nil {
-		t.Fatal(err)
-	}
-	if err := Migrate(t.Context(), db, migrations.FS); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
-
 func TestIssueSearchFieldsAndLiteralUnicode(t *testing.T) {
-	st := NewStore(issueSearchDB(t))
+	st := NewStore(newTestDB(t))
 	ctx := t.Context()
 	if _, err := st.CreateProject(ctx, "needle", "Needle", ""); err != nil {
 		t.Fatal(err)
@@ -82,7 +63,7 @@ func TestIssueSearchFieldsAndLiteralUnicode(t *testing.T) {
 }
 
 func TestIssueSearchCandidateWindowsAndPlan(t *testing.T) {
-	db := issueSearchDB(t)
+	db := newTestDB(t)
 	st := NewStore(db)
 	ctx := t.Context()
 	project, err := st.CreateProject(ctx, "demo", "Demo", "")

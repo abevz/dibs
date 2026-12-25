@@ -17,7 +17,7 @@ import (
 
 func discussionFixture(t *testing.T, rounds int, moderator string) (*Store, core.Discussion) {
 	t.Helper()
-	st := NewStore(newMemoryTestDB(t))
+	st := NewStore(newTestDB(t))
 	if _, err := st.CreateProject(t.Context(), "test", "Test", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestDiscussionMigrationPreservesIssueRows(t *testing.T) {
 }
 
 func TestDiscussionMigrationRollsBackOnForeignKeyViolation(t *testing.T) {
-	db := newMemoryTestDB(t)
+	db := newTestDB(t)
 	bad := fstest.MapFS{"9999_invalid_fk.sql": {Data: []byte(`-- dibs:migration:rebuild_with_fk_off
 		INSERT INTO notes VALUES ('orphan','missing','author','body','2026-07-03T19:35:00Z');`)}}
 	if err := Migrate(t.Context(), db, bad); err == nil || !strings.Contains(err.Error(), "foreign_key_check") {

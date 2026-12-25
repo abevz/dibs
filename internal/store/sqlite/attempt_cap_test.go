@@ -13,7 +13,7 @@ import (
 func newAttemptCapIssue(t *testing.T, setting string) (*Store, core.Issue) {
 	t.Helper()
 	t.Setenv("DIBS_MAX_AUTO_ATTEMPTS", setting)
-	s := NewStore(newMemoryTestDB(t))
+	s := NewStore(newTestDB(t))
 	if _, err := s.CreateProject(t.Context(), "demo", "Demo", ""); err != nil {
 		t.Fatal(err)
 	}

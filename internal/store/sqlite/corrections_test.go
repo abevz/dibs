@@ -9,20 +9,11 @@ import (
 	"time"
 
 	"github.com/abevz/dibs/internal/core"
-	"github.com/abevz/dibs/migrations"
 )
 
 func newCorrectionStore(t *testing.T) (*Store, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(ON)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
-	if err := Migrate(t.Context(), db, migrations.FS); err != nil {
-		t.Fatal(err)
-	}
+	db := newTestDB(t)
 	st := NewStore(db)
 	if _, err := st.CreateProject(t.Context(), "test", "Corrections", ""); err != nil {
 		t.Fatal(err)

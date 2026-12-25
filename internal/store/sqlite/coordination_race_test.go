@@ -41,7 +41,11 @@ func TestCoordinationRaceMatrix(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		t.Run(test.name, test.run)
+		t.Run(test.name, func(t *testing.T) {
+			// Each case owns a separate WAL database. Keep its schedules in order.
+			t.Parallel()
+			test.run(t)
+		})
 	}
 }
 
@@ -50,6 +54,7 @@ func TestCoordinationRaceMatrix(t *testing.T) {
 // traceability. Two production-initialized handles must serialize opposite
 // edges so exactly one edge and one audit event commit.
 func TestMultiConnectionDependencyCycleSerialization(t *testing.T) {
+	t.Parallel()
 	harness := newCoordinationRaceHarness(t, 2)
 	for schedule := 0; schedule < coordinationRaceSchedules; schedule++ {
 		a := harness.newIssue(t, fmt.Sprintf("dependency A %d", schedule))

@@ -590,6 +590,19 @@ commands accept token environment/file sources without placing the token in
 argv. CLI, subprocess, and MCP schema contract tests cover these behaviors;
 verification and PR evidence are in `review.md`.
 
+## R-13 verification follow-up / afc-214
+
+Investigate the [afc-173 timeouts](../037-github-comments/review.md#full-suites).
+Profile the SQLite package under `-race`, remove redundant fixture work
+and check isolation with a deterministic regression. Preserve the full
+matrix, including 100 schedules per ordering and independent WAL handles.
+Compare uncached package and repository times, repeat under load and
+document the validation procedure. Production behavior and CI deadlines
+stay unchanged.
+
+**Status.** Implemented and verified locally. See the [measurements and
+validation procedure](review.md#r-13-verification-follow-up--afc-214).
+
 ## START HERE
 
 Start with `afc-103` / AFC-SDD-0151. It establishes the common ownership

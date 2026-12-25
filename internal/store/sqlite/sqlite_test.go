@@ -105,38 +105,97 @@ func TestOpenSerializesConcurrentClaimers(t *testing.T) {
 	}
 }
 
-// newTestDB creates a temp-file-backed SQLite database with the schema applied.
+// Each in-memory database belongs to one physical connection. The race,
+// recovery and upgrade tests that need real files or migrations open their own.
+func openTestMemoryDB() (*sql.DB, error) {
+	dsn := fmt.Sprintf("file::memory:?_pragma=foreign_keys(ON)&_pragma=busy_timeout(%d)", sqliteBusyTimeoutMillis)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+// Keep only the bytes of a freshly migrated database. The modernc driver
+// copies these bytes into private SQLite memory on every Deserialize.
+var testSchema = sync.OnceValues(func() ([]byte, error) {
+	db, err := openTestMemoryDB()
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := Migrate(ctx, db, migrations.FS); err != nil {
+		return nil, err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	var image []byte
+	err = conn.Raw(func(driverConn any) error {
+		var err error
+		image, err = driverConn.(interface{ Serialize() ([]byte, error) }).Serialize()
+		return err
+	})
+	return image, err
+})
+
 func newTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	f, err := os.CreateTemp("", "af-coordinator-test-*.db")
+	image, err := testSchema()
+	if err != nil {
+		t.Fatalf("prepare test schema: %v", err)
+	}
+	db, err := openTestMemoryDB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbPath := f.Name()
-	f.Close()
-	_ = os.Remove(dbPath) // SQLite will keep the file handle open after open
-
-	db, err := sql.Open("sqlite", dbPath)
+	t.Cleanup(func() { _ = db.Close() })
+	conn, err := db.Conn(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close(); os.Remove(dbPath) })
-
-	// Enable foreign keys and set pragmas.
-	for _, p := range []string{
-		"PRAGMA foreign_keys=ON",
-		"PRAGMA busy_timeout=5000",
-	} {
-		if _, err := db.Exec(p); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// Apply schema using real migrations.
-	if err := Migrate(context.Background(), db, migrations.FS); err != nil {
-		t.Fatalf("failed to run migrations: %v", err)
+	defer conn.Close()
+	if err := conn.Raw(func(driverConn any) error {
+		return driverConn.(interface{ Deserialize([]byte) error }).Deserialize(image)
+	}); err != nil {
+		t.Fatalf("restore test schema: %v", err)
 	}
 	return db
+}
+
+func TestNewTestDBRestoresIsolatedSchema(t *testing.T) {
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		db := newTestDB(t)
+		// total_changes is connection-local. Replaying the migrations here
+		// would write at least one ledger row per migration.
+		var applied, writes int
+		if err := db.QueryRow("SELECT count(*), total_changes() FROM _migrations").Scan(&applied, &writes); err != nil {
+			t.Fatal(err)
+		}
+		if applied != len(names) || writes != 0 {
+			t.Errorf("fixture %d: %d migrations, %d local writes, want %d migrations and no local writes", i, applied, writes, len(names))
+		}
+		for query, want := range map[string]int{
+			"PRAGMA foreign_keys": 1,
+			"PRAGMA busy_timeout": sqliteBusyTimeoutMillis,
+		} {
+			var got int
+			if err := db.QueryRow(query).Scan(&got); err != nil || got != want {
+				t.Fatalf("fixture %d: %s = %d, want %d: %v", i, query, got, want, err)
+			}
+		}
+		if _, err := CreateProject(t.Context(), db, "same", "Same", ""); err != nil {
+			t.Fatalf("fixture %d: %v", i, err)
+		}
+	}
 }
 
 func TestMigrateEventSequencePreservesLegacyOrder(t *testing.T) {
