@@ -854,3 +854,66 @@ since a rejected request never committed. Regression tests cover it.
 documented, but no automatic reaper deletes expired rows yet. Endpoint
 adoption beyond claim stays with `afc-112` (create) and `afc-113` (lifecycle
 mutations), and the black-box crash/restart matrix remains `afc-114`.
+
+## R-13 verification follow-up / afc-214
+
+On Linux/amd64, Go 1.27.5, the package exhausted its **wall-clock**
+deadline while tests were making progress. At `bef6f2c`, every ordinary
+fixture replayed all 15 migrations. Under `-race`, `Migrate` accounted
+for 213.28 of 526.24 sampled CPU seconds (40.5% inclusive), falling
+to 20.99 of 245.89 s (8.5%) after the change. The profile showed extensive
+SQLite parsing, pointer checks and race instrumentation. The baseline
+Go mutex delay totaled 1.24 s. Most aggregate blocking time was in
+`testing.T.Parallel` as tests waited to run.
+
+Applying the migration scripts in memory still took 1.5–1.9 s per
+database under load. A separate baseline `strace -f -w -c` run of
+`TestGetRepo`, `TestReleaseLease` and the matrix retry case measured
+2.3 ms across 176 fsync calls on tmpfs. The retry case models a lost
+response by immediately calling close again.
+
+In the paired stress run, the baseline timed out during
+`TestGetIssuePopulatesReverseBlocks` and `TestListIssuesFilterByStatus`.
+These tests had run for only 2 and 3 seconds. Both stacks showed
+`newTestDB → Migrate → applyMigration` executing SQLite statements.
+The active tests differed from [afc-173](../037-github-comments/review.md#full-suites).
+The exact load on those earlier runs is unknown.
+
+In that stress run the matrix finished in 219.60 s before and 169.39 s
+after the fix. We measured from `RUN` to `PASS` because Go excludes
+parallel children from the parent duration. Individual cases can take
+longer while sharing the CPU. The retry case took 20.74 s before and
+28.34 s after the change.
+
+Only ordinary fixtures share a serialized schema image. The regression
+checks that each connection sees the full ledger with zero local writes,
+has foreign keys and the busy timeout enabled and can insert the same
+unique project key independently. Before the fix each connection
+reported 15 writes. The six matrix cases can run in parallel. Each
+keeps 100 schedules per ordering and two production-opened WAL handles.
+The dependency race also keeps all 100 schedules. Production code,
+CI, timeouts, barriers and existing assertions are unchanged.
+
+| Measurement in seconds | Baseline | Fixed |
+| --- | ---: | ---: |
+| SQLite package alone | 297.136 | 138.346 |
+| SQLite verbose under load | 461.453 | 157.383 |
+| SQLite profiled under load, `-parallel=2` | 533.731 | 208.566 |
+| SQLite in full race suite under load | 453.291 | 176.267 |
+| Full race command, wall time | 491.389 | 187.490 |
+| Paired stress, test binary wall time | timeout at 600.109 | 335.485 |
+
+For routine validation run `go test -race -count=1 ./internal/store/sqlite/...`
+and then `go test -race -count=1 ./...`. The verbose, profiled and full
+runs above intentionally overlapped. To investigate slow runs, add `-v`
+and collect CPU, mutex and block profiles for the package with
+`-cpuprofile`, `-mutexprofile`, `-blockprofile` and `-o` outside the
+checkout. Only profiling used `-timeout=15m`. For paired stress each
+race binary shared one logical CPU with a CPU-bound worker. We used
+separate physical cores for the two revisions, `GOMAXPROCS=2`,
+`-test.parallel=2` and `-test.timeout=10m`.
+
+The fixed package also passed `go test -race -v -count=2 -parallel=4
+-timeout=10m ./internal/store/sqlite/...` in 232.874 s. Both iterations
+passed all 440 original tests and subtests plus the regression.
+Formatting, build, vet, lint and `go test ./...` passed.

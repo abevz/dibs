@@ -325,3 +325,16 @@ operation ID becomes testable only after `afc-111` through `afc-113`. The later
 leaves replace those two bounded proofs with the final process-kill and
 idempotent-replay outcomes rather than making `afc-110` depend on tasks it
 unblocks.
+
+### Fixture isolation under the race detector (afc-214)
+
+For ordinary store tests, apply the embedded migrations once per test
+process and keep only the serialized empty database. Restore a private
+copy on one in-memory connection per fixture. Set connection-local
+PRAGMAs on each connection. Migration tests still exercise the migration
+runner directly. Multi-handle, restart, backup and crash tests keep
+their file-backed databases and production connection settings.
+
+Independent matrix cases may run concurrently on separate databases.
+Run the iterations within each case in order. Each iteration retains its
+original concurrency, transaction barriers, deadlines and outcome checks.

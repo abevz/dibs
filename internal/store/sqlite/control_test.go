@@ -1,7 +1,6 @@
 package sqlite
 
 import (
-	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,31 +10,12 @@ import (
 	"time"
 
 	"github.com/abevz/dibs/internal/core"
-	"github.com/abevz/dibs/migrations"
 )
-
-func newMemoryTestDB(t *testing.T) *sql.DB {
-	t.Helper()
-	ctx := t.Context()
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys=ON"); err != nil {
-		t.Fatal(err)
-	}
-	if err := Migrate(ctx, db, migrations.FS); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
 
 func controlFixture(t *testing.T) (*Store, core.Issue, core.ClaimResponse, string, core.Worktree, core.Worktree) {
 	t.Helper()
 	ctx := t.Context()
-	db := newMemoryTestDB(t)
+	db := newTestDB(t)
 	s := NewStore(db)
 	if _, err := s.CreateProject(ctx, "demo", "Demo", ""); err != nil {
 		t.Fatal(err)
