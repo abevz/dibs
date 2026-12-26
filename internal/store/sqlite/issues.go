@@ -841,6 +841,9 @@ func heartbeatLeaseAttempt(ctx context.Context, db *sql.DB, issueID string, req 
 		return outcome, err
 	}
 
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
 	nowStr := now.UTC().Format(time.RFC3339)
 	newExpiresAt := now.UTC().Add(time.Duration(req.TTLSeconds) * time.Second).Format(time.RFC3339)
 
@@ -929,6 +932,9 @@ func releaseLeaseAttempt(ctx context.Context, db *sql.DB, issueID string, req co
 		return err
 	}
 
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
 	nowStr := now.UTC().Format(time.RFC3339)
 
 	// Read the current attempt under the full lease predicate so the release
@@ -1851,13 +1857,13 @@ func OperatorCloseIssue(ctx context.Context, db *sql.DB, issueID string, req cor
 		return core.CloseIssueResult{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.CloseIssueResult{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	now := time.Now().UTC().Format(time.RFC3339)
 	issue, err := getIssueForTerminalTransition(ctx, tx, issueID, req.ExpectedVersion)
 	if err != nil {
 		return core.CloseIssueResult{}, err
@@ -1941,13 +1947,13 @@ func OperatorReopenIssue(ctx context.Context, db *sql.DB, issueID string, req co
 		return core.Issue{}, err
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.Issue{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	now := time.Now().UTC().Format(time.RFC3339)
 	issue, err := getIssueForTerminalTransition(ctx, tx, issueID, req.ExpectedVersion)
 	if err != nil {
 		return core.Issue{}, err
@@ -2008,13 +2014,13 @@ func OperatorReleaseIssue(ctx context.Context, db *sql.DB, issueID string, req c
 		return core.Issue{}, err
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.Issue{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	now := time.Now().UTC().Format(time.RFC3339)
 	issue, err := getIssueForTerminalTransition(ctx, tx, issueID, req.ExpectedVersion)
 	if err != nil {
 		return core.Issue{}, err

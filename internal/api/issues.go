@@ -292,7 +292,7 @@ func handleHeartbeatLease(st store.CoordinatorStore, logger *slog.Logger) http.H
 			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, err.Error())
 			return
 		}
-		response, err := st.HeartbeatLeaseStatus(r.Context(), issueID, req, time.Now().UTC())
+		response, err := st.HeartbeatLeaseStatus(r.Context(), issueID, req, time.Time{})
 		if err != nil {
 			if apiErr, ok := errAsAPIError(err); ok {
 				switch apiErr.Code {
@@ -341,7 +341,7 @@ func handleReleaseLease(st store.CoordinatorStore, logger *slog.Logger) http.Han
 			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, err.Error())
 			return
 		}
-		err := st.ReleaseLeaseWithOperation(r.Context(), issueID, req, time.Now().UTC())
+		err := st.ReleaseLeaseWithOperation(r.Context(), issueID, req, time.Time{})
 		if err != nil {
 			if apiErr, ok := errAsAPIError(err); ok {
 				switch apiErr.Code {
