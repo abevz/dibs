@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,10 +9,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/config"
@@ -22,7 +25,7 @@ import (
 )
 
 const issueRunUsage = "Usage: dibs issue run <issue-id> [--actor <name>] [--ttl <seconds>] [--require-complete] [--operator-control] [--operator-override --reason <text>] [--close-resolution done|cancelled] [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note <text>] [--invocation-mode interactive|scheduled|unknown] [--publish] -- <command> [args...]\n" + lifecycleHint +
-	"\nOwns claim -> heartbeat -> close/handoff around a single subprocess; the child receives the lease token in its environment, never in argv. On exit 0, closes with --close-resolution (default done). On any other exit, Ctrl-C, or missing explicit completion, records recovery context and retains the lease until its TTL; deliberate handoff remains an explicit action. On confirmed lease ownership loss (heartbeat rejected with lease_expired, or the lease window closing without proof), the child is terminated and the CLI exits non-zero with lease_expired without sending a close request."
+	"\nOwns claim -> heartbeat -> close/handoff around a single subprocess; the child receives the lease token in its environment, never in argv. On exit 0, closes with --close-resolution (default done) unless the child requested handoff with dibs hooks handoff --note 'HANDOFF: <next steps>'. On any other exit, Ctrl-C, or missing explicit completion, records recovery context and retains the lease until its TTL; deliberate handoff remains an explicit action. On confirmed lease ownership loss (heartbeat rejected with lease_expired, or the lease window closing without proof), the child is terminated and the CLI exits non-zero with lease_expired without sending a close request."
 
 // runIssueRun claims issueID, execs the given command with the lease
 // exported as environment variables, heartbeats in the background for the
@@ -141,16 +144,11 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	completionDir := ""
-	completionFile := ""
-	if requireComplete {
-		completionDir, err = os.MkdirTemp("", "dibs-run-*")
-		if err != nil {
-			return fmt.Errorf("create completion directory: %w", err)
-		}
-		defer os.RemoveAll(completionDir)
-		completionFile = completionDir + "/complete"
+	markerDir, err := os.MkdirTemp("", "dibs-run-*")
+	if err != nil {
+		return fmt.Errorf("create run marker directory: %w", err)
 	}
+	defer os.RemoveAll(markerDir)
 	holder, err := resolveActor(actor)
 	if err != nil {
 		return usageErr(issueRunUsage, err.Error())
@@ -321,10 +319,9 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 		"DIBS_ATTEMPT_ID="+claim.AttemptID,
 		"DIBS_ISSUE_ID="+issueID,
 		fmt.Sprintf("DIBS_EXPECTED_VERSION=%d", claim.Version),
+		"DIBS_COMPLETION_FILE="+filepath.Join(markerDir, "complete"),
+		"DIBS_HANDOFF_FILE="+filepath.Join(markerDir, "handoff"),
 	)
-	if requireComplete {
-		cmd.Env = append(cmd.Env, "DIBS_COMPLETION_FILE="+completionFile)
-	}
 	// exec.CommandContext's default cancellation is an immediate SIGKILL of
 	// only the process leader. Signal the isolated workload group so shells and
 	// their current children all get the same graceful-stop request.
@@ -395,25 +392,12 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	background := context.Background()
 	childExitedCleanly := runErr == nil
 
-	if runErr == nil && requireComplete {
-		marker, markerErr := os.ReadFile(completionFile)
-		completion, parseErr := parseCompletionMarker(marker)
-		if markerErr != nil || parseErr != nil {
-			runErr = errors.New("agent exited without dibs hooks complete")
-		} else {
-			if completion.PRURL != "" {
-				prURL = completion.PRURL
-			}
-			if completion.CommitSHA != "" {
-				commitSHA = completion.CommitSHA
-			}
-			if completion.Branch != "" {
-				branch = completion.Branch
-			}
-			if completion.Note != "" {
-				note = completion.Note
-			}
-		}
+	var completion completionMarker
+	var handoff string
+	var markerErr error
+	if runErr == nil {
+		completion, handoff, markerErr = readRunMarkers(markerDir, requireComplete)
+		runErr = markerErr
 	}
 	var safePointErr error
 	if runErr == nil {
@@ -421,19 +405,36 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 		runErr = safePointErr
 	}
 	var finalizationErr error
-	if runErr == nil {
+	if runErr == nil && handoff != "" {
+		req := core.HandoffRequest{
+			LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration,
+			Note: handoff, InvocationMode: invocationMode, OperationID: newOperationID(),
+		}
+		result, err := retryRunFinalization(ctx, knownExpiry, func(attempt context.Context) (core.HandoffResponse, error) {
+			return c.HandoffLeaseWithOperation(attempt, issueID, req)
+		})
+		if err == nil {
+			if jsonOutput {
+				return json.NewEncoder(os.Stdout).Encode(result)
+			}
+			printRecoveryContext(nil, result.Evidence)
+			fmt.Printf("Handoff note recorded: %s\nLease released.\n", result.Note.ID)
+			return nil
+		}
+		finalizationErr = fmt.Errorf("command succeeded but handoff failed: %w", err)
+	} else if runErr == nil {
 		// The child may have updated metadata. The daemon checks the live
 		// lease token, generation and expiry inside the close transaction.
 		req := core.CloseIssueRequest{
 			Resolution:      closeResolution,
-			Branch:          branch,
-			PRURL:           prURL,
-			CommitSHA:       commitSHA,
+			Branch:          cmp.Or(completion.Branch, branch),
+			PRURL:           cmp.Or(completion.PRURL, prURL),
+			CommitSHA:       cmp.Or(completion.CommitSHA, commitSHA),
 			ExpectedVersion: core.LatestIssueVersion,
 			LeaseToken:      claim.LeaseToken,
 			LeaseGeneration: claim.LeaseGeneration,
 			Actor:           holder,
-			Note:            note,
+			Note:            cmp.Or(completion.Note, note),
 			InvocationMode:  invocationMode,
 			OperationID:     newOperationID(),
 		}
@@ -459,8 +460,8 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 		exitCode = exitErr.ExitCode()
 	}
 	handoffNote := fmt.Sprintf("HANDOFF: issue run command failed (exit %d)", exitCode)
-	if requireComplete && strings.Contains(runErr.Error(), "without dibs hooks complete") {
-		handoffNote = "HANDOFF: agent run ended without explicit completion"
+	if markerErr != nil {
+		handoffNote = "HANDOFF: " + markerErr.Error()
 	}
 	if ctx.Err() != nil {
 		handoffNote = "HANDOFF: issue run cancelled"
@@ -507,11 +508,54 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 		exitCode = 1
 	}
 
-	if completionDir != "" {
-		_ = os.RemoveAll(completionDir)
-	}
+	_ = os.RemoveAll(markerDir) // os.Exit skips deferred cleanup.
 	os.Exit(exitCode)
 	return nil // unreachable
+}
+
+// A marker requests one outcome. Only the supervisor mutates the lease,
+// after the child has exited and the final safe point has been checked.
+func readRunMarkers(dir string, requireComplete bool) (completionMarker, string, error) {
+	var empty completionMarker
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return empty, "", errors.New("cannot inspect run markers")
+	}
+	if len(entries) == 0 {
+		if requireComplete {
+			return empty, "", errors.New("agent run ended without explicit completion")
+		}
+		return empty, "", nil
+	}
+	if len(entries) != 1 {
+		return empty, "", errors.New("conflicting run markers")
+	}
+	entry := entries[0]
+	if !entry.Type().IsRegular() || (entry.Name() != "complete" && entry.Name() != "handoff") {
+		return empty, "", errors.New("invalid run marker file")
+	}
+	f, err := os.Open(filepath.Join(dir, entry.Name()))
+	if err != nil {
+		return empty, "", errors.New("cannot open run marker")
+	}
+	defer f.Close()
+	const maxMarkerBytes = 4 << 20
+	data, err := io.ReadAll(io.LimitReader(f, maxMarkerBytes+1))
+	if err != nil || len(data) > maxMarkerBytes || !utf8.Valid(data) {
+		return empty, "", errors.New("unreadable run marker")
+	}
+	if entry.Name() == "complete" {
+		completion, err := parseCompletionMarker(data)
+		if err != nil || (string(data) != "done\n" && completion == empty) {
+			return empty, "", errors.New("invalid completion marker")
+		}
+		return completion, "", nil
+	}
+	var note string
+	if json.Unmarshal(data, &note) != nil || core.ValidateHandoffRequest(core.HandoffRequest{Note: note}) != nil {
+		return empty, "", errors.New("invalid handoff marker")
+	}
+	return empty, note, nil
 }
 
 // Each caller constructs one immutable request, including its operation ID.

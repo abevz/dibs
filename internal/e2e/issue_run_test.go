@@ -177,12 +177,22 @@ func TestIssueRunCloseRestart(t *testing.T) {
 }
 
 func TestIssueRunCloseOffline(t *testing.T) {
+	verifyOfflineRecovery(t, "close", "true")
+}
+
+func TestIssueRunHandoffOffline(t *testing.T) {
+	verifyOfflineRecovery(t, "handoff", "dibs", "hooks", "handoff", "--note", "HANDOFF: next step")
+}
+
+func verifyOfflineRecovery(t *testing.T, action string, child ...string) {
+	t.Helper()
 	t.Parallel()
 	h, id := seeded(t)
-	// Deliver the successful claim, then keep the daemon down through close.
-	r := h.runWithOutage("/claim", false, "issue", "run", id, "--ttl", "60", "--", "true")
-	if r.Code == 0 || !strings.Contains(r.Stderr, "DIBS_LEASE_TOKEN_FILE=") || !strings.Contains(r.Stderr, "close") {
-		t.Fatalf("missing close recovery instructions: %s", r.Stderr)
+	// Deliver the successful claim, then keep the daemon down through finalization.
+	args := append([]string{"issue", "run", id, "--ttl", "60", "--"}, child...)
+	r := h.runWithOutage("/claim", false, args...)
+	if r.Code == 0 || !strings.Contains(r.Stderr, "DIBS_LEASE_TOKEN_FILE=") || !strings.Contains(r.Stderr, action+" failed") {
+		t.Fatalf("missing %s recovery instructions: %s", action, r.Stderr)
 	}
 	files, err := filepath.Glob(filepath.Join(h.Dir, "state", "dibs", "evidence", "recovery", "*", "lease-token"))
 	if err != nil || len(files) != 1 || !strings.Contains(r.Stderr, files[0]) {
@@ -192,8 +202,57 @@ func TestIssueRunCloseOffline(t *testing.T) {
 	h.StartDaemon()
 	v := h.issue(id)
 	if v.Issue.Status != "in_progress" || v.Lease == nil {
-		t.Fatal("offline close lost its lease")
+		t.Fatal("offline finalization lost its lease")
 	}
 	h.RunCLIWithEnv([]string{"DIBS_LEASE_TOKEN_FILE=" + files[0]}, "issue", "handoff", id,
 		"--lease-generation", strconv.Itoa(v.Lease.Generation), "--note", "HANDOFF: recovered").RequireSuccess(t)
+}
+
+func TestIssueRunHandoff(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run("restart="+strconv.FormatBool(restart), func(t *testing.T) {
+			t.Parallel()
+			h, id := seeded(t)
+			args := []string{"issue", "run", id}
+			if restart {
+				args = append(args, "--require-complete")
+			}
+			const note = "HANDOFF: next step"
+			args = append(args, "--", "dibs", "hooks", "handoff", "--note", note)
+			var r CLIResult
+			if restart {
+				r = h.runWithOutage("/handoff", true, args...)
+			} else {
+				r = h.RunCLI(args...)
+			}
+			r.RequireSuccess(t)
+			v := h.issue(id)
+			if v.Issue.Status != "open" || v.Lease != nil || len(v.Notes) != 1 || v.Notes[0].Body != note ||
+				strings.Contains(r.Stderr, "Recovery") {
+				t.Fatalf("unexpected handoff: status=%q notes=%v stderr=%s", v.Issue.Status, v.Notes, r.Stderr)
+			}
+		})
+	}
+}
+
+func TestIssueRunMarkerRecovery(t *testing.T) {
+	for _, tc := range []struct{ name, script, reason string }{
+		{"both", `dibs hooks complete && dibs hooks handoff --note "HANDOFF: next"`, "conflicting"},
+		{"malformed", `echo junk > "$DIBS_HANDOFF_FILE"`, "invalid handoff"},
+		{"invalid completion", `echo null > "$DIBS_COMPLETION_FILE"`, "invalid completion"},
+		{"wrong prefix", `echo '"no prefix"' > "$DIBS_HANDOFF_FILE"`, "invalid handoff"},
+		{"busy", `dibs hooks handoff --note "HANDOFF: next" && dibs hooks activity start --kind subagent --id pending-job`, "pending-job"},
+		{"child failure", `dibs hooks handoff --note "HANDOFF: next" && exit 13`, "exit 13"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, id := seeded(t)
+			r := h.RunCLI("issue", "run", id, "--require-complete", "--", "sh", "-c", tc.script)
+			v := h.issue(id)
+			if r.Code == 0 || !strings.Contains(r.Stderr, "DIBS_LEASE_TOKEN_FILE=") || v.Issue.Status != "in_progress" ||
+				v.Lease == nil || len(v.Notes) != 1 || !strings.Contains(v.Notes[0].Body, tc.reason) {
+				t.Fatalf("expected recovery (%s), got status=%q notes=%v stderr=%s", tc.reason, v.Issue.Status, v.Notes, r.Stderr)
+			}
+		})
+	}
 }
