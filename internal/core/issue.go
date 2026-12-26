@@ -551,10 +551,16 @@ func ValidateHandoffRequest(req HandoffRequest) error {
 	if strings.TrimSpace(req.Note) == "" {
 		return fmt.Errorf("note is required")
 	}
-	if !strings.HasPrefix(req.Note, "HANDOFF:") {
-		return fmt.Errorf("note must begin with HANDOFF:")
-	}
 	return nil
+}
+
+// NormalizeHandoffNote keeps the marker used by LastHandoff lookup.
+func NormalizeHandoffNote(note string) string {
+	note = strings.TrimSpace(note)
+	if note == "" || strings.HasPrefix(note, "HANDOFF:") {
+		return note
+	}
+	return "HANDOFF: " + note
 }
 
 // ValidateStatusTransition checks if a status transition is valid.

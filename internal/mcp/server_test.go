@@ -322,11 +322,11 @@ func TestToolCallHandoffIssueUsesAtomicClientPath(t *testing.T) {
 		JSONRPC: "2.0",
 		ID:      json.RawMessage("5"),
 		Method:  "tools/call",
-		Params:  json.RawMessage(`{"name":"handoff_issue","arguments":{"issue_id":"afc-52","lease_handle":"` + handle + `","lease_generation":1,"note":"continue after review"}}`),
+		Params:  json.RawMessage(`{"name":"handoff_issue","arguments":{"issue_id":"afc-52","lease_handle":"` + handle + `","lease_generation":1,"note":"  \t\n"}}`),
 	})
 	result := invalid.Result.(map[string]any)
 	if result["isError"] != true {
-		t.Fatalf("malformed handoff unexpectedly succeeded: %+v", result)
+		t.Fatalf("blank handoff unexpectedly succeeded: %+v", result)
 	}
 }
 
