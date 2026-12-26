@@ -18,6 +18,7 @@ import (
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/operatorcontrol"
 	"github.com/abevz/dibs/internal/runoutput"
+	"github.com/mattn/go-isatty"
 )
 
 const issueRunUsage = "Usage: dibs issue run <issue-id> [--actor <name>] [--ttl <seconds>] [--require-complete] [--operator-control] [--operator-override --reason <text>] [--close-resolution done|cancelled] [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note <text>] [--invocation-mode interactive|scheduled|unknown] [--publish] -- <command> [args...]\n" + lifecycleHint +
@@ -279,7 +280,11 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	}()
 
 	cmd := exec.CommandContext(childCtx, cmdArgs[0], cmdArgs[1:]...)
-	cmd.Stdin = os.Stdin
+	// A separate process group cannot safely read the foreground terminal.
+	// Leave stdin nil for EOF there, but forward pipes and redirected files.
+	if !isatty.IsTerminal(os.Stdin.Fd()) {
+		cmd.Stdin = os.Stdin
+	}
 	stdoutTail := runoutput.NewTailBuffer(runoutput.DefaultMaxStreamBytes)
 	stderrTail := runoutput.NewTailBuffer(runoutput.DefaultMaxStreamBytes)
 	stdoutDest := os.Stdout
