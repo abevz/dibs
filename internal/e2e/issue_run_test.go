@@ -240,7 +240,7 @@ func TestIssueRunMarkerRecovery(t *testing.T) {
 		{"both", `dibs hooks complete && dibs hooks handoff --note "HANDOFF: next"`, "conflicting"},
 		{"malformed", `echo junk > "$DIBS_HANDOFF_FILE"`, "invalid handoff"},
 		{"invalid completion", `echo null > "$DIBS_COMPLETION_FILE"`, "invalid completion"},
-		{"wrong prefix", `echo '"no prefix"' > "$DIBS_HANDOFF_FILE"`, "invalid handoff"},
+		{"blank note", `echo '" \t\n"' > "$DIBS_HANDOFF_FILE"`, "invalid handoff"},
 		{"busy", `dibs hooks handoff --note "HANDOFF: next" && dibs hooks activity start --kind subagent --id pending-job`, "pending-job"},
 		{"child failure", `dibs hooks handoff --note "HANDOFF: next" && exit 13`, "exit 13"},
 	} {

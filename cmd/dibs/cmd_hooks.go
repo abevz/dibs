@@ -19,7 +19,7 @@ import (
 const hooksUsage = "Usage: dibs hooks <install|session-start|complete|handoff|activity|activity-hook>\nRun an agent with: dibs issue run <issue-id> --require-complete -- <agent command>"
 
 func init() {
-	commandDescriptions["hooks handoff"] = "Request handoff on successful child exit. Start the note with HANDOFF:"
+	commandDescriptions["hooks handoff"] = "Request handoff on successful child exit."
 }
 
 func runHooks(ctx context.Context, c *client.Client, args []string) error {
@@ -80,7 +80,7 @@ func hookComplete(ctx context.Context, c *client.Client, args []string) error {
 }
 
 func hookHandoff(ctx context.Context, c *client.Client, args []string) error {
-	const usage = "Usage: dibs hooks handoff --note 'HANDOFF: <next steps>'"
+	const usage = "Usage: dibs hooks handoff --note '<next steps>'"
 	if len(args) != 2 || args[0] != "--note" {
 		return usageErr(usage, "one --note is required")
 	}
