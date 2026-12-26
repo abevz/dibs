@@ -1,9 +1,7 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -18,8 +16,7 @@ import (
 func handleCreateIssue(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.CreateIssueRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 
@@ -191,7 +188,7 @@ func parseListPage(raw, name string, max int) (int, error) {
 func handleClaimIssue(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.ClaimRequest
-		decodeErr := json.NewDecoder(r.Body).Decode(&req)
+		decodeErr := readJSONBody(w, r, &req, maxJSONBodyBytes)
 		if decodeErr == nil && req.OperatorOverride && !checkOperatorToken(w, r) {
 			return
 		}
@@ -201,7 +198,7 @@ func handleClaimIssue(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 			return
 		}
 		if decodeErr != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+			writeJSONBodyError(w, decodeErr)
 			return
 		}
 		if req.OperatorOverride != (strings.TrimSpace(req.OverrideReason) != "") {
@@ -271,8 +268,7 @@ func handleHeartbeatLease(st store.CoordinatorStore, logger *slog.Logger) http.H
 		}
 
 		var req core.HeartbeatRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 
@@ -292,7 +288,7 @@ func handleHeartbeatLease(st store.CoordinatorStore, logger *slog.Logger) http.H
 			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, err.Error())
 			return
 		}
-		response, err := st.HeartbeatLeaseStatus(r.Context(), issueID, req, time.Now().UTC())
+		response, err := st.HeartbeatLeaseStatus(r.Context(), issueID, req, time.Time{})
 		if err != nil {
 			if apiErr, ok := errAsAPIError(err); ok {
 				switch apiErr.Code {
@@ -323,8 +319,7 @@ func handleReleaseLease(st store.CoordinatorStore, logger *slog.Logger) http.Han
 		}
 
 		var req core.ReleaseRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 
@@ -341,7 +336,7 @@ func handleReleaseLease(st store.CoordinatorStore, logger *slog.Logger) http.Han
 			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, err.Error())
 			return
 		}
-		err := st.ReleaseLeaseWithOperation(r.Context(), issueID, req, time.Now().UTC())
+		err := st.ReleaseLeaseWithOperation(r.Context(), issueID, req, time.Time{})
 		if err != nil {
 			if apiErr, ok := errAsAPIError(err); ok {
 				switch apiErr.Code {
@@ -372,8 +367,7 @@ func handleHandoffLease(st store.CoordinatorStore, logger *slog.Logger) http.Han
 		}
 
 		var req core.HandoffRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 		if req.LeaseToken == "" {
@@ -491,8 +485,7 @@ func handleUpdateIssue(st store.CoordinatorStore, logger *slog.Logger) http.Hand
 		}
 
 		var req core.UpdateIssueRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 
@@ -542,8 +535,7 @@ func handleCloseIssue(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 		}
 
 		var req core.CloseIssueRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 
@@ -609,10 +601,7 @@ func handleOperatorCloseIssue(st store.CoordinatorStore, logger *slog.Logger) ht
 		}
 
 		var req core.OperatorCloseIssueRequest
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 		if req.Actor == "" || req.Reason == "" || req.ExpectedVersion <= 0 {
@@ -648,10 +637,7 @@ func handleOperatorReopenIssue(st store.CoordinatorStore, logger *slog.Logger) h
 		}
 
 		var req core.OperatorReopenIssueRequest
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 		if req.Actor == "" || req.Reason == "" || req.ExpectedVersion <= 0 {
@@ -681,10 +667,7 @@ func handleOperatorReleaseIssue(st store.CoordinatorStore, logger *slog.Logger) 
 		}
 
 		var req core.OperatorReleaseIssueRequest
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 		if req.Actor == "" || req.Reason == "" || req.ExpectedVersion <= 0 {
@@ -709,10 +692,7 @@ func handleOperatorResetAttempts(st store.CoordinatorStore, logger *slog.Logger)
 		}
 
 		var req core.OperatorResetAttemptsRequest
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, 64<<10) {
 			return
 		}
 		if strings.TrimSpace(req.Actor) == "" || strings.TrimSpace(req.Reason) == "" ||
@@ -779,8 +759,7 @@ func handleAddDependency(st store.CoordinatorStore, logger *slog.Logger) http.Ha
 		}
 
 		var req core.AddDependencyRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 
@@ -861,8 +840,7 @@ func handleLinkArtifact(st store.CoordinatorStore, logger *slog.Logger) http.Han
 		}
 
 		var req core.LinkArtifactRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 
@@ -952,8 +930,7 @@ func handleAddTag(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFu
 		}
 
 		var req core.AddTagRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 
@@ -1027,8 +1004,7 @@ func handleCreateNote(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 		}
 
 		var req core.CreateNoteRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 

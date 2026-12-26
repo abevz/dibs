@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 
@@ -12,8 +11,7 @@ import (
 func handleCreateArtifactRoot(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.CreateArtifactRootRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 
@@ -85,8 +83,7 @@ func handleListArtifactRoots(st store.CoordinatorStore, logger *slog.Logger) htt
 func handleCreateArtifact(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.CreateArtifactRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 

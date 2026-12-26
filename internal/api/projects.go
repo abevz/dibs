@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -17,8 +16,7 @@ func handleCreateProject(st store.CoordinatorStore, logger *slog.Logger) http.Ha
 			Name        string `json:"name"`
 			Description string `json:"description"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &body, maxJSONBodyBytes) {
 			return
 		}
 

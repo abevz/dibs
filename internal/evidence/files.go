@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/abevz/dibs/internal/core"
@@ -138,23 +139,45 @@ func Remove(path string) error {
 
 // Check verifies bytes as well as the caller-declared revision and review status.
 func Check(items []core.Evidence, kinds []string, diff string) error {
+	_, err := Verify(items, kinds, diff)
+	return err
+}
+
+// Verified holds one intact, immutable evidence row per required kind.
+type Verified map[string]core.Evidence
+
+func Verify(items []core.Evidence, kinds []string, diff string) (Verified, error) {
 	if err := core.ValidateEvidenceRequirement(kinds, diff); err != nil {
-		return err
+		return nil, err
 	}
+	verified := make(Verified)
 	for _, kind := range kinds {
-		found := false
+		if _, ok := verified[kind]; ok {
+			continue
+		}
 		for _, e := range items {
 			if e.Kind != kind || e.DiffHash != diff || e.PrunedAt != "" || (kind == "review" && e.Status != "PASS") {
 				continue
 			}
 			hash, err := Hash(e.Path)
 			if err == nil && hash == e.SHA256 {
-				found = true
+				verified[kind] = e
 				break
 			}
 		}
-		if !found {
-			return fmt.Errorf("missing intact %s evidence for diff %s (review requires PASS)", kind, diff)
+		if _, ok := verified[kind]; !ok {
+			return nil, fmt.Errorf("missing intact %s evidence for diff %s (review requires PASS)", kind, diff)
+		}
+	}
+	return verified, nil
+}
+
+// Recheck compares the complete binding, including ID, digest, review status
+// and empty pruning timestamp, without opening files under the writer lock.
+func (v Verified) Recheck(items []core.Evidence) error {
+	for kind, row := range v {
+		if !slices.Contains(items, row) {
+			return fmt.Errorf("verified %s evidence changed or was pruned", kind)
 		}
 	}
 	return nil

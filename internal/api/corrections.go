@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 
@@ -17,10 +16,7 @@ func handleRecordCorrection(st store.CoordinatorStore, logger *slog.Logger) http
 		}
 
 		var req core.CreateCorrectionRequest
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid correction JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 		if err := core.ValidateCreateCorrection(req); err != nil {

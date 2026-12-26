@@ -86,7 +86,9 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
-	go update.RefreshLoop(ctx, build.Version)
+	if update.NotifierEnabled() {
+		go update.RefreshLoop(ctx, build.Version)
+	}
 
 	st := sqlite.NewStore(db)
 	if err := api.RunDaemon(ctx, logger, cfg, st); err != nil {

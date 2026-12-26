@@ -868,6 +868,9 @@ func heartbeatLeaseAttempt(ctx context.Context, db *sql.DB, issueID string, req 
 		return outcome, err
 	}
 
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
 	nowStr := now.UTC().Format(time.RFC3339)
 	newExpiresAt := now.UTC().Add(time.Duration(req.TTLSeconds) * time.Second).Format(time.RFC3339)
 
@@ -1015,6 +1018,9 @@ func releaseLeaseAttempt(ctx context.Context, db *sql.DB, issueID string, req co
 		return err
 	}
 
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
 	nowStr := now.UTC().Format(time.RFC3339)
 
 	// Read the current attempt under the full lease predicate so the release
@@ -1716,6 +1722,33 @@ func CloseIssue(ctx context.Context, db *sql.DB, issueID string, req core.CloseI
 	return core.CloseIssueResult{}, core.NewAPIError(core.ErrConflict, "close raced a concurrent operation; retry")
 }
 
+func verifyCloseEvidence(ctx context.Context, db *sql.DB, issueID string, req core.CloseIssueRequest) (evidence.Verified, error) {
+	if err := core.ValidateEvidenceRequirement(req.RequireEvidence, req.DiffHash); err != nil {
+		return nil, core.NewAPIError(core.ErrValidationFailed, err.Error())
+	}
+	// A committed close must replay even after retention prunes the files.
+	// Only the in-transaction replay check can authorize returning its outcome.
+	if req.OperationID != "" {
+		var recorded bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE operation_id=?)`, req.OperationID).Scan(&recorded); err != nil {
+			return nil, fmt.Errorf("check close operation: %w", err)
+		}
+		if recorded {
+			return nil, nil
+		}
+	}
+	items, err := listEvidence(ctx, db, issueID)
+	if err != nil {
+		return nil, err
+	}
+	verified, err := evidence.Verify(items, req.RequireEvidence, req.DiffHash)
+	if err != nil {
+		return nil, core.NewAPIError(core.ErrValidationFailed, err.Error())
+	}
+	runCoordinationProofHook(ctx, coordinationProofCloseEvidenceVerified)
+	return verified, nil
+}
+
 func closeIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core.CloseIssueRequest) (core.CloseIssueResult, error) {
 	if err := validateResolution(req.Resolution); err != nil {
 		return core.CloseIssueResult{}, err
@@ -1726,15 +1759,23 @@ func closeIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 		return core.CloseIssueResult{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
 
+	var verified evidence.Verified
+	if len(req.RequireEvidence) > 0 {
+		verified, err = verifyCloseEvidence(ctx, db, issueID, req)
+		if err != nil {
+			return core.CloseIssueResult{}, err
+		}
+	}
+	replayReq := req
+	replayReq.OperationID = ""
+	replayReq.InvocationMode = invocationMode
+	fingerprint := requestFingerprint(replayReq)
+
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.CloseIssueResult{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	replayReq := req
-	replayReq.OperationID = ""
-	replayReq.InvocationMode = invocationMode
-	fingerprint := requestFingerprint(replayReq)
 	if outcome, found, err := replayOperation[core.CloseIssueResult](ctx, tx, req.OperationID, core.OperationKindClose, issueID, fingerprint); err != nil || found {
 		return outcome, err
 	}
@@ -1799,17 +1840,19 @@ func closeIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 	}
 
 	if len(req.RequireEvidence) > 0 {
+		if verified == nil {
+			// The operation disappeared between the read-only check and replay.
+			return core.CloseIssueResult{}, errOperationRace
+		}
 		items, err := listEvidence(ctx, tx, issueID)
 		if err != nil {
 			return core.CloseIssueResult{}, err
 		}
-		if err = evidence.Check(items, req.RequireEvidence, req.DiffHash); err != nil {
+		if err = verified.Recheck(items); err != nil {
 			return core.CloseIssueResult{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 		}
 	}
-	runCoordinationProofHook(ctx, coordinationProofCloseEvidenceVerified)
-	// Rehashing large evidence may outlive the lease. Use a fresh timestamp
-	// for the fenced DELETE below; an expired lease rolls the transition back.
+	// Fence the final DELETE against expiry during authorization.
 	nowTime = time.Now().UTC()
 	now = nowTime.Format(time.RFC3339)
 	result, err := updateTerminalIssue(ctx, tx, issue, req.Resolution, now)
@@ -1901,13 +1944,13 @@ func OperatorCloseIssue(ctx context.Context, db *sql.DB, issueID string, req cor
 		return core.CloseIssueResult{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.CloseIssueResult{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	now := time.Now().UTC().Format(time.RFC3339)
 	issue, err := getIssueForTerminalTransition(ctx, tx, issueID, req.ExpectedVersion)
 	if err != nil {
 		return core.CloseIssueResult{}, err
@@ -1991,13 +2034,13 @@ func OperatorReopenIssue(ctx context.Context, db *sql.DB, issueID string, req co
 		return core.Issue{}, err
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.Issue{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	now := time.Now().UTC().Format(time.RFC3339)
 	issue, err := getIssueForTerminalTransition(ctx, tx, issueID, req.ExpectedVersion)
 	if err != nil {
 		return core.Issue{}, err
@@ -2058,13 +2101,13 @@ func OperatorReleaseIssue(ctx context.Context, db *sql.DB, issueID string, req c
 		return core.Issue{}, err
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.Issue{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	now := time.Now().UTC().Format(time.RFC3339)
 	issue, err := getIssueForTerminalTransition(ctx, tx, issueID, req.ExpectedVersion)
 	if err != nil {
 		return core.Issue{}, err

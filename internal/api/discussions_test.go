@@ -57,7 +57,7 @@ func TestDiscussionHTTP(t *testing.T) {
 		{"bad bearer", "GET", issue + "?viewer=alpha", "", "Bearer wrong", 403, core.ErrForbidden},
 		{"unknown field", "POST", issue + "/notes", `{"secret-unknown":"private-http-test"}`, "", 400, core.ErrValidationFailed},
 		{"extra JSON", "POST", issue + "/notes", note + " {}", "", 400, core.ErrValidationFailed},
-		{"ingress size", "POST", issue + "/notes", note + strings.Repeat(" ", 128<<10), "", 400, core.ErrValidationFailed},
+		{"ingress size", "POST", issue + "/notes", note + strings.Repeat(" ", 128<<10), "", 413, core.ErrValidationFailed},
 		{"post", "POST", issue + "/notes", note, "", 201, `"byte_len":17`},
 		{"replay note", "POST", issue + "/notes", note, "", 201, `"byte_len":17`},
 		{"replay conflict", "POST", issue + "/notes", strings.Replace(note, "private-http-test", "changed", 1), "", 409, core.ErrIdempotencyConflict},
