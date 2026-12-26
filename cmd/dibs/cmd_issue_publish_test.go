@@ -84,6 +84,8 @@ func (f *publishFixture) counts() (claims, closes int) {
 
 func newPublishFixture(t *testing.T) *publishFixture {
 	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("DIBS_LEASE_TOKEN_FILE", "")
 	t.Setenv("DIBS_LEASE_TOKEN", "")
 	t.Setenv("DIBS_OPERATOR_TOKEN", "")
 	t.Setenv("AF_OPERATOR_TOKEN", "")
@@ -92,9 +94,9 @@ func newPublishFixture(t *testing.T) *publishFixture {
 		issue:  core.Issue{ID: "issue-uuid", ShortID: "app-7", Status: "done", ExternalKey: "github:o/r#1"},
 		events: []core.Event{
 			{Sequence: 10, EventType: "note_added", Actor: "agent", CreatedAt: "2026-09-26T16:45:00Z"},
-			{ID: "close-event-one", Sequence: 11, EventType: "issue_closed", Actor: "agent", CreatedAt: "2026-09-26T16:45:00Z", PayloadJSON: `{"resolution":"done","branch":"fix/login","pr_url":"https://github.com/o/r/pull/3","commit_sha":"abc123"}`},
+			{ID: "close-event-one", Sequence: 11, EventType: "issue_closed", Actor: "agent", CreatedAt: "2026-09-26T16:45:00Z", PayloadJSON: `{"resolution":"done","branch":"fix/login","pr_url":"https://github.com/o/r/pull/3","commit_sha":"abc123","public_summary":"confirmed"}`},
 		},
-		notes: []core.Note{{Author: "agent", CreatedAt: "2026-09-26T16:45:00Z", Body: "done"}},
+		notes: []core.Note{{Author: "agent", CreatedAt: "2026-09-26T16:45:00Z", Body: "internal only"}},
 	}
 	socketPath := filepath.Join(testSocketDir(t), "publish.sock")
 	listener, err := net.Listen("unix", socketPath)
@@ -122,12 +124,13 @@ func newPublishFixture(t *testing.T) *publishFixture {
 				break
 			}
 			fixture.issue.Status = "done"
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "closed", "resolution": "done"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "closed", "resolution": "done", "close_event_id": "close-event-one"})
 		case "/v1/issues/app-7", "/v1/issues/issue-uuid":
 			_ = json.NewEncoder(w).Encode(map[string]any{"issue": fixture.issue})
 		case "/v1/issues/issue-uuid/events":
 			_ = json.NewEncoder(w).Encode(map[string]any{"events": fixture.events})
 		case "/v1/issues/issue-uuid/notes":
+			t.Error("publisher fetched internal notes")
 			_ = json.NewEncoder(w).Encode(map[string]any{"notes": fixture.notes})
 		default:
 			t.Errorf("unexpected daemon request %s %s", r.Method, r.URL)
@@ -208,7 +211,7 @@ func TestClosePublishSecretHasNoRetryHint(t *testing.T) {
 	fixture := newPublishFixture(t)
 	fixture.update(func(f *publishFixture) {
 		f.allowClose = true
-		f.notes[0].Body = "contains synthetic-secret"
+		f.events[1].PayloadJSON = `{"resolution":"done","public_summary":"contains synthetic-secret"}`
 	})
 	t.Setenv("DIBS_OPERATOR_TOKEN", "synthetic-secret")
 	bin := buildAfctlForRunTest(t)
@@ -332,7 +335,7 @@ func TestPublishRecloseUsesNewEventID(t *testing.T) {
 	if err != nil || result.Already || gh.createCalls != 2 {
 		t.Fatalf("reclose = %+v, %v, calls=%d", result, err, gh.createCalls)
 	}
-	if !strings.Contains(gh.lastPostBody, "closed as **cancelled**") || !strings.Contains(gh.lastPostBody, "close_event=close-event-two") || strings.Contains(gh.lastPostBody, "> done") {
+	if !strings.Contains(gh.lastPostBody, "closed as **cancelled**") || !strings.Contains(gh.lastPostBody, "close_event=close-event-two") || strings.Contains(gh.lastPostBody, "> confirmed") {
 		t.Fatalf("wrong reclose comment: %s", gh.lastPostBody)
 	}
 }
@@ -400,7 +403,7 @@ func TestPublishRepeatAndSecretGuard(t *testing.T) {
 	if err != nil || !first.OK || first.Already || gh.createCalls != 1 || gh.lastCommentsURL != gh.source.CommentsURL {
 		t.Fatalf("first publish = %+v, %v, calls %d", first, err, gh.createCalls)
 	}
-	for _, part := range []string{"app-7", "done", "fix/login", "abc123", "https://github.com/o/r/pull/3", "> done", "<!-- dibs:publish issue=issue-uuid close_event=close-event-one -->"} {
+	for _, part := range []string{"done", "fix/login", "abc123", "https://github.com/o/r/pull/3", "> confirmed", "<!-- dibs:publish issue=issue-uuid close_event=close-event-one -->"} {
 		if !strings.Contains(gh.lastPostBody, part) {
 			t.Fatalf("comment lacks %q: %s", part, gh.lastPostBody)
 		}
@@ -410,7 +413,9 @@ func TestPublishRepeatAndSecretGuard(t *testing.T) {
 		t.Fatalf("repeat publish = %+v, %v, calls %d", second, err, gh.createCalls)
 	}
 	t.Setenv("DIBS_OPERATOR_TOKEN", "synthetic-secret")
-	fixture.update(func(f *publishFixture) { f.notes[0].Body = "contains synthetic-secret" })
+	fixture.update(func(f *publishFixture) {
+		f.events[1].PayloadJSON = `{"resolution":"done","public_summary":"contains synthetic-secret"}`
+	})
 	_, err = publishForIssue(t.Context(), fixture.client, gh, fixture.issueValue())
 	if err == nil || strings.Contains(err.Error(), "synthetic-secret") || gh.createCalls != 1 {
 		t.Fatalf("secret guard = %v, calls %d", err, gh.createCalls)
