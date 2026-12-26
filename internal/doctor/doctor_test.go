@@ -3,8 +3,10 @@ package doctor
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/testsocket"
@@ -29,6 +32,44 @@ type mockExec struct {
 	cmdOut []byte
 	cmdErr error
 	env    map[string]string
+}
+
+func TestEvaluateDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		status, want string
+	}{
+		{"ok", "ok"},
+		{"degraded", "WARN"},
+		{"unknown", "WARN"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			path := testsocket.Path(t)
+			listener, err := netListenUnix(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			health := core.Health{Status: tc.status, Revision: "abc123"}
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(health)
+			})
+			server := &http.Server{Handler: mux}
+			go server.Serve(listener)
+			t.Cleanup(func() { server.Close() })
+
+			result, h := EvaluateDaemon(t.Context(), client.New(path))
+			if h == nil || h.Status != health.Status || h.Revision != health.Revision {
+				t.Fatalf("health = %+v, want %+v", h, health)
+			}
+			if result.Status != tc.want {
+				t.Fatalf("result = %+v, want %s", result, tc.want)
+			}
+			if tc.want == "WARN" && (!strings.Contains(result.Message, tc.status) || result.Hint == "") {
+				t.Fatalf("expected daemon status and a hint, got %+v", result)
+			}
+		})
+	}
 }
 
 func TestEvaluateBinaryVersion(t *testing.T) {
@@ -108,6 +149,7 @@ func TestEvaluateBinaryRevision(t *testing.T) {
 		e         mockExec
 		readGoMod func() ([]byte, error)
 		expected  string
+		message   string
 	}{
 		{
 			name:      "nil health",
@@ -131,11 +173,12 @@ func TestEvaluateBinaryRevision(t *testing.T) {
 			expected:  "ok",
 		},
 		{
-			name:      "not run from the af-coordinator checkout",
+			name:      "not run from the dibs checkout",
 			h:         &core.Health{Revision: "abc123"},
 			e:         mockExec{cmdOut: []byte("abc123\n")},
 			readGoMod: goModOther,
 			expected:  "ok",
+			message:   "Not run from inside the dibs checkout; skipping staleness check",
 		},
 		{
 			name:      "no go.mod found",
@@ -170,6 +213,9 @@ func TestEvaluateBinaryRevision(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			res := evaluateBinaryRevision(tc.h, tc.e, tc.readGoMod)
+			if tc.message != "" && res.Message != tc.message {
+				t.Errorf("message = %q, want %q", res.Message, tc.message)
+			}
 			if res.Status != tc.expected {
 				t.Errorf("expected %s, got %s: %s", tc.expected, res.Status, res.Message)
 			}
