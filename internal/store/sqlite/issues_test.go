@@ -3772,6 +3772,106 @@ func TestExpiredLeaseUpdateFailsWithoutMutation(t *testing.T) {
 	}
 }
 
+func TestUpdateIssueRetiresExpiredLease(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, wantStatus string
+	}{
+		{"metadata", "", "open"},
+		{"explicit routing", "deferred", "deferred"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, issue := newAttemptCapIssue(t, "3")
+			claim := capClaim(t, s, issue, "worker")
+			capExpire(t, s, issue)
+			req := core.UpdateIssueRequest{
+				Title: "Updated after expiry", Status: tc.status,
+				ExpectedVersion: claim.Version, Actor: "editor",
+			}
+			got, err := s.UpdateIssue(ctx, issue.ID, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Title != req.Title || got.Status != tc.wantStatus || got.Version != claim.Version+1 || got.ClaimedAt != "" {
+				t.Fatalf("unexpected update result: %+v", got)
+			}
+			var cleared bool
+			if err := s.db.QueryRowContext(ctx, `SELECT claimed_at IS NULL AND
+				NOT EXISTS (SELECT 1 FROM leases WHERE issue_id = issues.id) FROM issues WHERE id = ?`, issue.ID).Scan(&cleared); err != nil || !cleared {
+				t.Fatalf("claim not cleared: %v", err)
+			}
+			events, err := s.ListEvents(ctx, issue.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(events) < 2 || events[len(events)-2].EventType != "lease_expired" || events[len(events)-1].EventType != "issue_updated" {
+				t.Fatalf("expected expiry before update: %+v", events)
+			}
+			if tc.status != "" {
+				var payload map[string]any
+				if err := json.Unmarshal([]byte(events[len(events)-1].PayloadJSON), &payload); err != nil || payload["from_status"] != "open" || payload["to_status"] != tc.status {
+					t.Fatalf("unexpected routing event: %v (%v)", payload, err)
+				}
+			}
+		})
+	}
+}
+
+func TestUpdateIssueFailedRequestsPreserveExpiredLease(t *testing.T) {
+	ctx := t.Context()
+	s, issue := newAttemptCapIssue(t, "3")
+	claim := capClaim(t, s, issue, "worker")
+	capExpire(t, s, issue)
+	before, err := s.ListEvents(ctx, issue.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		req  core.UpdateIssueRequest
+		code string
+	}{
+		{core.UpdateIssueRequest{Title: "stale", LeaseToken: claim.LeaseToken}, core.ErrLeaseExpired},
+		{core.UpdateIssueRequest{Title: "stale", LeaseGeneration: claim.LeaseGeneration}, core.ErrLeaseExpired},
+		{core.UpdateIssueRequest{Status: "done"}, core.ErrValidationFailed},
+		{core.UpdateIssueRequest{}, core.ErrValidationFailed},
+	} {
+		tc.req.ExpectedVersion = claim.Version
+		_, err := UpdateIssue(ctx, s.db, issue.ID, tc.req)
+		requireCoordinationErrorCode(t, err, tc.code)
+	}
+	after, err := s.ListEvents(ctx, issue.ID)
+	if err != nil || len(after) != len(before) {
+		t.Fatalf("events changed after rejection: %v (%v)", after, err)
+	}
+	got := getCapIssue(t, s, issue.ID)
+	if got.Version != claim.Version || got.Title != issue.Title || got.Status != "in_progress" || got.ClaimedAt == "" {
+		t.Fatalf("failed update changed issue: %+v", got)
+	}
+	var attempt string
+	if err := s.db.QueryRowContext(ctx, "SELECT attempt_id FROM leases WHERE issue_id = ?", issue.ID).Scan(&attempt); err != nil || attempt != claim.AttemptID {
+		t.Fatalf("failed update retired lease: %q (%v)", attempt, err)
+	}
+}
+
+func TestUpdateIssueExpiredLeaseAtAttemptCap(t *testing.T) {
+	s, issue := newAttemptCapIssue(t, "1")
+	claim := capClaim(t, s, issue, "worker-1")
+	capExpire(t, s, issue)
+	req := core.UpdateIssueRequest{Title: "Needs review", ExpectedVersion: claim.Version, Actor: "editor"}
+	got, err := s.UpdateIssue(t.Context(), issue.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != req.Title || got.Status != "blocked" || got.ClaimedAt != "" || got.Version != claim.Version+1 {
+		t.Fatalf("capped update = %+v", got)
+	}
+	assertCapBlock(t, getCapIssue(t, s, issue.ID), 1, 1)
+	assertCapReady(t, s, issue, false)
+	_, err = s.ClaimIssue(t.Context(), issue.ID, "replacement", 60)
+	requireCoordinationErrorCode(t, err, core.ErrAttemptCapReached)
+	assertCapAudit(t, s, issue, []string{"expired"}, []core.ClaimResponse{claim})
+}
+
 func TestUpdateIssueWithReleaseUsesFencedLease(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)

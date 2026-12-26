@@ -1304,8 +1304,32 @@ func UpdateIssue(ctx context.Context, db *sql.DB, issueID string, req core.Updat
 	return core.Issue{}, core.NewAPIError(core.ErrConflict, "update raced a concurrent operation; retry")
 }
 
+// expiredUpdateStatus restores the default routing after an in-progress lease
+// expires. The metadata update owns the single version increment.
+func expiredUpdateStatus(ctx context.Context, tx *sql.Tx, issueID, now string) (string, error) {
+	max, err := config.MaxAutoAttempts()
+	if err != nil {
+		return "", err
+	}
+	if max == 0 {
+		return "open", nil
+	}
+	state, err := issueAttemptCapState(ctx, tx, issueID, now)
+	if err != nil {
+		return "", err
+	}
+	if !state.capped(max) {
+		return "open", nil
+	}
+	if !state.capRecorded {
+		if err := applyAttemptCapInTx(ctx, tx, issueID, state, max, now, 0); err != nil {
+			return "", err
+		}
+	}
+	return "blocked", nil
+}
+
 func updateIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core.UpdateIssueRequest) (core.Issue, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.Issue{}, fmt.Errorf("begin tx: %w", err)
@@ -1354,11 +1378,27 @@ func updateIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req cor
 	if err == nil {
 		lease = &storedLease
 	}
-	if lease != nil || req.LeaseToken != "" || req.LeaseGeneration != 0 {
+	now := time.Now().UTC().Format(time.RFC3339)
+	retired, reopen := false, false
+	if req.LeaseToken != "" || req.LeaseGeneration != 0 {
 		if lease == nil || lease.LeaseToken != req.LeaseToken ||
 			lease.LeaseGeneration != req.LeaseGeneration || lease.ExpiresAt <= now {
 			return core.Issue{}, core.NewAPIError(core.ErrLeaseExpired,
 				"current unexpired lease ownership is required to update the issue")
+		}
+	} else if lease != nil {
+		if lease.ExpiresAt > now {
+			return core.Issue{}, core.NewAPIError(core.ErrLeaseExpired,
+				"current unexpired lease ownership is required to update the issue")
+		}
+		if err := retireExpiredLeaseInTx(ctx, tx, issueID, now); err != nil {
+			return core.Issue{}, err
+		}
+		lease = nil
+		retired = true
+		if issue.Status == "in_progress" {
+			issue.Status = "open"
+			reopen = true
 		}
 	}
 
@@ -1423,6 +1463,17 @@ func updateIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req cor
 
 	if len(sets) == 0 {
 		return core.Issue{}, core.NewAPIError(core.ErrValidationFailed, "no fields to update")
+	}
+	if retired {
+		sets = append(sets, "claimed_at = NULL")
+		if reopen && req.Status == "" {
+			status, err := expiredUpdateStatus(ctx, tx, issueID, now)
+			if err != nil {
+				return core.Issue{}, err
+			}
+			sets = append(sets, "status = ?")
+			args = append(args, status)
+		}
 	}
 
 	sets = append(sets, "version = version + 1")
