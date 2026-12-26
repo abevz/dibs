@@ -1066,6 +1066,8 @@ func handoffLeaseAttempt(ctx context.Context, db *sql.DB, issueID string, req co
 	if err := core.ValidateHandoffRequest(req); err != nil {
 		return core.HandoffResponse{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
+	// Fingerprint the stored form so either spelling can replay the handoff.
+	req.Note = core.NormalizeHandoffNote(req.Note)
 	if req.LeaseToken == "" {
 		return core.HandoffResponse{}, core.NewAPIError(core.ErrValidationFailed, "lease_token is required")
 	}

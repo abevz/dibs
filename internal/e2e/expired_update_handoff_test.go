@@ -34,3 +34,22 @@ func TestExpiredLeaseUpdate(t *testing.T) {
 	}
 	h.claim(id)
 }
+
+func TestHandoffOnNextClaim(t *testing.T) {
+	t.Parallel()
+	const want = "HANDOFF: Resume with integration tests"
+	for _, note := range []string{"Resume with integration tests", want} {
+		t.Run(note, func(t *testing.T) {
+			h, id := seeded(t)
+			env := h.claim(id)
+			h.RunCLIWithEnv(env, "issue", "handoff", id, "--note", note).RequireSuccess(t)
+			var next struct {
+				LastHandoff *struct{ Body string } `json:"last_handoff"`
+			}
+			h.RunCLIJSON(&next, "issue", "claim", id)
+			if next.LastHandoff == nil || next.LastHandoff.Body != want {
+				t.Fatalf("next claim last_handoff = %+v, want %q", next.LastHandoff, want)
+			}
+		})
+	}
+}

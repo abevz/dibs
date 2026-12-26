@@ -140,8 +140,9 @@ func TestMCPOperationIDWireReplayAgainstTestDaemon(t *testing.T) {
 	if !equalJSON(updatedOne, updatedTwo) {
 		t.Fatalf("update replay changed result: %v != %v", updatedOne, updatedTwo)
 	}
-	handoff := map[string]any{"issue_id": id, "lease_handle": handle, "lease_generation": generation, "note": "HANDOFF: MCP retry", "operation_id": "mcp-handoff-0001"}
+	handoff := map[string]any{"issue_id": id, "lease_handle": handle, "lease_generation": generation, "note": "MCP retry", "operation_id": "mcp-handoff-0001"}
 	handoffOne := operationContent(t, mcpWireCall(t, s, "handoff_issue", handoff), "mcp-handoff-0001")
+	handoff["note"] = "HANDOFF: MCP retry"
 	handoffTwo := operationContent(t, mcpWireCall(t, s, "handoff_issue", handoff), "mcp-handoff-0001")
 	if !equalJSON(handoffOne, handoffTwo) {
 		t.Fatalf("handoff replay changed result: %v != %v", handoffOne, handoffTwo)
@@ -159,6 +160,9 @@ func TestMCPOperationIDWireReplayAgainstTestDaemon(t *testing.T) {
 	requireMCPError(t, mcpWireCall(t, s, "update_issue", update), "lease_expired")
 	claimArgs["operation_id"] = "mcp-claim-0002"
 	claimThree := operationContent(t, mcpWireCall(t, s, "claim_issue", claimArgs), "mcp-claim-0002")
+	if last, ok := claimThree["last_handoff"].(map[string]any); !ok || last["body"] != "HANDOFF: MCP retry" {
+		t.Fatalf("unexpected last handoff: %v", last)
+	}
 	release := map[string]any{"issue_id": id, "lease_handle": claimThree["lease_handle"], "lease_generation": claimThree["lease_generation"], "operation_id": "mcp-release-0001"}
 	releaseOne := operationContent(t, mcpWireCall(t, s, "release_issue", release), "mcp-release-0001")
 	releaseTwo := operationContent(t, mcpWireCall(t, s, "release_issue", release), "mcp-release-0001")

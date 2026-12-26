@@ -3043,6 +3043,37 @@ func TestHandoffLeaseRecordsNoteBeforeHandoffRelease(t *testing.T) {
 	}
 }
 
+func TestHandoffLeaseNormalizesBeforeReplay(t *testing.T) {
+	const want = "HANDOFF: Next: run migrations"
+	for _, note := range []string{"  Next: run migrations\n", want} {
+		t.Run(note, func(t *testing.T) {
+			ctx := t.Context()
+			s, issue := newAttemptCapIssue(t, "3")
+			claim := capClaim(t, s, issue, "worker")
+			req := core.HandoffRequest{
+				LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration,
+				Note: note, OperationID: "handoff-normalize-0001",
+			}
+			first, err := s.HandoffLease(ctx, issue.ID, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first.Note.Body != want {
+				t.Fatalf("stored handoff = %q, want %q", first.Note.Body, want)
+			}
+			req.Note = want
+			replay, err := s.HandoffLease(ctx, issue.ID, req)
+			if err != nil || replay.Note.ID != first.Note.ID || replay.Note.Body != want {
+				t.Fatalf("handoff replay = %+v, %v", replay.Note, err)
+			}
+			got, _, err := s.GetIssue(ctx, issue.ID)
+			if err != nil || got.LastHandoff == nil || got.LastHandoff.ID != first.Note.ID || got.LastHandoff.Body != want {
+				t.Fatalf("last handoff = %+v, %v", got.LastHandoff, err)
+			}
+		})
+	}
+}
+
 func TestHandoffLeaseRejectsInvalidOrExpiredLeaseWithoutPartialState(t *testing.T) {
 	t.Parallel()
 
@@ -3060,9 +3091,9 @@ func TestHandoffLeaseRejectsInvalidOrExpiredLeaseWithoutPartialState(t *testing.
 			wantCode: core.ErrValidationFailed,
 		},
 		{
-			name: "malformed note",
+			name: "whitespace note",
 			request: func(claim core.ClaimResponse) core.HandoffRequest {
-				return core.HandoffRequest{LeaseToken: claim.LeaseToken, Note: "next steps"}
+				return core.HandoffRequest{LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration, Note: " \t\n"}
 			},
 			wantCode: core.ErrValidationFailed,
 		},
