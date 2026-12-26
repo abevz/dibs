@@ -15,7 +15,6 @@ type testCoordinator struct {
 	createReq                          core.CreateIssueRequest
 	created                            core.Issue
 	events                             []core.Event
-	notes                              []core.Note
 	get                                core.Issue
 	listCalls, createCalls, eventCalls int
 }
@@ -35,9 +34,6 @@ func (f *testCoordinator) GetIssue(context.Context, string) (core.Issue, *core.I
 func (f *testCoordinator) ListEvents(context.Context, string) ([]core.Event, error) {
 	f.eventCalls++
 	return f.events, nil
-}
-func (f *testCoordinator) ListNotes(context.Context, string) ([]core.Note, error) {
-	return f.notes, nil
 }
 
 type testGitHub struct {
@@ -91,21 +87,19 @@ func TestImportLookupAndMapping(t *testing.T) {
 }
 
 func TestPublishMarkerAndSecretGuard(t *testing.T) {
-	t.Setenv("DIBS_LEASE_TOKEN", "")
-	t.Setenv("DIBS_OPERATOR_TOKEN", "")
-	t.Setenv("AF_OPERATOR_TOKEN", "")
+	setupPublishTest(t)
 	issue := core.Issue{ID: "issue-uuid", ShortID: "app-1", Status: "cancelled", ExternalKey: "github:o/r#1"}
 	const when = "2026-09-26T17:00:00Z"
 	c := &testCoordinator{get: issue, events: []core.Event{
 		{ID: "note-id", Sequence: 2, EventType: "note_added", Actor: "agent", CreatedAt: when},
 		{ID: "close-id", Sequence: 3, EventType: "issue_closed", Actor: "agent", CreatedAt: when, PayloadJSON: `{"resolution":"cancelled","branch":"fix/one"}`},
-	}, notes: []core.Note{{Author: "agent", CreatedAt: when, Body: "done"}}}
+	}}
 	gh := &testGitHub{source: github.Issue{CommentsURL: "https://api.github.com/repos/moved/repo/issues/1/comments"}}
 	result, err := Publish(t.Context(), c, gh, issue.ShortID)
 	if err != nil || !result.OK || gh.createCalls != 1 || gh.url != gh.source.CommentsURL {
 		t.Fatalf("publish = %+v, %v, gh=%+v", result, err, gh)
 	}
-	if !strings.Contains(gh.lastBody, "closed as **cancelled**") || !strings.Contains(gh.lastBody, "> done") || !strings.Contains(gh.lastBody, "close_event=close-id") {
+	if !strings.Contains(gh.lastBody, "closed as **cancelled**") || strings.Contains(gh.lastBody, "> ") || !strings.Contains(gh.lastBody, "close_event=close-id") {
 		t.Fatalf("comment body = %q", gh.lastBody)
 	}
 	gh.comments = []github.Comment{{Body: "<!-- dibs:publish issue=issue-uuid close_event=close-id -->", HTMLURL: "https://github.com/o/r/issues/1#issuecomment-1"}}
@@ -113,7 +107,7 @@ func TestPublishMarkerAndSecretGuard(t *testing.T) {
 	if err != nil || !result.Already || gh.createCalls != 1 {
 		t.Fatalf("repeat = %+v, %v", result, err)
 	}
-	c.notes[0].Body = "contains exact-secret"
+	c.events[1].PayloadJSON = `{"resolution":"cancelled","public_summary":"contains exact-secret"}`
 	t.Setenv("DIBS_OPERATOR_TOKEN", "exact-secret")
 	_, err = Publish(t.Context(), c, gh, issue.ShortID)
 	var secret *PublishError
@@ -123,6 +117,7 @@ func TestPublishMarkerAndSecretGuard(t *testing.T) {
 }
 
 func TestPublishCloseResultStaleReplay(t *testing.T) {
+	setupPublishTest(t)
 	issue := core.Issue{ID: "issue-uuid", ShortID: "app-1", Status: "done", ExternalKey: "github:o/r#1"}
 	oldWhen, newWhen := "2026-09-26T17:00:00Z", "2026-09-26T17:00:01Z"
 	c := &testCoordinator{get: issue, events: []core.Event{
@@ -162,12 +157,75 @@ func TestPublishCloseResultStaleReplay(t *testing.T) {
 }
 
 func TestPublishCloseResultPinsSelectedEvent(t *testing.T) {
+	setupPublishTest(t)
 	issue := core.Issue{ID: "issue-uuid", ShortID: "app-1", Status: "done", ExternalKey: "github:o/r#1"}
 	when := "2026-09-26T17:00:00Z"
 	c := &testCoordinator{get: issue, events: []core.Event{{ID: "close-one", Sequence: 2, EventType: "issue_closed", CreatedAt: when, PayloadJSON: `{"resolution":"done","lease_generation":1}`}}}
 	gh := &testGitHub{source: github.Issue{CommentsURL: "https://api.github.com/repos/o/r/issues/1/comments"}}
-	result, err := PublishCloseResult(t.Context(), c, gh, issue.ShortID, core.CloseIssueResult{Status: "closed", Resolution: "done", ClosedAt: when}, 1, "")
+	result, err := PublishCloseResult(t.Context(), c, gh, issue.ShortID, core.CloseIssueResult{CloseEventID: "close-one"}, 1, "")
 	if err != nil || !result.OK || c.eventCalls != 1 || gh.createCalls != 1 || !strings.Contains(gh.lastBody, "close_event=close-one") {
 		t.Fatalf("selected close = %+v, %v, event calls=%d, gh=%+v", result, err, c.eventCalls, gh)
+	}
+}
+
+func setupPublishTest(t *testing.T) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("DIBS_LEASE_TOKEN", "")
+	t.Setenv("DIBS_OPERATOR_TOKEN", "")
+	t.Setenv("AF_OPERATOR_TOKEN", "")
+}
+
+func TestPublicFieldSecrets(t *testing.T) {
+	setupPublishTest(t)
+	t.Setenv("DIBS_LEASE_TOKEN", "environment-secret")
+	t.Setenv("DIBS_OPERATOR_TOKEN", "operator-secret")
+	t.Setenv("AF_OPERATOR_TOKEN", "legacy-secret")
+	for _, secret := range []string{
+		"session-secret", "environment-secret", "operator-secret", "legacy-secret",
+		"ghp_example", "gho_example", "ghu_example", "ghs_example", "ghr_example",
+		"github_pat_test_123", "key_sk-proj-example", "key_sk-ant-example", "sk-proj-0123456789", "sk-ant-0123456789",
+		"AKIAIOSFODNN7EXAMPLE", "Bearer abcd.1234", "bearer token",
+		"-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----",
+	} {
+		value := "prefix/" + secret + "/suffix"
+		for _, record := range []CloseRecord{{PublicSummary: value}, {Branch: value}, {PRURL: value}, {CommitSHA: value}} {
+			err := ValidatePublicText(record, "other-secret", "session-secret")
+			var pe *PublishError
+			if !errors.As(err, &pe) || pe.Code != "secret_in_text" || strings.Contains(err.Error(), secret) {
+				t.Fatalf("secret guard failed for %q: %v", secret, err)
+			}
+		}
+	}
+	if err := ValidatePublicText(CloseRecord{Branch: "fix/task-123456", PublicSummary: "ordinary text"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExactIDDoesNotFallBackToSameSecond(t *testing.T) {
+	setupPublishTest(t)
+	issue := core.Issue{ID: "issue", Status: "done", ExternalKey: "github:o/r#1"}
+	event := core.Event{ID: "current", EventType: "issue_closed", CreatedAt: "2026-09-26T17:00:00Z", PayloadJSON: `{"resolution":"done","lease_generation":2}`}
+	c := &testCoordinator{get: issue, events: []core.Event{event}}
+	gh := &testGitHub{}
+	result := core.CloseIssueResult{CloseEventID: "missing", ClosedAt: event.CreatedAt}
+	_, err := PublishCloseResult(t.Context(), c, gh, issue.ID, result, 2)
+	if err == nil || Failure(err).Error.Code != "stale_close" || gh.createCalls != 0 {
+		t.Fatalf("unexpected publication for unknown ID: %v", err)
+	}
+	result.CloseEventID = ""
+	if _, err := PublishCloseResult(t.Context(), c, gh, issue.ID, result, 2); err != nil || gh.createCalls != 1 {
+		t.Fatalf("legacy result failed: %v", err)
+	}
+}
+
+func TestPublishCannotReplaceRecordedSummary(t *testing.T) {
+	setupPublishTest(t)
+	issue := core.Issue{ID: "issue", Status: "done", ExternalKey: "github:o/r#1"}
+	c := &testCoordinator{events: []core.Event{{ID: "event", EventType: "issue_closed", PayloadJSON: `{"resolution":"done","public_summary":"original"}`}}}
+	gh := &testGitHub{}
+	_, err := PublishIssueWithSummary(t.Context(), c, gh, issue, "replacement")
+	if err == nil || Failure(err).Error.Code != "public_summary_conflict" || gh.createCalls != 0 {
+		t.Fatalf("replacement summary: %v, posts=%d", err, gh.createCalls)
 	}
 }

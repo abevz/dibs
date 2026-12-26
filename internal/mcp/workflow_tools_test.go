@@ -14,6 +14,7 @@ import (
 
 func TestMCPExternalAgentWorkflow(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("DIBS_LEASE_TOKEN", "")
 	t.Setenv("DIBS_OPERATOR_TOKEN", "")
 	t.Setenv("AF_OPERATOR_TOKEN", "")
