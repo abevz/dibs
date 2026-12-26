@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/abevz/dibs/internal/client"
@@ -78,20 +79,9 @@ func PublishWithLeaseToken(ctx context.Context, c Coordinator, gh github.Client,
 	return PublishIssue(ctx, c, gh, issue, leaseToken)
 }
 
-// PublishWithSessionLeases uses only the supplied lease credentials for
-// publication checks. Callers without the CLI's lease environment use this path.
-func PublishWithSessionLeases(ctx context.Context, c Coordinator, gh github.Client, issueID string, leaseTokens ...string) (PublishResult, error) {
-	issue, _, err := c.GetIssue(ctx, issueID)
-	if err != nil {
-		return PublishResult{}, err
-	}
-	return publishIssue(ctx, c, gh, issue, sessionTextValidator(leaseTokens))
-}
-
-// PublishCloseResult ties MCP close replay to the close returned by the daemon.
-// A replay after a newer close may report an existing old comment, but must
-// never publish the newer close while returning the old close's result.
-func PublishCloseResult(ctx context.Context, c Coordinator, gh github.Client, issueID string, closeResult core.CloseIssueResult, leaseGeneration int64, leaseTokens ...string) (PublishResult, error) {
+// PublishCloseResult only creates a comment for the close that just succeeded.
+// A replay after a newer close can recover an existing comment for the old ID.
+func PublishCloseResult(ctx context.Context, c Coordinator, gh github.Client, issueID string, result core.CloseIssueResult, generation int64, leaseTokens ...string) (PublishResult, error) {
 	issue, _, err := c.GetIssue(ctx, issueID)
 	if err != nil {
 		return PublishResult{}, err
@@ -100,96 +90,72 @@ func PublishCloseResult(ctx context.Context, c Coordinator, gh github.Client, is
 	if err != nil {
 		return PublishResult{}, err
 	}
-	var latestEvent core.Event
+	latest := true
 	for i := len(events) - 1; i >= 0; i-- {
-		if events[i].EventType == "issue_closed" || events[i].EventType == "issue_operator_closed" {
-			latestEvent = events[i]
-			break
+		event := events[i]
+		if event.EventType == "issue_operator_closed" {
+			latest = false
 		}
-	}
-	if latestEvent.ID == "" {
-		return PublishResult{}, fmt.Errorf("closed issue has no close event")
-	}
-	if latestEvent.EventType == "issue_closed" {
-		latestGeneration, err := closeLeaseGeneration(latestEvent)
-		if err != nil {
-			return PublishResult{}, err
-		}
-		if latestEvent.CreatedAt == closeResult.ClosedAt && latestGeneration == leaseGeneration {
-			source, err := publishSource(ctx, gh, issue)
-			if err != nil {
-				return PublishResult{}, err
-			}
-			closed, err := LatestClose(events)
-			if err != nil {
-				return PublishResult{}, err
-			}
-			return publishSelectedClose(ctx, c, gh, issue, source, events, closed, sessionTextValidator(leaseTokens))
-		}
-	}
-	stale := &PublishError{Code: "stale_close", Message: "a newer close exists; publish it with publish_issue"}
-	var oldEvent core.Event
-	for _, event := range events {
-		if event.EventType != "issue_closed" || event.CreatedAt != closeResult.ClosedAt {
+		if event.EventType != "issue_closed" {
 			continue
 		}
-		generation, err := closeLeaseGeneration(event)
+		match, err := matchesClose(event, result, generation)
 		if err != nil {
 			return PublishResult{}, err
 		}
-		if generation == leaseGeneration {
-			oldEvent = event
+		if !match {
+			latest = false
+			continue
+		}
+		if latest {
+			closed, err := parseClose(event)
+			if err != nil {
+				return PublishResult{}, err
+			}
+			return publishSelectedClose(ctx, gh, issue, closed, leaseTokens)
+		}
+		if !strings.HasPrefix(issue.ExternalKey, "github:") {
 			break
 		}
-	}
-	if oldEvent.ID == "" {
-		return PublishResult{}, stale
-	}
-	if !strings.HasPrefix(issue.ExternalKey, "github:") {
-		return PublishResult{}, stale
-	}
-	ref, err := github.ParseIssueRef(strings.TrimPrefix(issue.ExternalKey, "github:"))
-	if err != nil {
-		return PublishResult{}, err
-	}
-	source, err := gh.GetIssue(ctx, ref)
-	if err != nil {
-		return PublishResult{}, err
-	}
-	comments, err := gh.ListComments(ctx, source.CommentsURL)
-	if err != nil {
-		return PublishResult{}, err
-	}
-	marker := fmt.Sprintf("<!-- dibs:publish issue=%s close_event=%s -->", issue.ID, oldEvent.ID)
-	for _, comment := range comments {
-		if strings.Contains(comment.Body, marker) {
-			return PublishResult{OK: true, Already: true, CommentURL: comment.HTMLURL}, nil
+		ref, err := github.ParseIssueRef(strings.TrimPrefix(issue.ExternalKey, "github:"))
+		if err != nil {
+			return PublishResult{}, err
 		}
+		source, err := gh.GetIssue(ctx, ref)
+		if err != nil {
+			return PublishResult{}, err
+		}
+		return findOrCreateComment(ctx, gh, issue.ID, source.CommentsURL, event.ID, nil)
 	}
-	return PublishResult{}, stale
+	return PublishResult{}, staleClose()
 }
 
-func closeLeaseGeneration(event core.Event) (int64, error) {
+func staleClose() error {
+	return &PublishError{Code: "stale_close", Message: "the requested close is no longer current"}
+}
+
+func matchesClose(event core.Event, result core.CloseIssueResult, generation int64) (bool, error) {
+	if result.CloseEventID != "" {
+		return event.ID == result.CloseEventID, nil
+	}
+	// Older daemons and previously recorded operation results lack an ID.
+	if event.CreatedAt != result.ClosedAt || generation <= 0 {
+		return false, nil
+	}
 	var payload struct {
 		LeaseGeneration int64 `json:"lease_generation"`
 	}
 	if err := json.Unmarshal([]byte(event.PayloadJSON), &payload); err != nil {
-		return 0, fmt.Errorf("invalid close event: %w", err)
+		return false, fmt.Errorf("invalid close event: %w", err)
 	}
-	return payload.LeaseGeneration, nil
+	return payload.LeaseGeneration == generation, nil
 }
 
 func PublishIssue(ctx context.Context, c Coordinator, gh github.Client, issue core.Issue, leaseTokens ...string) (PublishResult, error) {
-	return publishIssue(ctx, c, gh, issue, func(note, branch string) error {
-		return ValidatePublicText(note, branch, leaseTokens...)
-	})
+	return PublishIssueWithSummary(ctx, c, gh, issue, "", leaseTokens...)
 }
 
-func publishIssue(ctx context.Context, c Coordinator, gh github.Client, issue core.Issue, validate func(string, string) error) (PublishResult, error) {
-	source, err := publishSource(ctx, gh, issue)
-	if err != nil {
-		return PublishResult{}, err
-	}
+func PublishIssueWithSummary(ctx context.Context, c Coordinator, gh github.Client, issue core.Issue, summary string, leaseTokens ...string) (PublishResult, error) {
 	events, err := c.ListEvents(ctx, issue.ID)
 	if err != nil {
 		return PublishResult{}, err
@@ -198,7 +164,13 @@ func publishIssue(ctx context.Context, c Coordinator, gh github.Client, issue co
 	if err != nil {
 		return PublishResult{}, err
 	}
-	return publishSelectedClose(ctx, c, gh, issue, source, events, closed, validate)
+	if summary != "" {
+		if closed.PublicSummary != "" && closed.PublicSummary != summary {
+			return PublishResult{}, &PublishError{Code: "public_summary_conflict", Message: "this close already has a different public summary"}
+		}
+		closed.PublicSummary = summary
+	}
+	return publishSelectedClose(ctx, gh, issue, closed, leaseTokens)
 }
 
 func publishSource(ctx context.Context, gh github.Client, issue core.Issue) (github.Issue, error) {
@@ -225,23 +197,29 @@ func publishSource(ctx context.Context, gh github.Client, issue core.Issue) (git
 	return source, nil
 }
 
-func publishSelectedClose(ctx context.Context, c Coordinator, gh github.Client, issue core.Issue, source github.Issue, events []core.Event, closed CloseRecord, validate func(string, string) error) (PublishResult, error) {
+func publishSelectedClose(ctx context.Context, gh github.Client, issue core.Issue, closed CloseRecord, leaseTokens []string) (PublishResult, error) {
 	if closed.Event.ID == "" {
 		return PublishResult{}, fmt.Errorf("close event has no ID")
 	}
-	note := ""
-	if HasCloseNoteEvent(events, closed.Event) {
-		notes, err := c.ListNotes(ctx, issue.ID)
-		if err != nil {
-			return PublishResult{}, err
-		}
-		note = ClosingNote(events, notes, closed.Event)
-	}
-	if err := validate(note, closed.Branch); err != nil {
+	if err := ValidatePublicText(closed, leaseTokens...); err != nil {
 		return PublishResult{}, err
 	}
-	marker := fmt.Sprintf("<!-- dibs:publish issue=%s close_event=%s -->", issue.ID, closed.Event.ID)
-	comments, err := gh.ListComments(ctx, source.CommentsURL)
+	source, err := publishSource(ctx, gh, issue)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	return findOrCreateComment(ctx, gh, issue.ID, source.CommentsURL, closed.Event.ID, &closed)
+}
+
+// A nil close permits marker lookup only, for a replay of a stale close.
+func findOrCreateComment(ctx context.Context, gh github.Client, issueID, url, eventID string, closed *CloseRecord) (PublishResult, error) {
+	lock, err := lockPublish(ctx, issueID)
+	if err != nil {
+		return PublishResult{}, fmt.Errorf("lock publication: %w", err)
+	}
+	defer lock.Close()
+	marker := fmt.Sprintf("<!-- dibs:publish issue=%s close_event=%s -->", issueID, eventID)
+	comments, err := gh.ListComments(ctx, url)
 	if err != nil {
 		return PublishResult{}, err
 	}
@@ -250,49 +228,40 @@ func publishSelectedClose(ctx context.Context, c Coordinator, gh github.Client, 
 			return PublishResult{OK: true, Already: true, CommentURL: comment.HTMLURL}, nil
 		}
 	}
-	body := RenderPublishComment(issue.ShortID, closed, note, marker)
-	comment, err := gh.CreateComment(ctx, source.CommentsURL, body)
+	if closed == nil {
+		return PublishResult{}, staleClose()
+	}
+	comment, err := gh.CreateComment(ctx, url, RenderPublishComment(*closed, marker))
 	if err != nil {
 		return PublishResult{}, err
 	}
 	return PublishResult{OK: true, CommentURL: comment.HTMLURL}, nil
 }
 
-// Only exact token values are checked; the closer's other text is published as written.
-func ValidatePublicText(note, branch string, leaseTokens ...string) error {
-	if err := validateEnvSecret(note, branch, "DIBS_LEASE_TOKEN"); err != nil {
-		return err
-	}
-	return sessionTextValidator(leaseTokens)(note, branch)
-}
+var credentialPattern = regexp.MustCompile(
+	`gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+` +
+		`|(?:\bsk-|sk-(?:proj|ant)-)[A-Za-z0-9_-]{6,}|(?:AKIA|ASIA)[A-Z0-9]{16}` +
+		`|(?i:\bbearer\s+\S+)|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`)
 
-func validateEnvSecret(note, branch, key string) error {
-	value := os.Getenv(key)
-	if value != "" && (strings.Contains(note, value) || strings.Contains(branch, value)) {
-		return &PublishError{Code: "secret_in_text", Message: "this close cannot be published: closing note or branch contains the current " + key + " value"}
+func ValidatePublicText(closed CloseRecord, leaseTokens ...string) error {
+	secrets := []string{os.Getenv("DIBS_LEASE_TOKEN"), os.Getenv("DIBS_OPERATOR_TOKEN"), os.Getenv("AF_OPERATOR_TOKEN")}
+	secrets = append(secrets, leaseTokens...)
+	for _, field := range []string{closed.PublicSummary, closed.Branch, closed.PRURL, closed.CommitSHA} {
+		if credentialPattern.MatchString(field) {
+			return &PublishError{Code: "secret_in_text", Message: "this close cannot be published: public text contains a possible credential"}
+		}
+		for _, secret := range secrets {
+			if secret != "" && strings.Contains(field, secret) {
+				return &PublishError{Code: "secret_in_text", Message: "this close cannot be published: public text contains a protected token"}
+			}
+		}
 	}
 	return nil
 }
 
-func sessionTextValidator(leaseTokens []string) func(string, string) error {
-	return func(note, branch string) error {
-		for _, key := range []string{"DIBS_OPERATOR_TOKEN", "AF_OPERATOR_TOKEN"} {
-			if err := validateEnvSecret(note, branch, key); err != nil {
-				return err
-			}
-		}
-		for _, value := range leaseTokens {
-			if value != "" && (strings.Contains(note, value) || strings.Contains(branch, value)) {
-				return &PublishError{Code: "secret_in_text", Message: "this close cannot be published: closing note or branch contains the active lease token"}
-			}
-		}
-		return nil
-	}
-}
-
-func RenderPublishComment(shortID string, closed CloseRecord, note, marker string) string {
+func RenderPublishComment(closed CloseRecord, marker string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "**dibs:** `%s` closed as **%s**.\n", shortID, closed.Resolution)
+	fmt.Fprintf(&b, "**dibs:** closed as **%s**.\n", closed.Resolution)
 	if closed.PRURL != "" || closed.CommitSHA != "" || closed.Branch != "" {
 		b.WriteString("\n")
 	}
@@ -308,13 +277,13 @@ func RenderPublishComment(shortID string, closed CloseRecord, note, marker strin
 	} else if closed.Branch != "" {
 		fmt.Fprintf(&b, "- Branch: `%s`\n", closed.Branch)
 	}
-	if note != "" {
+	if summary := closed.PublicSummary; summary != "" {
 		b.WriteString("\n")
-		runes := []rune(note)
+		runes := []rune(summary)
 		if len(runes) > 2000 {
-			note = string(runes[:1999]) + "…"
+			summary = string(runes[:1999]) + "…"
 		}
-		for _, line := range strings.Split(note, "\n") {
+		for _, line := range strings.Split(summary, "\n") {
 			fmt.Fprintf(&b, "> %s\n", line)
 		}
 	}

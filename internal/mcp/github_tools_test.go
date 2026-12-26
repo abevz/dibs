@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/github"
@@ -47,6 +46,7 @@ func githubContent(t *testing.T, result map[string]any) map[string]any {
 }
 
 func TestMCPGitHubRoundTripAndCloseReplay(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("DIBS_LEASE_TOKEN", "")
 	t.Setenv("DIBS_OPERATOR_TOKEN", "")
 	t.Setenv("AF_OPERATOR_TOKEN", "")
@@ -80,7 +80,7 @@ func TestMCPGitHubRoundTripAndCloseReplay(t *testing.T) {
 	closeArgs := map[string]any{
 		"issue_id": shortID, "resolution": "done", "expected_version": claim["version"],
 		"lease_handle": claim["lease_handle"], "lease_generation": claim["lease_generation"],
-		"note": "fixed", "pr_url": "https://github.com/new/repo/pull/3",
+		"note": "private text", "public_summary": "fixed", "pr_url": "https://github.com/new/repo/pull/3",
 		"branch": "fix/login", "publish": true, "operation_id": "mcp-github-close-0001",
 	}
 	closed := githubContent(t, mcpWireCall(t, s, "close_issue", closeArgs))
@@ -88,7 +88,7 @@ func TestMCPGitHubRoundTripAndCloseReplay(t *testing.T) {
 	if closed["status"] != "closed" || publication["ok"] != true || publication["already"] != false || gh.createCalls != 1 {
 		t.Fatalf("close publish = %v, comments=%d", closed, gh.createCalls)
 	}
-	if gh.commentsURL != gh.issue.CommentsURL || !strings.Contains(gh.comments[0].Body, "https://github.com/new/repo/pull/3") || !strings.Contains(gh.comments[0].Body, "> fixed") {
+	if strings.Contains(gh.comments[0].Body, "private text") || gh.commentsURL != gh.issue.CommentsURL || !strings.Contains(gh.comments[0].Body, "https://github.com/new/repo/pull/3") || !strings.Contains(gh.comments[0].Body, "> fixed") {
 		t.Fatalf("wrong comment target/body: url=%q comments=%v", gh.commentsURL, gh.comments)
 	}
 	replayed := githubContent(t, mcpWireCall(t, s, "close_issue", closeArgs))
@@ -154,6 +154,7 @@ func TestMCPClosePublishRequiresGitHubKeyBeforeClose(t *testing.T) {
 }
 
 func TestMCPCloseReplayDoesNotPublishNewerClose(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("DIBS_LEASE_TOKEN", "")
 	t.Setenv("DIBS_OPERATOR_TOKEN", "scratch-operator-token")
 	t.Setenv("AF_OPERATOR_TOKEN", "")
@@ -174,13 +175,6 @@ func TestMCPCloseReplayDoesNotPublishNewerClose(t *testing.T) {
 		"operation_id": "mcp-old-close-0001",
 	}
 	first := githubContent(t, mcpWireCall(t, s, "close_issue", firstArgs))
-	closedAt, err := time.Parse(time.RFC3339, first["closed_at"].(string))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if wait := time.Until(closedAt.Add(time.Second)) + 20*time.Millisecond; wait > 0 {
-		time.Sleep(wait)
-	}
 	current, _, err := c.GetIssue(ctx, id)
 	if err != nil {
 		t.Fatal(err)
@@ -194,22 +188,23 @@ func TestMCPCloseReplayDoesNotPublishNewerClose(t *testing.T) {
 		"lease_handle": secondClaim["lease_handle"], "lease_generation": secondClaim["lease_generation"],
 		"operation_id": "mcp-new-close-0001",
 	}))
-	if second["closed_at"] == first["closed_at"] {
-		t.Fatalf("test requires distinct close timestamps: %v / %v", first, second)
+	if second["close_event_id"] == first["close_event_id"] {
+		t.Fatalf("expected distinct close event IDs: %v / %v", first, second)
 	}
 	firstArgs["publish"] = true
 	replayed := githubContent(t, mcpWireCall(t, s, "close_issue", firstArgs))
 	publication := replayed["publish"].(map[string]any)
-	if replayed["closed_at"] != first["closed_at"] || publication["error"].(map[string]any)["code"] != "stale_close" || gh.createCalls != 0 {
+	if replayed["close_event_id"] != first["close_event_id"] || publication["error"].(map[string]any)["code"] != "stale_close" || gh.createCalls != 0 {
 		t.Fatalf("stale replay published a newer close: %v, calls=%d", replayed, gh.createCalls)
 	}
-	newPublish := githubContent(t, mcpWireCall(t, s, "publish_issue", map[string]any{"issue_id": id}))
-	if newPublish["ok"] != true || gh.createCalls != 1 {
+	newPublish := githubContent(t, mcpWireCall(t, s, "publish_issue", map[string]any{"issue_id": id, "public_summary": "safe to share"}))
+	if newPublish["ok"] != true || gh.createCalls != 1 || !strings.Contains(gh.comments[0].Body, "> safe to share") {
 		t.Fatalf("new close publish = %v, calls=%d", newPublish, gh.createCalls)
 	}
 }
 
 func TestMCPClosePublishFailureAndSecretCode(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("DIBS_LEASE_TOKEN", "")
 	t.Setenv("DIBS_OPERATOR_TOKEN", "")
 	t.Setenv("AF_OPERATOR_TOKEN", "")
@@ -251,7 +246,7 @@ func TestMCPClosePublishFailureAndSecretCode(t *testing.T) {
 	secretClose := githubContent(t, mcpWireCall(t, s, "close_issue", map[string]any{
 		"issue_id": secretID, "resolution": "done", "expected_version": secretClaim["version"],
 		"lease_handle": secretClaim["lease_handle"], "lease_generation": secretClaim["lease_generation"],
-		"note": "contains " + rawToken, "publish": true,
+		"public_summary": "contains " + rawToken, "publish": true,
 	}))
 	if secretClose["status"] != "closed" || secretClose["publish"].(map[string]any)["error"].(map[string]any)["code"] != "secret_in_text" || gh.createCalls != 1 {
 		t.Fatalf("secret close = %v, comments=%d", secretClose, gh.createCalls)

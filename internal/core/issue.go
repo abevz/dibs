@@ -370,6 +370,7 @@ type CloseIssueRequest struct {
 	LeaseToken      string   `json:"lease_token"`
 	LeaseGeneration int64    `json:"lease_generation"`
 	Actor           string   `json:"actor,omitempty"`
+	PublicSummary   string   `json:"public_summary,omitempty"`
 	Note            string   `json:"note,omitempty"`
 	InvocationMode  string   `json:"invocation_mode,omitempty"`
 	OperationID     string   `json:"operation_id,omitempty"`
@@ -418,13 +419,14 @@ type OperatorReleaseIssueRequest struct {
 
 // CloseIssueResult is returned after a successful close.
 type CloseIssueResult struct {
-	Status      string `json:"status"`
-	Resolution  string `json:"resolution"`
-	Branch      string `json:"branch,omitempty"`
-	PRURL       string `json:"pr_url,omitempty"`
-	CommitSHA   string `json:"commit_sha,omitempty"`
-	ExternalKey string `json:"external_key,omitempty"`
-	ClosedAt    string `json:"closed_at"`
+	Status       string `json:"status"`
+	Resolution   string `json:"resolution"`
+	Branch       string `json:"branch,omitempty"`
+	PRURL        string `json:"pr_url,omitempty"`
+	CommitSHA    string `json:"commit_sha,omitempty"`
+	ExternalKey  string `json:"external_key,omitempty"`
+	ClosedAt     string `json:"closed_at"`
+	CloseEventID string `json:"close_event_id,omitempty"`
 }
 
 // AddDependencyRequest is the JSON body for POST /v1/issues/{issue_id}/dependencies.

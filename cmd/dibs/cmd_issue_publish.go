@@ -12,7 +12,22 @@ import (
 	"github.com/abevz/dibs/internal/github"
 )
 
-const issuePublishUsage = "Usage: dibs issue publish <issue-id>\nPublish the latest close result as a comment on its GitHub source. The closing note and branch are posted to GitHub publicly. Requires gh >= 2.48.0."
+const issuePublishDescription = "Publish close metadata and an optional public summary to GitHub. Internal notes stay local. Requires gh >= 2.48.0."
+const issuePublishUsage = "Usage: dibs issue publish <issue-id> [--public-summary <text>]\n" + issuePublishDescription
+
+// Register the shared publication option for both entry points before CLI
+// validation and help generation.
+func init() {
+	for _, command := range []string{"issue close", "issue publish"} {
+		route := commandRoutes[command]
+		route.flags += " --public-summary"
+		commandRoutes[command] = route
+	}
+	flagHelpText["--public-summary"] = flagHelp{"text", "Text for the public GitHub comment. A summary recorded at close cannot be replaced."}
+	flagHelpText["--publish"] = flagHelp{"", "Publish close metadata and any public summary to GitHub after local close (gh >= 2.48.0)."}
+	commandFlagHelpText["issue close"]["--note"] = flagHelp{"text", "Internal closing note. Never published to GitHub."}
+	commandDescriptions["issue publish"] = issuePublishDescription
+}
 
 type publishError = ghsync.PublishError
 type publishResult = ghsync.PublishResult
@@ -44,7 +59,18 @@ func runIssuePublish(ctx context.Context, c *client.Client, args []string) error
 		}
 		return err
 	}
-	result, err := publishForIssue(ctx, c, github.CLI{}, issue)
+	var token string
+	if usesLeaseFile() {
+		file, fileErr := readLeaseFile(args[0], 0)
+		if fileErr != nil {
+			if jsonOutput {
+				return reportPublishJSON(issue.ShortID, failedPublish(fileErr), fileErr)
+			}
+			return fileErr
+		}
+		token = file.Token
+	}
+	result, err := ghsync.PublishIssueWithSummary(ctx, c, github.CLI{}, issue, f["--public-summary"], token)
 	if err != nil {
 		if jsonOutput {
 			return reportPublishJSON(issue.ShortID, failedPublish(err), err)
@@ -72,8 +98,15 @@ func reportPublishJSON(shortID string, result publishResult, failure error) erro
 	return &reportedError{failure}
 }
 
-// publishAfterClose only computes a result. Callers print their successful
-// local close before printing any publication failure or retry guidance.
+func publishAfterCloseResult(ctx context.Context, c *client.Client, issueID string, req core.CloseIssueRequest, closed core.CloseIssueResult) publishResult {
+	result, err := ghsync.PublishCloseResult(ctx, c, github.CLI{}, issueID, closed, req.LeaseGeneration, req.LeaseToken)
+	if err != nil {
+		return failedPublish(err)
+	}
+	return result
+}
+
+// The issue run caller supplies only the lease token.
 func publishAfterClose(ctx context.Context, c *client.Client, issueID, leaseToken string) publishResult {
 	issue, _, err := c.GetIssue(ctx, issueID)
 	shortID := issue.ShortID
@@ -81,7 +114,7 @@ func publishAfterClose(ctx context.Context, c *client.Client, issueID, leaseToke
 		shortID = issueID
 	}
 	if err == nil {
-		result, publishErr := ghsync.PublishIssue(ctx, c, github.CLI{}, issue, leaseToken)
+		result, publishErr := publishForIssue(ctx, c, github.CLI{}, issue, leaseToken)
 		if publishErr == nil {
 			result.ShortID = shortID
 			return result
@@ -124,12 +157,4 @@ func printPublishFailure(result publishResult, shortID string) {
 
 func publishForIssue(ctx context.Context, c *client.Client, gh github.Client, issue core.Issue, leaseTokens ...string) (publishResult, error) {
 	return ghsync.PublishIssue(ctx, c, gh, issue, leaseTokens...)
-}
-
-func validatePublicText(note, branch string, leaseTokens ...string) error {
-	return ghsync.ValidatePublicText(note, branch, leaseTokens...)
-}
-
-func renderPublishComment(shortID string, closed closeRecord, note, marker string) string {
-	return ghsync.RenderPublishComment(shortID, closed, note, marker)
 }

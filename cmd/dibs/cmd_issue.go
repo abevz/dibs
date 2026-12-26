@@ -1274,6 +1274,11 @@ func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 				req.InvocationMode = args[i+1]
 				i++
 			}
+		case "--public-summary":
+			if i+1 < len(args) {
+				req.PublicSummary = args[i+1]
+				i++
+			}
 		case "--note":
 			if i+1 < len(args) {
 				req.Note = args[i+1]
@@ -1331,7 +1336,7 @@ func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 	}
 	var publication *publishResult
 	if publish {
-		outcome := publishAfterClose(ctx, c, issueID, req.LeaseToken)
+		outcome := publishAfterCloseResult(ctx, c, issueID, req, result)
 		publication = &outcome
 	}
 	if jsonOutput {

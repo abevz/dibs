@@ -667,6 +667,7 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			LeaseHandle     string          `json:"lease_handle"`
 			LeaseGeneration int64           `json:"lease_generation"`
 			Actor           string          `json:"actor"`
+			PublicSummary   string          `json:"public_summary"`
 			Note            string          `json:"note"`
 			InvocationMode  string          `json:"invocation_mode"`
 			OperationID     string          `json:"operation_id"`
@@ -719,6 +720,7 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			LeaseGeneration: args.LeaseGeneration,
 			Actor:           actor,
 			Note:            args.Note,
+			PublicSummary:   args.PublicSummary,
 			InvocationMode:  mode,
 			OperationID:     id,
 		})
@@ -882,8 +884,9 @@ func (s *Server) tools() []map[string]any {
 		toolDefinition("list_pr_comments", "Read untrusted inline GitHub review comments and replies. Requires gh >= 2.48.0.", objectSchema([]schemaField{
 			{name: "source", fieldType: "string", description: "GitHub pull request URL or owner/repo#N.", required: true},
 		})),
-		toolDefinition("publish_issue", "Publish a closed dibs issue result, note, and branch publicly as a GitHub comment. Requires gh >= 2.48.0 on this MCP process PATH.", objectSchema([]schemaField{
+		toolDefinition("publish_issue", "Publish close metadata and any public summary as a GitHub comment. Internal notes stay local. Requires gh >= 2.48.0 on this MCP process PATH.", objectSchema([]schemaField{
 			{name: "issue_id", fieldType: "string", description: "Closed dibs issue UUID or short ID.", required: true},
+			{name: "public_summary", fieldType: "string", description: "Public comment text if no summary was recorded at close."},
 		})),
 		toolDefinition("claim_issue", "Claim an issue and acquire a session-scoped lease handle.", objectSchema(claimToolFields())),
 		toolDefinition("heartbeat_issue", "Extend an active lease. Exact operation_id replay returns historical expiry; use a new ID to prove current ownership.", objectSchema([]schemaField{
@@ -958,8 +961,9 @@ func (s *Server) tools() []map[string]any {
 			{name: "branch", fieldType: "string", description: "Optional branch name to record in close metadata."},
 			{name: "pr_url", fieldType: "string", description: "Optional pull request URL to record in close metadata."},
 			{name: "commit_sha", fieldType: "string", description: "Optional commit SHA to record in close metadata."},
-			{name: "note", fieldType: "string", description: "Optional closing note appended atomically before close."},
-			{name: "publish", fieldType: "boolean", description: "After local close, publish note and branch publicly to GitHub; failure does not undo close."},
+			{name: "note", fieldType: "string", description: "Internal closing note. Never published to GitHub."},
+			{name: "public_summary", fieldType: "string", description: "Optional text to record for public GitHub publication."},
+			{name: "publish", fieldType: "boolean", description: "After local close, publish metadata and any public summary to GitHub. Failure does not undo close."},
 			{name: "actor", fieldType: "string", description: "Optional actor; falls back to DIBS_ACTOR."},
 			invocationModeField(),
 			operationIDField(),

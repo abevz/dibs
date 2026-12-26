@@ -134,7 +134,8 @@ func (e *publishOutcomeError) Error() string { return e.Result.Error.Message }
 
 func (s *Server) publishIssue(ctx context.Context, raw json.RawMessage) (any, error) {
 	var args struct {
-		IssueID string `json:"issue_id"`
+		IssueID       string `json:"issue_id"`
+		PublicSummary string `json:"public_summary"`
 	}
 	if err := unmarshalArgs(raw, &args); err != nil {
 		return nil, githubValidation(err.Error())
@@ -150,7 +151,7 @@ func (s *Server) publishIssue(ctx context.Context, raw json.RawMessage) (any, er
 	if err != nil {
 		return nil, &publishOutcomeError{Issue: shortID, Result: ghsync.Failure(err)}
 	}
-	result, err := ghsync.PublishWithSessionLeases(ctx, s.client, s.github, args.IssueID, s.leases.tokens()...)
+	result, err := ghsync.PublishIssueWithSummary(ctx, s.client, s.github, issue, args.PublicSummary, s.leases.tokens()...)
 	if err != nil {
 		return nil, &publishOutcomeError{Issue: shortID, Result: ghsync.Failure(err)}
 	}

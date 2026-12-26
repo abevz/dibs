@@ -197,7 +197,7 @@ func TestOfflinePublish(t *testing.T) {
 	h.RunCLIJSON(&result, "issue", "publish", id)
 	comments := h.GitHubComments("demo/example", 42)
 	if !result.OK || result.Already || len(comments) != 1 || result.URL == "" || result.URL != comments[0].URL ||
-		!strings.Contains(comments[0].Body, "> Verified offline") || !strings.Contains(comments[0].Body, "<!-- dibs:publish issue=") {
+		strings.Contains(comments[0].Body, "Verified offline") || !strings.Contains(comments[0].Body, "<!-- dibs:publish issue=") {
 		t.Fatalf("publish=%+v comments=%+v", result, comments)
 	}
 	result.OK, result.URL = false, ""

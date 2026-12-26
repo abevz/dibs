@@ -19,7 +19,6 @@ type Coordinator interface {
 	CreateIssue(context.Context, core.CreateIssueRequest) (core.Issue, error)
 	GetIssue(context.Context, string) (core.Issue, *core.IssueLease, error)
 	ListEvents(context.Context, string) ([]core.Event, error)
-	ListNotes(context.Context, string) ([]core.Note, error)
 }
 
 type ImportRequest struct {
