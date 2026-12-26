@@ -774,6 +774,9 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 		// short ID or UUID the caller used so validation needs no lookup.
 		file := leaseFile{Version: 1, IssueID: issueID, Token: resp.LeaseToken, Generation: resp.LeaseGeneration}
 		if err := publishLeaseFile(tokenPath, file); err != nil {
+			if replaySaved {
+				return fmt.Errorf("cannot publish --token-file: %w; existing lease remains active; retry with dibs issue claim %s --retry-last --token-file <writable-path>", err, issueID)
+			}
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			req := core.ReleaseRequest{LeaseToken: resp.LeaseToken, LeaseGeneration: resp.LeaseGeneration}
