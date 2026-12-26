@@ -14,35 +14,37 @@ import (
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/config"
+	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/daemonlog"
 )
 
-// EnsureDaemon starts the installed companion binary when the configured socket
-// is unavailable. dibsd's database lock decides which concurrent starter wins.
-func EnsureDaemon(ctx context.Context, cfg config.Config, daemonPath string) error {
+// EnsureDaemon returns the verified health of the daemon for cfg.DBPath,
+// starting the installed companion if the configured socket is unavailable.
+// dibsd's database lock decides which concurrent starter wins.
+func EnsureDaemon(ctx context.Context, cfg config.Config, daemonPath string) (core.Health, error) {
 	if err := config.ValidateSocketPath(cfg.SocketPath); err != nil {
-		return err
+		return core.Health{}, err
 	}
 	c := client.New(cfg.SocketPath)
 	if h, err := c.Health(ctx); err == nil {
 		if h.Status != "ok" || filepath.Clean(h.DBPath) != filepath.Clean(cfg.DBPath) {
-			return fmt.Errorf("daemon at %s is unhealthy or uses another database; run dibs doctor", cfg.SocketPath)
+			return core.Health{}, fmt.Errorf("daemon at %s is unhealthy or uses another database; run dibs doctor", cfg.SocketPath)
 		}
-		return nil
+		return h, nil
 	} else {
 		// A reachable socket must not be trusted when its database cannot be
 		// verified. This also avoids starting a second daemon over that socket.
 		if conn, dialErr := net.DialTimeout("unix", cfg.SocketPath, 200*time.Millisecond); dialErr == nil {
 			_ = conn.Close()
-			return fmt.Errorf("daemon at %s accepts connections but health cannot be verified: %w", cfg.SocketPath, err)
+			return core.Health{}, fmt.Errorf("daemon at %s accepts connections but health cannot be verified: %w", cfg.SocketPath, err)
 		}
 	}
 	if daemonPath == "" {
-		return fmt.Errorf("dibsd binary is missing; reinstall dibs or put dibsd next to dibs")
+		return core.Health{}, fmt.Errorf("dibsd binary is missing; reinstall dibs or put dibsd next to dibs")
 	}
 	logPath := daemonlog.Path(cfg.SocketPath)
 	if err := daemonlog.Prepare(logPath); err != nil {
-		return fmt.Errorf("prepare daemon log %s: %w", logPath, err)
+		return core.Health{}, fmt.Errorf("prepare daemon log %s: %w", logPath, err)
 	}
 	cmd := exec.Command(daemonPath)
 	cmd.Env = append(os.Environ(), "DIBS_INTERNAL_AUTOSTART=1", "DIBS_DB="+cfg.DBPath, "DIBS_SOCKET="+cfg.SocketPath)
@@ -50,7 +52,7 @@ func EnsureDaemon(ctx context.Context, cfg config.Config, daemonPath string) err
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start dibsd: %w", err)
+		return core.Health{}, fmt.Errorf("start dibsd: %w", err)
 	}
 
 	exited := make(chan error, 1)
@@ -63,13 +65,13 @@ func EnsureDaemon(ctx context.Context, cfg config.Config, daemonPath string) err
 	for {
 		if h, err := c.Health(ctx); err == nil && h.Status == "ok" {
 			if filepath.Clean(h.DBPath) != filepath.Clean(cfg.DBPath) {
-				return fmt.Errorf("daemon at %s uses another database; run dibs doctor", cfg.SocketPath)
+				return core.Health{}, fmt.Errorf("daemon at %s uses another database; run dibs doctor", cfg.SocketPath)
 			}
-			return nil
+			return h, nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return core.Health{}, ctx.Err()
 		case err := <-exited:
 			exitErr = err
 			// Another concurrent starter may have acquired the singleton lock.
@@ -78,9 +80,9 @@ func EnsureDaemon(ctx context.Context, cfg config.Config, daemonPath string) err
 		case <-timer.C:
 			message := startupLogTail(logPath)
 			if exitErr != nil {
-				return fmt.Errorf("dibsd failed to start: %v; %s (log: %s)", exitErr, message, logPath)
+				return core.Health{}, fmt.Errorf("dibsd failed to start: %v; %s (log: %s)", exitErr, message, logPath)
 			}
-			return fmt.Errorf("timed out waiting for dibsd at %s; %s (log: %s)", cfg.SocketPath, message, logPath)
+			return core.Health{}, fmt.Errorf("timed out waiting for dibsd at %s; %s (log: %s)", cfg.SocketPath, message, logPath)
 		case <-tick.C:
 		}
 	}

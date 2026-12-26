@@ -53,7 +53,7 @@ func runInitSetup(ctx context.Context, c *client.Client, cfg config.Config, args
 		fmt.Printf("Project: %s\nRepository: %s\nGit directory: %s\nWorktree: %s (%s)\n", info.Project, info.Repo, info.GitDir, info.Worktree, info.Branch)
 	}
 	if !dryRun {
-		if err := firstuse.EnsureDaemon(ctx, cfg, firstuse.FindDaemon()); err != nil {
+		if _, err := firstuse.EnsureDaemon(ctx, cfg, firstuse.FindDaemon()); err != nil {
 			return fmt.Errorf("init: %w", err)
 		}
 		if _, _, _, err := firstuse.Register(ctx, c, info, opts.Project != ""); err != nil {

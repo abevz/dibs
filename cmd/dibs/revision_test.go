@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/abevz/dibs/internal/testsocket"
@@ -35,30 +36,42 @@ func TestRevisionSkew(t *testing.T) {
 		daemonRevision string
 		args           []string
 		wantStderr     bool
+		wantHealth     int32
 	}{
 		{
 			name:           "mismatch prints warning",
 			daemonRevision: "old-revision",
 			args:           []string{"ls"},
 			wantStderr:     true,
+			wantHealth:     1,
 		},
 		{
 			name:           "match is silent",
 			daemonRevision: localRevision,
 			args:           []string{"ls"},
 			wantStderr:     false,
+			wantHealth:     1,
 		},
 		{
 			name:           "unknown daemon revision is silent",
 			daemonRevision: "unknown",
 			args:           []string{"ls"},
 			wantStderr:     false,
+			wantHealth:     1,
+		},
+		{
+			name:           "health checks revision without autostart",
+			daemonRevision: "old-revision",
+			args:           []string{"health"},
+			wantStderr:     true,
+			wantHealth:     2, // Revision probe and the command itself.
 		},
 		{
 			name:           "init ignores skew",
 			daemonRevision: "old-revision",
-			args:           []string{"init"},
+			args:           []string{"init", "--dry-run"},
 			wantStderr:     false,
+			wantHealth:     0,
 		},
 	}
 
@@ -74,31 +87,36 @@ func TestRevisionSkew(t *testing.T) {
 			}
 			defer l.Close()
 
+			var healthCalls atomic.Int32
 			mux := http.NewServeMux()
 			mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+				healthCalls.Add(1)
 				json.NewEncoder(w).Encode(map[string]any{"status": "ok", "revision": tt.daemonRevision, "db_path": dbPath})
 			})
-			// Mock /v1/projects for ls
-			mux.HandleFunc("/v1/projects", func(w http.ResponseWriter, r *http.Request) {
-				w.Write([]byte(`{"projects":[]}`))
+			mux.HandleFunc("/v1/issues", func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte(`{"issues":[]}`))
 			})
 			go http.Serve(l, mux)
 
 			runCmd := exec.Command(binPath, tt.args...)
-			// Run in a temp dir: `init` without --path writes AGENTS.md
-			// into the current directory.
 			runCmd.Dir = t.TempDir()
-			runCmd.Env = append(os.Environ(), "DIBS_SOCKET="+sockPath, "DIBS_DB="+dbPath)
+			runCmd.Env = append(os.Environ(), "DIBS_SOCKET="+sockPath, "DIBS_DB="+dbPath, "DIBS_NO_UPDATE_NOTIFIER=1")
 			var stderr bytes.Buffer
 			runCmd.Stderr = &stderr
 
-			_ = runCmd.Run() // exit code might be non-zero for some commands if mock is incomplete, that's fine
+			// Only init is expected to fail outside a Git repository.
+			if err := runCmd.Run(); err != nil && tt.args[0] != "init" {
+				t.Fatalf("dibs %v failed: %v\nstderr: %s", tt.args, err, stderr.String())
+			}
+			if got := healthCalls.Load(); got != tt.wantHealth {
+				t.Errorf("GET /healthz calls = %d, want %d", got, tt.wantHealth)
+			}
 
 			out := stderr.String()
 			hasWarning := strings.Contains(out, "restart dibsd")
 
-			if tt.wantStderr && !hasWarning {
-				t.Errorf("expected warning in stderr, got: %q", out)
+			if tt.wantStderr && !strings.Contains(out, "dibs revision test-revisio != daemon revision old-revision; restart dibsd") {
+				t.Errorf("expected revision warning in stderr, got: %q", out)
 			}
 			if !tt.wantStderr && hasWarning {
 				t.Errorf("expected no warning in stderr, got: %q", out)

@@ -18,12 +18,13 @@ import (
 	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/daemonlog"
+	"github.com/abevz/dibs/internal/testsocket"
 )
 
 func TestEnsureDaemonRejectsLongSocketBeforeStarting(t *testing.T) {
 	path := "/" + strings.Repeat("x", len(syscall.RawSockaddrUnix{}.Path))
 	cfg := config.Config{SocketPath: path, DBPath: filepath.Join(t.TempDir(), "db")}
-	err := EnsureDaemon(context.Background(), cfg, "/bin/false")
+	_, err := EnsureDaemon(context.Background(), cfg, "/bin/false")
 	if err == nil || !strings.Contains(err.Error(), "DIBS_SOCKET") {
 		t.Fatalf("EnsureDaemon error = %v, want path-length hint", err)
 	}
@@ -34,26 +35,41 @@ func TestEnsureDaemonRejectsLongSocketBeforeStarting(t *testing.T) {
 
 func TestEnsureDaemonUsesHealthyMatchingSocket(t *testing.T) {
 	dir := t.TempDir()
-	cfg := config.Config{DBPath: filepath.Join(dir, "data.db"), SocketPath: filepath.Join(dir, "daemon.sock")}
-	serverDB := cfg.DBPath
-	listener, err := net.Listen("unix", cfg.SocketPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "db_path": serverDB})
-	})
-	server := &http.Server{Handler: mux}
-	defer server.Close()
-	go server.Serve(listener)
-	if err := EnsureDaemon(context.Background(), cfg, ""); err != nil {
-		t.Fatal(err)
-	}
-	cfg.DBPath = filepath.Join(dir, "other.db")
-	if err := EnsureDaemon(context.Background(), cfg, ""); err == nil || !strings.Contains(err.Error(), "another database") {
-		t.Fatalf("mismatched database error = %v", err)
+	dbPath := filepath.Join(dir, "data.db")
+	for _, tt := range []struct {
+		name, status, db, wantErr string
+	}{
+		{"healthy", "ok", dir + "/./data.db", ""},
+		{"wrong database", "ok", filepath.Join(dir, "other.db"), "another database"},
+		{"unhealthy", "degraded", dbPath, "unhealthy"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Config{DBPath: dbPath, SocketPath: testsocket.Path(t)}
+			listener, err := net.Listen("unix", cfg.SocketPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			health := core.Health{Status: tt.status, DBPath: tt.db, Revision: "abc123"}
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(health)
+			})
+			server := &http.Server{Handler: mux}
+			defer server.Close()
+			go server.Serve(listener)
+
+			got, err := EnsureDaemon(t.Context(), cfg, "")
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("EnsureDaemon error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || got != health {
+				t.Fatalf("EnsureDaemon = %+v, %v, want %+v, nil", got, err, health)
+			}
+		})
 	}
 }
 
@@ -99,7 +115,7 @@ func TestEnsureDaemonRefusesUnverifiableReachableSocket(t *testing.T) {
 	})}
 	defer server.Close()
 	go server.Serve(listener)
-	if err := EnsureDaemon(context.Background(), cfg, ""); err == nil || !strings.Contains(err.Error(), "health cannot be verified") {
+	if _, err := EnsureDaemon(context.Background(), cfg, ""); err == nil || !strings.Contains(err.Error(), "health cannot be verified") {
 		t.Fatalf("unverifiable daemon accepted: %v", err)
 	}
 }
@@ -221,8 +237,12 @@ func TestActualAutostartDaemonLogsAndCleanup(t *testing.T) {
 			}
 		}
 	})
-	if err := EnsureDaemon(context.Background(), cfg, daemon); err != nil {
+	health, err := EnsureDaemon(context.Background(), cfg, daemon)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if health.Status != "ok" || health.DBPath != cfg.DBPath {
+		t.Fatalf("autostart health = %+v, want ok for %s", health, cfg.DBPath)
 	}
 	path := daemonlog.Path(cfg.SocketPath)
 	before, err := os.ReadFile(path)
