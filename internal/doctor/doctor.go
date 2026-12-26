@@ -166,6 +166,14 @@ func EvaluateDaemon(ctx context.Context, c *client.Client) (Result, *core.Health
 			Hint:    "Start or restart dibsd: " + restartDaemonHint(),
 		}, nil
 	}
+	if h.Status != "ok" {
+		return Result{
+			Name:    "Daemon reachable",
+			Status:  "WARN",
+			Message: fmt.Sprintf("Daemon is reachable but reports health status %q", h.Status),
+			Hint:    "Check the dibsd logs for database ping or safety snapshot failures",
+		}, &h
+	}
 	return Result{
 		Name:    "Daemon reachable",
 		Status:  "ok",
@@ -205,8 +213,7 @@ func evaluateBinaryVersion(h *core.Health, cliVersion string) Result {
 // exists to close.
 //
 // It is best-effort and never fails hard: if it can't determine either side
-// (not run from inside a git checkout, not run from the af-coordinator
-// checkout, or the daemon wasn't built with revision embedding), it reports
+// (outside the dibs checkout or without an embedded daemon revision), it reports
 // "ok" with an explanatory message rather than a false WARN.
 func EvaluateBinaryRevision(h *core.Health, e OSExec) Result {
 	return evaluateBinaryRevision(h, e, func() ([]byte, error) { return os.ReadFile("go.mod") })
@@ -229,7 +236,7 @@ func evaluateBinaryRevision(h *core.Health, e OSExec, readGoMod func() ([]byte, 
 		return Result{
 			Name:    name,
 			Status:  "ok",
-			Message: "Not run from inside the af-coordinator checkout; skipping staleness check",
+			Message: "Not run from inside the dibs checkout; skipping staleness check",
 		}
 	}
 	out, err := e.Command("git", "rev-parse", "HEAD")

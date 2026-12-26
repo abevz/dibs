@@ -58,8 +58,20 @@ and can delete the token file even when `close` fails.
 On failure, keep the file and run `dibs issue get <id> --json` to
 reread the issue version and active lease generation. Reconcile the failure,
 verify that the generation still matches your claim, and retry within the
-lease window. If the token is lost, stop and report. Never re-claim by holder
-name to recover it.
+lease window.
+
+If you lose the manual token file, pause work. Only the original claimant
+may recover it, and only after verifying that the last local journal entry
+for this issue belongs to that exact claim. If the entry is missing or
+ownership is uncertain, stop and report to the owner. Never re-claim by
+holder name.
+
+Replay with the original issue ID and a new file path using
+`dibs issue claim <id> --retry-last --token-file <new-path>`.
+The original claim response does not prove the lease is still live.
+Set `DIBS_LEASE_TOKEN_FILE` to the new path with `DIBS_LEASE_TOKEN` unset.
+Resume only after a fresh `dibs issue heartbeat <id>` succeeds. If recovery
+or the heartbeat fails, stop and report to the owner.
 
 Only the owner runs these recovery commands. Agents can propose them after
 checking `--help`. `dibs-op` denotes the owner's operator-authenticated dibs

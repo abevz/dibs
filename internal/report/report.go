@@ -85,7 +85,9 @@ type Inventory struct {
 }
 
 // ProjectStats combines a current inventory snapshot with trailing seven-day
-// throughput. Ready is a subset of Open, not an additional status.
+// throughput. Ready counts claimable issues with no active lease or unfinished
+// blockers. It includes both open issues and in_progress issues whose leases
+// have expired, so Ready can exceed Open.
 type ProjectStats struct {
 	LastEventAt string `json:"last_event_at,omitempty"`
 	Total       int    `json:"total"`
