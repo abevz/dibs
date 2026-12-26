@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,20 +9,23 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/operatorcontrol"
 	"github.com/abevz/dibs/internal/runoutput"
+	"github.com/mattn/go-isatty"
 )
 
 const issueRunUsage = "Usage: dibs issue run <issue-id> [--actor <name>] [--ttl <seconds>] [--require-complete] [--operator-control] [--operator-override --reason <text>] [--close-resolution done|cancelled] [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note <text>] [--invocation-mode interactive|scheduled|unknown] [--publish] -- <command> [args...]\n" + lifecycleHint +
-	"\nOwns claim -> heartbeat -> close/handoff around a single subprocess; the child receives the lease token in its environment, never in argv. On exit 0, closes with --close-resolution (default done). On any other exit, Ctrl-C, or missing explicit completion, records recovery context and retains the lease until its TTL; deliberate handoff remains an explicit action. On confirmed lease ownership loss (heartbeat rejected with lease_expired, or the lease window closing without proof), the child is terminated and the CLI exits non-zero with lease_expired without sending a close request."
+	"\nOwns claim -> heartbeat -> close/handoff around a single subprocess; the child receives the lease token in its environment, never in argv. On exit 0, closes with --close-resolution (default done) unless the child requested handoff with dibs hooks handoff --note 'HANDOFF: <next steps>'. On any other exit, Ctrl-C, or missing explicit completion, records recovery context and retains the lease until its TTL; deliberate handoff remains an explicit action. On confirmed lease ownership loss (heartbeat rejected with lease_expired, or the lease window closing without proof), the child is terminated and the CLI exits non-zero with lease_expired without sending a close request."
 
 // runIssueRun claims issueID, execs the given command with the lease
 // exported as environment variables, heartbeats in the background for the
@@ -140,16 +144,11 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	completionDir := ""
-	completionFile := ""
-	if requireComplete {
-		completionDir, err = os.MkdirTemp("", "dibs-run-*")
-		if err != nil {
-			return fmt.Errorf("create completion directory: %w", err)
-		}
-		defer os.RemoveAll(completionDir)
-		completionFile = completionDir + "/complete"
+	markerDir, err := os.MkdirTemp("", "dibs-run-*")
+	if err != nil {
+		return fmt.Errorf("create run marker directory: %w", err)
 	}
+	defer os.RemoveAll(markerDir)
 	holder, err := resolveActor(actor)
 	if err != nil {
 		return usageErr(issueRunUsage, err.Error())
@@ -192,17 +191,35 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	if host, hostErr := os.Hostname(); hostErr == nil {
 		sessionID = fmt.Sprintf("dibs-run:v1:%s:%d", host, os.Getpid())
 	}
+	claimReq := core.ClaimRequest{
+		Holder: holder, TTLSeconds: ttl, SessionID: sessionID, InvocationMode: invocationMode,
+		WorktreePath: controlReq.WorktreePath, OperatorOverride: operatorOverride, OverrideReason: overrideReason,
+		OperationID: newOperationID(),
+	}
+	journalPath, previous, err := journalClaimOperation(issueID, claimReq)
+	if err != nil {
+		return err
+	}
 	if operatorOverride {
 		c.SetOperatorToken(operatorToken)
 	}
-	claim, err := c.ClaimIssueWithRequest(ctx, issueID, core.ClaimRequest{
-		Holder: holder, TTLSeconds: ttl, SessionID: sessionID, InvocationMode: invocationMode,
-		WorktreePath: controlReq.WorktreePath, OperatorOverride: operatorOverride, OverrideReason: overrideReason,
-	})
+	claim, err := c.ClaimIssueWithRequest(ctx, issueID, claimReq)
 	if operatorOverride {
 		c.SetOperatorToken("")
 	}
 	if err != nil {
+		var rejection *client.ClientError
+		if errors.As(err, &rejection) {
+			restoreJournaledOperationID(journalPath, previous)
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "claim outcome is unconfirmed; it may already have committed.")
+		fmt.Fprintf(os.Stderr, "operation_id: %s\njournaled at: %s\n", claimReq.OperationID, journalPath)
+		if claimReq.WorktreePath == "" {
+			fmt.Fprintf(os.Stderr, "retry safely: dibs issue claim %s --retry-last --token-file <writable-path>\n", issueID)
+		} else {
+			fmt.Fprintf(os.Stderr, "dibs issue claim %s --retry-last cannot reproduce worktree_path %q; verify the lease before retrying.\n", issueID, claimReq.WorktreePath)
+		}
 		return err
 	}
 	if jsonOutput {
@@ -275,11 +292,15 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	hbWG.Add(1)
 	go func() {
 		defer hbWG.Done()
-		runHeartbeat(hbCtx, c, issueID, claim.LeaseToken, claim.LeaseGeneration, ttl, heartbeatInterval, knownExpiry, childCancel, lostCh, observe)
+		knownExpiry = runHeartbeat(hbCtx, c, issueID, claim.LeaseToken, claim.LeaseGeneration, ttl, heartbeatInterval, knownExpiry, childCancel, lostCh, observe)
 	}()
 
 	cmd := exec.CommandContext(childCtx, cmdArgs[0], cmdArgs[1:]...)
-	cmd.Stdin = os.Stdin
+	// A separate process group cannot safely read the foreground terminal.
+	// Leave stdin nil for EOF there, but forward pipes and redirected files.
+	if !isatty.IsTerminal(os.Stdin.Fd()) {
+		cmd.Stdin = os.Stdin
+	}
 	stdoutTail := runoutput.NewTailBuffer(runoutput.DefaultMaxStreamBytes)
 	stderrTail := runoutput.NewTailBuffer(runoutput.DefaultMaxStreamBytes)
 	stdoutDest := os.Stdout
@@ -298,10 +319,9 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 		"DIBS_ATTEMPT_ID="+claim.AttemptID,
 		"DIBS_ISSUE_ID="+issueID,
 		fmt.Sprintf("DIBS_EXPECTED_VERSION=%d", claim.Version),
+		"DIBS_COMPLETION_FILE="+filepath.Join(markerDir, "complete"),
+		"DIBS_HANDOFF_FILE="+filepath.Join(markerDir, "handoff"),
 	)
-	if requireComplete {
-		cmd.Env = append(cmd.Env, "DIBS_COMPLETION_FILE="+completionFile)
-	}
 	// exec.CommandContext's default cancellation is an immediate SIGKILL of
 	// only the process leader. Signal the isolated workload group so shells and
 	// their current children all get the same graceful-stop request.
@@ -372,56 +392,66 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	background := context.Background()
 	childExitedCleanly := runErr == nil
 
-	if runErr == nil && requireComplete {
-		marker, markerErr := os.ReadFile(completionFile)
-		completion, parseErr := parseCompletionMarker(marker)
-		if markerErr != nil || parseErr != nil {
-			runErr = errors.New("agent exited without dibs hooks complete")
-		} else {
-			if completion.PRURL != "" {
-				prURL = completion.PRURL
-			}
-			if completion.CommitSHA != "" {
-				commitSHA = completion.CommitSHA
-			}
-			if completion.Branch != "" {
-				branch = completion.Branch
-			}
-			if completion.Note != "" {
-				note = completion.Note
-			}
-		}
+	var completion completionMarker
+	var handoff string
+	var markerErr error
+	if runErr == nil {
+		completion, handoff, markerErr = readRunMarkers(markerDir, requireComplete)
+		runErr = markerErr
 	}
 	var safePointErr error
 	if runErr == nil {
 		safePointErr = checkCompletionSafePoint(background, c, issueID, claim.LeaseGeneration)
 		runErr = safePointErr
 	}
-	if runErr == nil {
-		expectedVersion := claim.Version
-		if controlEnabled {
-			expectedVersion = core.LatestIssueVersion
+	var finalizationErr error
+	if runErr == nil && handoff != "" {
+		req := core.HandoffRequest{
+			LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration,
+			Note: handoff, InvocationMode: invocationMode, OperationID: newOperationID(),
 		}
-		result, err := c.CloseIssue(background, issueID, core.CloseIssueRequest{
+		result, err := retryRunFinalization(ctx, knownExpiry, func(attempt context.Context) (core.HandoffResponse, error) {
+			return c.HandoffLeaseWithOperation(attempt, issueID, req)
+		})
+		if err == nil {
+			if jsonOutput {
+				return json.NewEncoder(os.Stdout).Encode(result)
+			}
+			printRecoveryContext(nil, result.Evidence)
+			fmt.Printf("Handoff note recorded: %s\nLease released.\n", result.Note.ID)
+			return nil
+		}
+		finalizationErr = fmt.Errorf("command succeeded but handoff failed: %w", err)
+	} else if runErr == nil {
+		// The child may have updated metadata. The daemon checks the live
+		// lease token, generation and expiry inside the close transaction.
+		req := core.CloseIssueRequest{
 			Resolution:      closeResolution,
-			Branch:          branch,
-			PRURL:           prURL,
-			CommitSHA:       commitSHA,
-			ExpectedVersion: expectedVersion,
+			Branch:          cmp.Or(completion.Branch, branch),
+			PRURL:           cmp.Or(completion.PRURL, prURL),
+			CommitSHA:       cmp.Or(completion.CommitSHA, commitSHA),
+			ExpectedVersion: core.LatestIssueVersion,
 			LeaseToken:      claim.LeaseToken,
 			LeaseGeneration: claim.LeaseGeneration,
 			Actor:           holder,
-			Note:            note,
+			Note:            cmp.Or(completion.Note, note),
 			InvocationMode:  invocationMode,
+			OperationID:     newOperationID(),
+		}
+		result, err := retryRunFinalization(ctx, knownExpiry, func(attempt context.Context) (core.CloseIssueResult, error) {
+			return c.CloseIssue(attempt, issueID, req)
 		})
 		if err == nil {
 			return printRunClose(background, c, result, issueID, claim.LeaseToken, publish)
 		}
-		var controlErr *client.ClientError
-		if !controlEnabled || !errors.As(err, &controlErr) || controlErr.Code != core.ErrControlRestricted {
-			return fmt.Errorf("command succeeded but close failed: %w", err)
+		finalizationErr = fmt.Errorf("command succeeded but close failed: %w", err)
+	}
+	if finalizationErr != nil {
+		var rejected *client.ClientError
+		if errors.As(finalizationErr, &rejected) && (rejected.Code == core.ErrLeaseExpired || rejected.Code == core.ErrControlStopped) {
+			return rejected
 		}
-		runErr = controlErr
+		runErr = finalizationErr
 	}
 
 	exitCode := 1
@@ -430,8 +460,8 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 		exitCode = exitErr.ExitCode()
 	}
 	handoffNote := fmt.Sprintf("HANDOFF: issue run command failed (exit %d)", exitCode)
-	if requireComplete && strings.Contains(runErr.Error(), "without dibs hooks complete") {
-		handoffNote = "HANDOFF: agent run ended without explicit completion"
+	if markerErr != nil {
+		handoffNote = "HANDOFF: " + markerErr.Error()
 	}
 	if ctx.Err() != nil {
 		handoffNote = "HANDOFF: issue run cancelled"
@@ -446,7 +476,13 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 		handoffNote = "HANDOFF: completion refused after the command exited successfully. " +
 			runoutput.RedactSecrets(safePointErr.Error(), secrets, redactExtra)
 	}
-	handoffNote += "\nRecovery pending; lease retained until TTL; heartbeat stopped."
+	if finalizationErr != nil {
+		// A lost reply can also mean the mutation already committed.
+		handoffNote = "HANDOFF: " + runoutput.RedactSecrets(finalizationErr.Error(), secrets, redactExtra)
+		handoffNote += "\nRecovery pending; verify issue and lease status before retrying; heartbeat stopped."
+	} else {
+		handoffNote += "\nRecovery pending; lease retained until TTL; heartbeat stopped."
+	}
 	handoffNote += runoutput.RedactSecrets(runWorkContext(), secrets, redactExtra)
 	noteBody := handoffNote
 	childExitCode := exitCode
@@ -464,19 +500,95 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	if _, noteErr := c.CreateNoteWithMode(background, issueID, holder, noteBody, invocationMode); noteErr != nil {
 		fmt.Fprintf(os.Stderr, "issue run: could not record recovery note: %v\n", noteErr)
 	}
-	fmt.Fprintf(os.Stderr, "issue run: command failed; lease retained until TTL (no further heartbeats). %s\n", handoffNote)
+	fmt.Fprintf(os.Stderr, "issue run: %s\n", handoffNote)
 	if tokenPath != "" {
-		fmt.Fprintf(os.Stderr, "Recovery: set DIBS_LEASE_TOKEN_FILE=%q and run dibs issue handoff %s --lease-generation %d --note 'HANDOFF: <verified work and next steps>' before expiry. Metadata: %s\n", tokenPath, issueID, claim.LeaseGeneration, strings.TrimSuffix(tokenPath, "lease-token")+"recovery.json")
+		fmt.Fprintf(os.Stderr, "Recovery: if the lease is still active, set DIBS_LEASE_TOKEN_FILE=%q and run dibs issue handoff %s --lease-generation %d --note 'HANDOFF: <verified work and next steps>' before expiry. Metadata: %s\n", tokenPath, issueID, claim.LeaseGeneration, strings.TrimSuffix(tokenPath, "lease-token")+"recovery.json")
 	}
 	if exitCode < 1 {
 		exitCode = 1
 	}
 
-	if completionDir != "" {
-		_ = os.RemoveAll(completionDir)
-	}
+	_ = os.RemoveAll(markerDir) // os.Exit skips deferred cleanup.
 	os.Exit(exitCode)
 	return nil // unreachable
+}
+
+// A marker requests one outcome. Only the supervisor mutates the lease,
+// after the child has exited and the final safe point has been checked.
+func readRunMarkers(dir string, requireComplete bool) (completionMarker, string, error) {
+	var empty completionMarker
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return empty, "", errors.New("cannot inspect run markers")
+	}
+	if len(entries) == 0 {
+		if requireComplete {
+			return empty, "", errors.New("agent run ended without explicit completion")
+		}
+		return empty, "", nil
+	}
+	if len(entries) != 1 {
+		return empty, "", errors.New("conflicting run markers")
+	}
+	entry := entries[0]
+	if !entry.Type().IsRegular() || (entry.Name() != "complete" && entry.Name() != "handoff") {
+		return empty, "", errors.New("invalid run marker file")
+	}
+	f, err := os.Open(filepath.Join(dir, entry.Name()))
+	if err != nil {
+		return empty, "", errors.New("cannot open run marker")
+	}
+	defer f.Close()
+	const maxMarkerBytes = 4 << 20
+	data, err := io.ReadAll(io.LimitReader(f, maxMarkerBytes+1))
+	if err != nil || len(data) > maxMarkerBytes || !utf8.Valid(data) {
+		return empty, "", errors.New("unreadable run marker")
+	}
+	if entry.Name() == "complete" {
+		completion, err := parseCompletionMarker(data)
+		if err != nil || (string(data) != "done\n" && completion == empty) {
+			return empty, "", errors.New("invalid completion marker")
+		}
+		return completion, "", nil
+	}
+	var note string
+	if json.Unmarshal(data, &note) != nil || core.ValidateHandoffRequest(core.HandoffRequest{Note: note}) != nil {
+		return empty, "", errors.New("invalid handoff marker")
+	}
+	return empty, note, nil
+}
+
+// Each caller constructs one immutable request, including its operation ID.
+// Bound retries even on a long lease so a sustained outage leaves recovery time.
+func retryRunFinalization[T any](ctx context.Context, expiry time.Time, send func(context.Context) (T, error)) (T, error) {
+	if limit := time.Now().Add(6 * time.Second); limit.Before(expiry) {
+		expiry = limit
+	}
+	ctx, cancel := context.WithDeadline(ctx, expiry)
+	defer cancel()
+	delay := 100 * time.Millisecond
+	var zero T
+	for {
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
+		if !time.Now().Before(expiry) {
+			return zero, context.DeadlineExceeded
+		}
+		attempt, stop := context.WithTimeout(ctx, 2*time.Second)
+		result, err := send(attempt)
+		stop()
+		var rejection *client.ClientError
+		if err == nil || (errors.As(err, &rejection) && rejection.Code != "internal_error") {
+			return result, err
+		}
+		select {
+		case <-ctx.Done():
+			return result, err
+		case <-time.After(delay):
+			delay = min(2*delay, time.Second)
+		}
+	}
 }
 
 func printRunClose(background context.Context, c *client.Client, result core.CloseIssueResult, issueID, token string, publish bool) error {
@@ -528,7 +640,7 @@ func signalCommandProcessGroup(cmd *exec.Cmd, signal syscall.Signal) error {
 // loss it terminates the child (stopChild) and reports a distinct
 // ownership-loss error on lostCh before returning, so the run loop can join it
 // and never close after ownership moved.
-func runHeartbeat(ctx context.Context, c *client.Client, issueID, leaseToken string, leaseGeneration int64, ttlSeconds int, interval time.Duration, knownExpiry time.Time, stopChild func(), lostCh chan<- *client.ClientError, observe func(context.Context, core.HeartbeatResponse, time.Time) error) {
+func runHeartbeat(ctx context.Context, c *client.Client, issueID, leaseToken string, leaseGeneration int64, ttlSeconds int, interval time.Duration, knownExpiry time.Time, stopChild func(), lostCh chan<- *client.ClientError, observe func(context.Context, core.HeartbeatResponse, time.Time) error) time.Time {
 	const initialRetryDelay = time.Second
 	const maxRetryDelay = 5 * time.Second
 
@@ -620,20 +732,20 @@ func runHeartbeat(ctx context.Context, c *client.Client, issueID, leaseToken str
 		remaining := time.Until(knownExpiry)
 		if remaining <= 0 {
 			reportLoss("known lease window closed without fresh proof")
-			return
+			return knownExpiry
 		}
 		deadline := time.NewTimer(remaining)
 		select {
 		case <-ctx.Done():
 			deadline.Stop()
-			return
+			return knownExpiry
 		case <-deadline.C:
 			reportLoss("known lease window closed without fresh proof")
-			return
+			return knownExpiry
 		case <-ticker.C:
 			deadline.Stop()
 			if !attempt() {
-				return
+				return knownExpiry
 			}
 		}
 	}

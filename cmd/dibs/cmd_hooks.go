@@ -16,7 +16,11 @@ import (
 	"github.com/abevz/dibs/internal/untrusted"
 )
 
-const hooksUsage = "Usage: dibs hooks <install|session-start|complete|activity|activity-hook>\nRun an agent with: dibs issue run <issue-id> --require-complete -- <agent command>"
+const hooksUsage = "Usage: dibs hooks <install|session-start|complete|handoff|activity|activity-hook>\nRun an agent with: dibs issue run <issue-id> --require-complete -- <agent command>"
+
+func init() {
+	commandDescriptions["hooks handoff"] = "Request handoff on successful child exit."
+}
 
 func runHooks(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) == 0 {
@@ -29,6 +33,8 @@ func runHooks(ctx context.Context, c *client.Client, args []string) error {
 		return hookSessionStart(ctx, c, args[1:])
 	case "complete":
 		return hookComplete(ctx, c, args[1:])
+	case "handoff":
+		return hookHandoff(ctx, c, args[1:])
 	case "activity":
 		return runHooksActivity(ctx, c, args[1:])
 	case "activity-hook":
@@ -58,39 +64,60 @@ func hookComplete(ctx context.Context, c *client.Client, args []string) error {
 			return usageErr(usage, "unknown flag: "+args[i])
 		}
 	}
-	path := os.Getenv("DIBS_COMPLETION_FILE")
+	content := []byte("done\n")
+	if len(args) != 0 {
+		data, err := json.Marshal(marker)
+		if err != nil {
+			return err
+		}
+		content = append(data, '\n')
+	}
+	if err := writeRunMarker(ctx, c, "complete", os.Getenv("DIBS_COMPLETION_FILE"), content); err != nil {
+		return err
+	}
+	fmt.Println("Completion recorded; the issue closes when the agent command exits successfully.")
+	return nil
+}
+
+func hookHandoff(ctx context.Context, c *client.Client, args []string) error {
+	const usage = "Usage: dibs hooks handoff --note '<next steps>'"
+	if len(args) != 2 || args[0] != "--note" {
+		return usageErr(usage, "one --note is required")
+	}
+	if err := core.ValidateHandoffRequest(core.HandoffRequest{Note: args[1]}); err != nil {
+		return usageErr(usage, err.Error())
+	}
+	content, err := json.Marshal(args[1])
+	if err != nil {
+		return err
+	}
+	if err := writeRunMarker(ctx, c, "handoff", os.Getenv("DIBS_HANDOFF_FILE"), content); err != nil {
+		return err
+	}
+	fmt.Println("Handoff requested for successful child exit.")
+	return nil
+}
+
+func writeRunMarker(ctx context.Context, c *client.Client, action, path string, content []byte) error {
 	if path == "" || os.Getenv("DIBS_LEASE_TOKEN") == "" || os.Getenv("DIBS_ISSUE_ID") == "" {
-		return fmt.Errorf("hooks complete requires an active dibs issue run --require-complete child")
+		return fmt.Errorf("hooks %s requires an active dibs issue run child", action)
 	}
 	generation, err := strconv.ParseInt(os.Getenv("DIBS_LEASE_GENERATION"), 10, 64)
 	if err != nil || generation <= 0 {
-		return fmt.Errorf("hooks complete requires a positive DIBS_LEASE_GENERATION")
+		return fmt.Errorf("hooks %s requires a positive DIBS_LEASE_GENERATION", action)
 	}
 	if err := checkCompletionSafePoint(ctx, c, os.Getenv("DIBS_ISSUE_ID"), generation); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return fmt.Errorf("create completion marker: %w", err)
-	}
-	content := []byte("done\n")
-	if len(args) != 0 {
-		content, err = json.Marshal(marker)
-		if err != nil {
-			f.Close()
-			return err
-		}
-		content = append(content, '\n')
+		return fmt.Errorf("create %s marker: %w", action, err)
 	}
 	if _, err = f.Write(content); err != nil {
 		f.Close()
 		return err
 	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	fmt.Println("Completion recorded; the issue closes when the agent command exits successfully.")
-	return nil
+	return f.Close()
 }
 
 func hookSessionStart(ctx context.Context, c *client.Client, args []string) error {

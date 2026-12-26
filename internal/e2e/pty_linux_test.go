@@ -78,18 +78,18 @@ func (p *PTY) Wait() error {
 func TestIssueRunPTY(t *testing.T) {
 	t.Parallel()
 	h, id := seeded(t)
-	// Check isatty without waiting for terminal color queries.
-	p := h.StartPTY([]string{"TERM=dumb"}, "issue", "run", id, "--note", "Checked stdin", "--", "sh", "-c", "test -t 0 && echo isatty=true")
+	// Keep the master idle. Reading to EOF must succeed without terminal input.
+	p := h.StartPTY([]string{"TERM=dumb"}, "issue", "run", id, "--note", "Checked stdin", "--", "sh", "-c", "test ! -t 0 && cat >/dev/null && echo stdin=eof")
 	lines := bufio.NewScanner(p.Master)
 	seen := false
 	for lines.Scan() {
-		if strings.TrimSpace(lines.Text()) == "isatty=true" {
+		if strings.TrimSpace(lines.Text()) == "stdin=eof" {
 			seen = true
 			break
 		}
 	}
 	if !seen {
-		t.Fatalf("child did not report a terminal: %v", lines.Err())
+		t.Fatalf("child did not reach EOF on non-terminal stdin: %v", lines.Err())
 	}
 	if err := p.Wait(); err != nil {
 		t.Fatal(err)
