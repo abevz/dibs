@@ -179,6 +179,40 @@ func RunDaemon(ctx context.Context, logger *slog.Logger, cfg config.Config, st s
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	if sweeper, ok := st.(interface {
+		RetireExpiredLeases(context.Context, time.Time) (int, error)
+	}); ok {
+		interval := 15 * time.Second
+		if raw := os.Getenv("DIBS_EXPIRY_SWEEP_INTERVAL"); raw != "" {
+			d, err := time.ParseDuration(raw)
+			if err != nil || d <= 0 || d > time.Minute {
+				return fmt.Errorf("DIBS_EXPIRY_SWEEP_INTERVAL must be a positive duration up to 60s")
+			}
+			interval = d
+		}
+		sweepCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		defer func() {
+			cancel()
+			<-done
+		}()
+		go func() {
+			defer close(done)
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-sweepCtx.Done():
+					return
+				case <-ticker.C:
+					if _, err := sweeper.RetireExpiredLeases(sweepCtx, time.Now().UTC()); err != nil && sweepCtx.Err() == nil {
+						logger.Warn("lease expiry sweep failed", "error", err)
+					}
+				}
+			}
+		}()
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
 		logger.Info("daemon started", "socket", cfg.SocketPath, "db", cfg.DBPath)

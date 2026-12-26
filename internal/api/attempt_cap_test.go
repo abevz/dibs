@@ -29,7 +29,7 @@ func TestAttemptCapHTTPClaimAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Leave the issue in_progress with no active lease so only the cap
-	// can exclude it from ready. A handoff would set the status to blocked.
+	// can exclude it from ready. The sweep would set the status to blocked.
 	if _, err := db.ExecContext(ctx, `UPDATE leases SET expires_at = ? WHERE issue_id = ?`,
 		time.Now().UTC().Add(-time.Second).Format(time.RFC3339), issue.ID); err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestAttemptCapHTTPClaimAndReset(t *testing.T) {
 		block := got.DispatchBlock
 		if got.ID != issue.ID || got.Status != "in_progress" || got.Holder != "" ||
 			block == nil || block.Code != core.DispatchBlockAttemptCap ||
-			block.Attempts != 1 || block.MaxAttempts != 1 || block.Summary != "attempt cap reached (1/1)" {
+			block.Attempts != 1 || block.MaxAttempts != 1 || block.Reason != "failure_budget" || block.Summary != "attempt cap reached (1/1) [failure_budget]" {
 			t.Fatalf("GET %s returned issue %+v with block %+v", route, got, block)
 		}
 	}
