@@ -157,8 +157,13 @@ func (c Cache) Refresh(ctx context.Context, source Source, current string, pre, 
 	return r, nil
 }
 
+// NotifierEnabled controls only background checks by the daemon.
+func NotifierEnabled() bool {
+	return os.Getenv("DIBS_ENABLE_UPDATE_NOTIFIER") == "1" && os.Getenv("DIBS_NO_UPDATE_NOTIFIER") != "1"
+}
+
 func RefreshLoop(ctx context.Context, current string) {
-	if _, err := parseVersion(current); err != nil || os.Getenv("DIBS_NO_UPDATE_NOTIFIER") == "1" {
+	if _, err := parseVersion(current); err != nil || !NotifierEnabled() {
 		return
 	}
 	c := DefaultCache()

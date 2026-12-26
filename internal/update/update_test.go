@@ -547,3 +547,30 @@ func TestHomebrewReceiptRefusedWithCustomCellar(t *testing.T) {
 		t.Fatalf("created updater state: %v", err)
 	}
 }
+
+func TestRefreshLoopOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		name, enable, disable string
+		wantAttempt           bool
+	}{
+		{"default", "", "", false},
+		{"non-explicit", "true", "", false},
+		{"enabled", "1", "", true},
+		{"disable wins", "1", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			t.Setenv("DIBS_ENABLE_UPDATE_NOTIFIER", tc.enable)
+			t.Setenv("DIBS_NO_UPDATE_NOTIFIER", tc.disable)
+			// Refresh reserves an attempt before HTTP. Cancel transport and
+			// the daily timer so even the enabled case stays offline.
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			RefreshLoop(ctx, "v1.0.0")
+			_, err := os.Stat(DefaultCache().Path)
+			if tc.wantAttempt && err != nil || !tc.wantAttempt && !os.IsNotExist(err) {
+				t.Fatalf("want attempt=%t, cache stat: %v", tc.wantAttempt, err)
+			}
+		})
+	}
+}
