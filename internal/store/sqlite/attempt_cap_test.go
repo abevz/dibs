@@ -29,11 +29,26 @@ func capClaim(t *testing.T, s *Store, issue core.Issue, holder string) core.Clai
 	return claim
 }
 
-func capHandoff(t *testing.T, s *Store, issue core.Issue, claim core.ClaimResponse) {
+func capFailedHandoff(t *testing.T, s *Store, issue core.Issue, claim core.ClaimResponse) {
 	t.Helper()
-	if _, err := s.HandoffLease(t.Context(), issue.ID, core.HandoffRequest{
-		LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration, Note: "HANDOFF: attempt failed",
-	}); err != nil {
+	capHandoffWithReason(t, s, issue, claim, "failed")
+}
+
+// The public handoff endpoint always uses "handoff". Exercise explicit
+// outcomes at the transaction boundary that records the end reason.
+func capHandoffWithReason(t *testing.T, s *Store, issue core.Issue, claim core.ClaimResponse, reason string) {
+	t.Helper()
+	tx, err := s.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := handoffLeaseInTx(t.Context(), tx, issue.ID, core.HandoffRequest{
+		LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration, Note: "HANDOFF: next steps",
+	}, "unknown", time.Now().UTC(), reason); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -78,7 +93,7 @@ func assertCapBlock(t *testing.T, issue core.Issue, count, max int) {
 	t.Helper()
 	block := issue.DispatchBlock
 	if block == nil || block.Code != core.DispatchBlockAttemptCap || block.Attempts != count ||
-		block.MaxAttempts != max || block.Summary != fmt.Sprintf("attempt cap reached (%d/%d)", count, max) {
+		block.MaxAttempts != max || block.Reason != "failure_budget" || block.Summary != fmt.Sprintf("attempt cap reached (%d/%d) [failure_budget]", count, max) {
 		t.Fatalf("dispatch block %+v, want %d/%d", block, count, max)
 	}
 }
@@ -125,7 +140,7 @@ func assertCapAudit(t *testing.T, s *Store, issue core.Issue, wantOutcomes []str
 		}
 		err := json.Unmarshal([]byte(event.PayloadJSON), &data)
 		if err != nil || event.Actor != "system" || data.Attempts != count || data.MaxAttempts != count ||
-			data.Reason != "attempt cap reached" || len(data.Generations) != count {
+			data.Reason != "failure_budget" || len(data.Generations) != count {
 			t.Fatalf("cap event=%+v payload=%+v err=%v", event, data, err)
 		}
 		for i, claim := range claims {
@@ -139,14 +154,14 @@ func assertCapAudit(t *testing.T, s *Store, issue core.Issue, wantOutcomes []str
 	}
 }
 
-func TestAttemptCapSuppressesHandoffsAndExpiries(t *testing.T) {
+func TestAttemptCapFailedHandoffsAndExpiries(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		outcomes []string
 	}{
-		{"handoffs", []string{"handoff", "handoff", "handoff"}},
+		{"failures", []string{"failed", "failed", "failed"}},
 		{"expiries", []string{"expired", "expired", "expired"}},
-		{"mixed", []string{"expired", "handoff", "expired"}},
+		{"mixed", []string{"expired", "failed", "expired"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, issue := newAttemptCapIssue(t, "")
@@ -156,8 +171,8 @@ func TestAttemptCapSuppressesHandoffsAndExpiries(t *testing.T) {
 				assertCapReady(t, s, issue, true)
 				claim := capClaim(t, s, issue, fmt.Sprintf("worker-%d", i+1))
 				claims = append(claims, claim)
-				if outcome == "handoff" {
-					capHandoff(t, s, issue, claim)
+				if outcome == "failed" {
+					capFailedHandoff(t, s, issue, claim)
 				} else {
 					capExpire(t, s, issue)
 				}
@@ -173,7 +188,7 @@ func TestAttemptCapSuppressesHandoffsAndExpiries(t *testing.T) {
 			before := getCapIssue(t, s, issue.ID)
 			assertCapBlock(t, before, 3, 3)
 			wantStatus := "in_progress"
-			if tc.name == "handoffs" {
+			if tc.name == "failures" {
 				wantStatus = "blocked"
 			}
 			if before.Status != wantStatus {
@@ -212,7 +227,7 @@ func TestAttemptCapDeduplicatesPersistedAndCurrentExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, err := issueAttemptCapState(t.Context(), s.db, issue.ID, time.Now().UTC().Format(time.RFC3339))
-	if err != nil || state.count != 1 || state.attempts[0].generation != claim.LeaseGeneration {
+	if err != nil || len(state.failures) != 1 || state.failures[0].generation != claim.LeaseGeneration {
 		t.Fatalf("state=%+v err=%v", state, err)
 	}
 	assertCapReady(t, s, issue, true)
@@ -244,8 +259,8 @@ func TestAttemptCapIgnoresVoluntaryAndOperatorRelease(t *testing.T) {
 	applyControl(t, s, "issue", issue.ID, core.ControlResume)
 	assertCapReady(t, s, issue, true)
 	next := capClaim(t, s, issue, "worker-1")
-	capHandoff(t, s, issue, next)
-	assertCapAudit(t, s, issue, []string{"handoff"}, []core.ClaimResponse{next})
+	capFailedHandoff(t, s, issue, next)
+	assertCapAudit(t, s, issue, []string{"failed"}, []core.ClaimResponse{next})
 }
 
 func TestAttemptCapResetsOnCloseAndReopen(t *testing.T) {
@@ -253,7 +268,7 @@ func TestAttemptCapResetsOnCloseAndReopen(t *testing.T) {
 		t.Run(fmt.Sprintf("operator_close=%v", operatorClose), func(t *testing.T) {
 			s, issue := newAttemptCapIssue(t, "2")
 			ctx := t.Context()
-			capHandoff(t, s, issue, capClaim(t, s, issue, "failed"))
+			capFailedHandoff(t, s, issue, capClaim(t, s, issue, "failed"))
 			success := capClaim(t, s, issue, "success")
 			var err error
 			if operatorClose {
@@ -279,9 +294,9 @@ func TestAttemptCapResetsOnCloseAndReopen(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			capHandoff(t, s, issue, capClaim(t, s, issue, "first after close"))
+			capFailedHandoff(t, s, issue, capClaim(t, s, issue, "first after close"))
 			assertCapReady(t, s, issue, true)
-			capHandoff(t, s, issue, capClaim(t, s, issue, "second after close"))
+			capFailedHandoff(t, s, issue, capClaim(t, s, issue, "second after close"))
 			assertCapBlock(t, getCapIssue(t, s, issue.ID), 2, 2)
 		})
 	}
@@ -291,7 +306,7 @@ func TestAttemptCapOverridePreservesDependenciesAndOwnership(t *testing.T) {
 	s, issue := newAttemptCapIssue(t, "1")
 	ctx := t.Context()
 	first := capClaim(t, s, issue, "worker")
-	capHandoff(t, s, issue, first)
+	capFailedHandoff(t, s, issue, first)
 	blocker := createDispatchIssue(t, s, "", "")
 	if err := s.AddDependency(ctx, issue.ID, core.AddDependencyRequest{
 		DependsOn: blocker.ID, Kind: "blocks", Actor: "fixture",
@@ -315,7 +330,7 @@ func TestAttemptCapOverridePreservesDependenciesAndOwnership(t *testing.T) {
 func TestOperatorResetAttemptsReopensAndReplays(t *testing.T) {
 	s, issue := newAttemptCapIssue(t, "1")
 	ctx := t.Context()
-	capHandoff(t, s, issue, capClaim(t, s, issue, "worker"))
+	capFailedHandoff(t, s, issue, capClaim(t, s, issue, "worker"))
 	capped := getCapIssue(t, s, issue.ID)
 	req := core.OperatorResetAttemptsRequest{Actor: "owner", Reason: "review complete",
 		ExpectedVersion: capped.Version - 1, OperationID: "reset-tested-attempts"}
@@ -336,7 +351,7 @@ func TestOperatorResetAttemptsReopensAndReplays(t *testing.T) {
 	different.Reason = "changed"
 	_, err = s.OperatorResetAttempts(ctx, issue.ID, different)
 	requireCoordinationErrorCode(t, err, core.ErrIdempotencyConflict)
-	capHandoff(t, s, issue, active)
+	capFailedHandoff(t, s, issue, active)
 	assertCapBlock(t, getCapIssue(t, s, issue.ID), 1, 1)
 	events, err := s.ListEvents(ctx, issue.ID)
 	if err != nil {
@@ -377,9 +392,12 @@ func TestOperatorResetAttemptsRetiresOnlyExpiredLease(t *testing.T) {
 			if !expired {
 				_, err := s.ClaimIssue(ctx, issue.ID, "another", 30)
 				requireCoordinationErrorCode(t, err, core.ErrLeaseHeld)
-				capHandoff(t, s, issue, claim)
+				capFailedHandoff(t, s, issue, claim)
 				assertCapBlock(t, getCapIssue(t, s, issue.ID), 1, 1)
 				return
+			}
+			if reset.Status != "open" || reset.ClaimedAt != "" {
+				t.Fatalf("reset kept expired ownership: %+v", reset)
 			}
 			events, err := s.ListEvents(ctx, issue.ID)
 			if err != nil || len(events) < 2 || events[len(events)-2].EventType != "lease_expired" ||
@@ -398,7 +416,7 @@ func TestOperatorResetAttemptsRetiresOnlyExpiredLease(t *testing.T) {
 func TestAttemptCapDisabledAndControlPrecedence(t *testing.T) {
 	s, issue := newAttemptCapIssue(t, "0")
 	for range 4 {
-		capHandoff(t, s, issue, capClaim(t, s, issue, "worker"))
+		capFailedHandoff(t, s, issue, capClaim(t, s, issue, "worker"))
 	}
 	assertCapReady(t, s, issue, true)
 	if got := getCapIssue(t, s, issue.ID); got.Status != "open" || got.DispatchBlock != nil {
@@ -413,4 +431,159 @@ func TestAttemptCapDisabledAndControlPrecedence(t *testing.T) {
 	requireCoordinationErrorCode(t, err, core.ErrControlRestricted)
 	applyControl(t, s, "issue", issue.ID, core.ControlResume)
 	assertCapBlock(t, getCapIssue(t, s, issue.ID), 4, 3)
+}
+
+func TestAttemptCapProgressPreservesFailures(t *testing.T) {
+	s, issue := newAttemptCapIssue(t, "2")
+	capFailedHandoff(t, s, issue, capClaim(t, s, issue, "first"))
+	for _, reason := range []string{"handoff", "progress", "review", "blocked", "need_owner"} {
+		capHandoffWithReason(t, s, issue, capClaim(t, s, issue, "worker"), reason)
+		assertCapReady(t, s, issue, true)
+	}
+	capFailedHandoff(t, s, issue, capClaim(t, s, issue, "second"))
+	assertCapBlock(t, getCapIssue(t, s, issue.ID), 2, 2)
+}
+
+func TestInteractiveClaimOnlyBypassesAttemptCap(t *testing.T) {
+	s, issue := newAttemptCapIssue(t, "1")
+	ctx := t.Context()
+	req := core.ClaimRequest{Holder: "worker", TTLSeconds: 30, InteractiveClaim: true, OperationID: "interactive-cap-replay"}
+	first := capClaim(t, s, issue, "worker-1")
+	capExpire(t, s, issue)
+	for _, other := range []core.ClaimRequest{
+		{Holder: "worker", TTLSeconds: 30, InvocationMode: "interactive"},
+		{Holder: "worker", TTLSeconds: 30, InteractiveClaim: true, InvocationMode: "scheduled"},
+	} {
+		_, err := s.ClaimIssueWithOperation(ctx, issue.ID, other)
+		requireCoordinationErrorCode(t, err, core.ErrAttemptCapReached)
+	}
+	applyControl(t, s, "issue", issue.ID, core.ControlPause)
+	_, err := s.ClaimIssueWithOperation(ctx, issue.ID, req)
+	requireCoordinationErrorCode(t, err, core.ErrControlRestricted)
+	applyControl(t, s, "issue", issue.ID, core.ControlResume)
+	blocker := createDispatchIssue(t, s, "", "")
+	if err := s.AddDependency(ctx, issue.ID, core.AddDependencyRequest{
+		DependsOn: blocker.ID, Kind: "blocks", Actor: "fixture",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.ClaimIssueWithOperation(ctx, issue.ID, req)
+	requireCoordinationErrorCode(t, err, core.ErrIssueNotReady)
+	if err := s.RemoveDependency(ctx, issue.ID, blocker.ID, "blocks", "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := s.ClaimIssueWithOperation(ctx, issue.ID, req)
+	if err != nil || !strings.Contains(claim.Warning, "failure_budget") {
+		t.Fatalf("warning=%q err=%v", claim.Warning, err)
+	}
+	req.InteractiveClaim = false
+	_, err = s.ClaimIssueWithOperation(ctx, issue.ID, req)
+	requireCoordinationErrorCode(t, err, core.ErrIdempotencyConflict)
+	req.InteractiveClaim = true
+	req.OperationID = ""
+	_, err = s.ClaimIssueWithOperation(ctx, issue.ID, req)
+	requireCoordinationErrorCode(t, err, core.ErrLeaseHeld)
+	capHandoffWithReason(t, s, issue, claim, "progress")
+	assertCapReady(t, s, issue, false)
+	assertCapBlock(t, getCapIssue(t, s, issue.ID), 1, 1)
+	assertCapAudit(t, s, issue, []string{"expired"}, []core.ClaimResponse{first})
+
+	manual, err := s.UpdateIssue(ctx, blocker.ID, core.UpdateIssueRequest{
+		Status: "blocked", Actor: "fixture", ExpectedVersion: blocker.Version,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.ClaimIssueWithOperation(ctx, manual.ID, req)
+	requireCoordinationErrorCode(t, err, core.ErrConflict)
+}
+
+func releaseAfter(t *testing.T, s *Store, issue core.Issue, duration time.Duration) {
+	t.Helper()
+	claim := capClaim(t, s, issue, "worker")
+	start, err := time.Parse(time.RFC3339, getCapIssue(t, s, issue.ID).ClaimedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReleaseLease(t.Context(), issue.ID, claim.LeaseToken, claim.LeaseGeneration, start.Add(duration)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFastChurnDurationAndReset(t *testing.T) {
+	s, issue := newAttemptCapIssue(t, "3")
+	ctx := t.Context()
+	capFailedHandoff(t, s, issue, capClaim(t, s, issue, "worker"))
+	for range 4 {
+		releaseAfter(t, s, issue, time.Second)
+	}
+	releaseAfter(t, s, issue, time.Minute)
+	for range 4 {
+		releaseAfter(t, s, issue, 59*time.Second)
+		assertCapReady(t, s, issue, true)
+	}
+	claim := capClaim(t, s, issue, "worker")
+	got, err := s.UpdateIssue(ctx, issue.ID, core.UpdateIssueRequest{
+		Actor: "worker", ExpectedVersion: claim.Version, Title: "Released", ReleaseLease: true,
+		LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration,
+	})
+	if err != nil || got.Status != "blocked" || got.Version != claim.Version+1 {
+		t.Fatalf("update and release = %+v err=%v", got, err)
+	}
+	block := getCapIssue(t, s, issue.ID).DispatchBlock
+	if block == nil || block.Reason != "fast_churn" || block.Attempts != 5 || block.MaxAttempts != 5 {
+		t.Fatalf("fast churn block = %+v", block)
+	}
+	reset, err := s.OperatorResetAttempts(ctx, issue.ID, core.OperatorResetAttemptsRequest{
+		Actor: "owner", Reason: "reviewed", ExpectedVersion: got.Version,
+	})
+	if err != nil || reset.Status != "open" || reset.DispatchBlock != nil {
+		t.Fatalf("reset = %+v err=%v", reset, err)
+	}
+	state, err := issueAttemptCapState(ctx, s.db, issue.ID, time.Now().UTC().Format(time.RFC3339))
+	if err != nil || len(state.failures) != 0 || len(state.fastReleases) != 0 {
+		t.Fatalf("state after reset: %+v err=%v", state, err)
+	}
+	releaseAfter(t, s, issue, 0)
+	assertCapReady(t, s, issue, true)
+}
+
+func TestFastChurnDisabled(t *testing.T) {
+	s, issue := newAttemptCapIssue(t, "0")
+	for range 6 {
+		releaseAfter(t, s, issue, 0)
+	}
+	assertCapReady(t, s, issue, true)
+}
+
+func TestRetireExpiredLeasesBoundary(t *testing.T) {
+	s, issue := newAttemptCapIssue(t, "1")
+	ctx := t.Context()
+	other := createDispatchIssue(t, s, "", "")
+	active := capClaim(t, s, other, "active")
+	claim, err := s.ClaimIssue(ctx, issue.ID, "worker-1", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expires, err := time.Parse(time.RFC3339, claim.ExpiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int{0, 1, 0} {
+		when := expires
+		if i == 0 {
+			when = when.Add(-time.Second)
+		}
+		if n, err := s.RetireExpiredLeases(ctx, when); err != nil || n != want {
+			t.Fatalf("sweep %d: retired=%d err=%v", i, n, err)
+		}
+	}
+	got := getCapIssue(t, s, issue.ID)
+	if got.Status != "blocked" || got.Version != claim.Version+1 || got.ClaimedAt != "" {
+		t.Fatalf("retired issue = %+v", got)
+	}
+	assertCapAudit(t, s, issue, []string{"expired"}, []core.ClaimResponse{claim})
+	if got := getCapIssue(t, s, other.ID); got.Status != "in_progress" || got.Version != active.Version {
+		t.Fatalf("active issue changed: %+v", got)
+	}
 }

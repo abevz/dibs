@@ -227,6 +227,10 @@ func TestDispatchCLIWithScratchDaemon(t *testing.T) {
 	childIssue := newIssue("Project issue in a paused checkout")
 	marker := filepath.Join(home, "child-ran")
 	child := []string{"--", "sh", "-c", `test "${DIBS_OPERATOR_TOKEN+x}" != x && touch "$1"`, "child", marker}
+	out = run(subdir, 7, "--json", "issue", "claim", childIssue.ShortID)
+	if !strings.Contains(string(out), "paused by operator (worktree, operator_review)") {
+		t.Fatalf("interactive claim missed checkout control: %s", out)
+	}
 	out = run(subdir, 7, append([]string{"--json", "issue", "run", childIssue.ShortID}, child...)...)
 	if !strings.Contains(string(out), "paused by operator (worktree, operator_review)") {
 		t.Fatalf("issue run missed checkout control: %s", out)
@@ -251,10 +255,12 @@ func TestDispatchCLIWithScratchDaemon(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.HandoffLease(ctx, issue.ID, core.HandoffRequest{
-			LeaseToken: attempt.LeaseToken, LeaseGeneration: attempt.LeaseGeneration, Note: "HANDOFF: failed attempt",
-		}); err != nil {
+		expires, err := time.Parse(time.RFC3339, attempt.ExpiresAt)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if n, err := st.RetireExpiredLeases(ctx, expires); err != nil || n != 1 {
+			t.Fatalf("retired %d leases: %v", n, err)
 		}
 		return issue
 	}
@@ -263,7 +269,7 @@ func TestDispatchCLIWithScratchDaemon(t *testing.T) {
 	if !strings.Contains(string(out), "attempt cap reached (1/1)") {
 		t.Fatalf("missing cap in issue get: %s", out)
 	}
-	out = run(home, 7, "--json", "issue", "claim", capped.ShortID)
+	out = run(home, 7, "--json", "issue", "claim", capped.ShortID, "--invocation-mode", "scheduled")
 	if !strings.Contains(string(out), `"code":"attempt_cap_reached"`) {
 		t.Fatalf("missing typed cap refusal: %s", out)
 	}

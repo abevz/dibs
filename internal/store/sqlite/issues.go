@@ -689,13 +689,8 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 			return core.ClaimResponse{}, err
 		}
 	}
-	if issue.Status == "blocked" {
-		if !capState.capped(max) {
-			return core.ClaimResponse{}, core.NewAPIError(core.ErrConflict, "issue cannot be claimed from status: blocked")
-		}
-		if !req.OperatorOverride {
-			return core.ClaimResponse{}, rejectCappedClaim(ctx, tx, issueID, capState, max, nowStr)
-		}
+	if issue.Status == "blocked" && (capState.manualBlock || capState.recordedReason == "" || capState.block(max) == nil) {
+		return core.ClaimResponse{}, core.NewAPIError(core.ErrConflict, "issue cannot be claimed from status: blocked")
 	}
 
 	var eligible bool
@@ -719,15 +714,41 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 	if err != nil {
 		return core.ClaimResponse{}, err
 	}
-	if block != nil {
-		if block.Code == core.DispatchBlockOperatorControl {
-			return core.ClaimResponse{}, core.NewAPIError(core.ErrControlRestricted, "claim blocked by operator control: "+block.Summary)
-		}
-		return core.ClaimResponse{}, rejectCappedClaim(ctx, tx, issueID, capState, max, nowStr)
+	if block != nil && block.Code == core.DispatchBlockOperatorControl {
+		return core.ClaimResponse{}, core.NewAPIError(core.ErrControlRestricted, "claim blocked by operator control: "+block.Summary)
 	}
 
 	if err := retireExpiredLeaseInTx(ctx, tx, issueID, nowStr); err != nil {
 		return core.ClaimResponse{}, err
+	}
+	// An override skips dispatch restrictions, but a newly expired attempt
+	// still belongs in the cap audit before the replacement claim.
+	if req.OperatorOverride {
+		block = capState.block(max)
+	}
+	var warning string
+	if block != nil {
+		interactive := req.InteractiveClaim && invocationMode != core.InvocationModeScheduled
+		rejected := !interactive && !req.OperatorOverride
+		if issue.Status != "blocked" {
+			// A successful claim owns the single version increment.
+			increment := 0
+			if rejected {
+				increment = 1
+			}
+			if err := applyAttemptCapInTx(ctx, tx, issueID, capState, block, nowStr, increment); err != nil {
+				return core.ClaimResponse{}, err
+			}
+		}
+		if rejected {
+			if err := tx.Commit(); err != nil {
+				return core.ClaimResponse{}, fmt.Errorf("commit attempt cap: %w", err)
+			}
+			return core.ClaimResponse{}, core.NewAPIError(core.ErrAttemptCapReached, "claim blocked: "+block.Summary)
+		}
+		if !req.OperatorOverride {
+			warning = block.Summary + ". Interactive claim allowed. Attempt history retained."
+		}
 	}
 
 	// Generate lease and a separate non-secret attempt ID. The lease token is
@@ -772,6 +793,12 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 		"session_id":       sessionID,
 		"invocation_mode":  invocationMode,
 	}
+	if warning != "" {
+		payload["attempt_cap_bypassed"] = true
+		payload["attempt_cap_reason"] = block.Reason
+		payload["attempts"] = block.Attempts
+		payload["max_attempts"] = block.MaxAttempts
+	}
 	if req.OperatorOverride {
 		payload["operator_override"] = true
 		payload["override_reason"] = req.OverrideReason
@@ -780,7 +807,7 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 		return core.ClaimResponse{}, err
 	}
 
-	resp := core.ClaimResponse{LeaseToken: leaseToken, LeaseGeneration: leaseGeneration, ExpiresAt: expiresAt, AttemptID: attemptID, Version: version + 1}
+	resp := core.ClaimResponse{Warning: warning, LeaseToken: leaseToken, LeaseGeneration: leaseGeneration, ExpiresAt: expiresAt, AttemptID: attemptID, Version: version + 1}
 
 	// Same transaction as the lease insert, status change, and claim event:
 	// the ledger row and the effect it describes commit together or not at all.
@@ -892,6 +919,65 @@ func heartbeatLeaseAttempt(ctx context.Context, db *sql.DB, issueID string, req 
 	return outcome, nil
 }
 
+// RetireExpiredLeases materializes idle expiries using the same snapshot
+// for lease ownership, routing, and cap history.
+func (s *Store) RetireExpiredLeases(ctx context.Context, now time.Time) (int, error) {
+	stamp := now.UTC().Format(time.RFC3339)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT issue_id FROM leases WHERE expires_at <= ? ORDER BY issue_id`, stamp)
+	if err != nil {
+		return 0, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		if err := retireExpiredLeaseInTx(ctx, tx, id, stamp); err != nil {
+			return 0, err
+		}
+		// Preserve any explicit routing set while the lease was active.
+		if _, err := tx.ExecContext(ctx, `UPDATE issues SET
+			status = CASE WHEN status = 'in_progress' THEN 'open' ELSE status END,
+			claimed_at = NULL, version = version + 1, updated_at = ? WHERE id = ?`, stamp, id); err != nil {
+			return 0, err
+		}
+	}
+	max, err := config.MaxAutoAttempts()
+	if err != nil {
+		return 0, err
+	}
+	if max > 0 {
+		states, err := attemptCapMap(ctx, tx, ids, stamp)
+		if err != nil {
+			return 0, err
+		}
+		for _, id := range ids {
+			if block := states[id].block(max); block != nil {
+				if err := applyAttemptCapInTx(ctx, tx, id, states[id], block, stamp, 0); err != nil {
+					return 0, err
+				}
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(ids), nil
+}
+
 // ReleaseLease releases the current unexpired lease and returns the issue to
 // 'open' (unless blocked). The conditional delete plus affected-row checks
 // make release a compare-and-swap: an expired, missing, or replaced lease
@@ -994,6 +1080,9 @@ func releaseLeaseAttempt(ctx context.Context, db *sql.DB, issueID string, req co
 		"heartbeat_count":   heartbeatCount,
 		"last_heartbeat_at": lastHeartbeat,
 	}, nowStr); err != nil {
+		return err
+	}
+	if err := capAfterAttempt(ctx, tx, issueID, nowStr); err != nil {
 		return err
 	}
 	if req.OperationID != "" {
@@ -1180,22 +1269,8 @@ func handoffLeaseInTx(ctx context.Context, tx *sql.Tx, issueID string, req core.
 		return core.HandoffResponse{}, err
 	}
 
-	if endReason == "handoff" {
-		max, err := config.MaxAutoAttempts()
-		if err != nil {
-			return core.HandoffResponse{}, err
-		}
-		if max > 0 {
-			state, err := issueAttemptCapState(ctx, tx, issueID, now)
-			if err != nil {
-				return core.HandoffResponse{}, err
-			}
-			if state.capped(max) && !state.capRecorded {
-				if err := applyAttemptCapInTx(ctx, tx, issueID, state, max, now, 0); err != nil {
-					return core.HandoffResponse{}, err
-				}
-			}
-		}
+	if err := capAfterAttempt(ctx, tx, issueID, now); err != nil {
+		return core.HandoffResponse{}, err
 	}
 
 	runCoordinationProofHook(ctx, coordinationProofHandoffBeforeCommit)
@@ -1304,31 +1379,6 @@ func UpdateIssue(ctx context.Context, db *sql.DB, issueID string, req core.Updat
 		return outcome, err
 	}
 	return core.Issue{}, core.NewAPIError(core.ErrConflict, "update raced a concurrent operation; retry")
-}
-
-// expiredUpdateStatus restores the default routing after an in-progress lease
-// expires. The metadata update owns the single version increment.
-func expiredUpdateStatus(ctx context.Context, tx *sql.Tx, issueID, now string) (string, error) {
-	max, err := config.MaxAutoAttempts()
-	if err != nil {
-		return "", err
-	}
-	if max == 0 {
-		return "open", nil
-	}
-	state, err := issueAttemptCapState(ctx, tx, issueID, now)
-	if err != nil {
-		return "", err
-	}
-	if !state.capped(max) {
-		return "open", nil
-	}
-	if !state.capRecorded {
-		if err := applyAttemptCapInTx(ctx, tx, issueID, state, max, now, 0); err != nil {
-			return "", err
-		}
-	}
-	return "blocked", nil
 }
 
 func updateIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core.UpdateIssueRequest) (core.Issue, error) {
@@ -1469,12 +1519,7 @@ func updateIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req cor
 	if retired {
 		sets = append(sets, "claimed_at = NULL")
 		if reopen && req.Status == "" {
-			status, err := expiredUpdateStatus(ctx, tx, issueID, now)
-			if err != nil {
-				return core.Issue{}, err
-			}
-			sets = append(sets, "status = ?")
-			args = append(args, status)
+			sets = append(sets, "status = 'open'")
 		}
 	}
 
@@ -1577,6 +1622,11 @@ func updateIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req cor
 			"heartbeat_count":   heartbeatCount,
 			"last_heartbeat_at": lastHeartbeat,
 		}, now); err != nil {
+			return core.Issue{}, err
+		}
+	}
+	if req.ReleaseLease || (reopen && (req.Status == "" || req.Status == "open")) {
+		if err := capAfterAttempt(ctx, tx, issueID, now); err != nil {
 			return core.Issue{}, err
 		}
 	}

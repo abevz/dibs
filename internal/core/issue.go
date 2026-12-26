@@ -229,10 +229,13 @@ func NormalizeIssueListValues(values []string) ([]string, error) {
 
 // ClaimRequest is the JSON body for POST /v1/issues/{issue_id}/claim.
 type ClaimRequest struct {
-	Holder         string `json:"holder"`
-	TTLSeconds     int    `json:"ttl_seconds"`
-	SessionID      string `json:"session_id,omitempty"`
-	InvocationMode string `json:"invocation_mode,omitempty"`
+	// InteractiveClaim permits a warned attempt-cap bypass for a manual claim.
+	// Invocation mode alone never grants this permission.
+	InteractiveClaim bool   `json:"interactive_claim,omitempty"`
+	Holder           string `json:"holder"`
+	TTLSeconds       int    `json:"ttl_seconds"`
+	SessionID        string `json:"session_id,omitempty"`
+	InvocationMode   string `json:"invocation_mode,omitempty"`
 	// OperationID is an opaque client-generated idempotency key
 	// (AFC-SDD-0159). Retrying a claim with the same OperationID and the same
 	// arguments returns the original committed ClaimResponse — including its
@@ -270,6 +273,9 @@ func ClaimFingerprintFields(issueID string, req ClaimRequest, invocationMode str
 		"session_id":      req.SessionID,
 		"invocation_mode": invocationMode,
 	}
+	if req.InteractiveClaim {
+		fields["interactive_claim"] = "true"
+	}
 	if req.WorktreePath != "" {
 		fields["worktree_path"] = req.WorktreePath
 	}
@@ -282,6 +288,7 @@ func ClaimFingerprintFields(issueID string, req ClaimRequest, invocationMode str
 
 // ClaimResponse is returned on successful claim.
 type ClaimResponse struct {
+	Warning         string     `json:"warning,omitempty"`
 	Evidence        []Evidence `json:"evidence,omitempty"`
 	LastHandoff     *Note      `json:"last_handoff,omitempty"`
 	WorktreeID      string     `json:"worktree_id,omitempty"`

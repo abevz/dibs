@@ -591,6 +591,28 @@ func claimOperatorToken(override bool, reason string) (string, error) {
 	return token, nil
 }
 
+// Save the full manual request so a retry can distinguish interactive claims
+// from older journals and issue run, even with identical invocation modes.
+func journalManualClaim(target string, req core.ClaimRequest) (string, string, error) {
+	dir, err := expandOperationJournalDir()
+	if err != nil {
+		return "", "", err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", err
+	}
+	path := claimRequestJournalPath(dir, target)
+	previous, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return "", "", err
+	}
+	data, err := json.Marshal(req)
+	if err != nil {
+		return "", "", err
+	}
+	return path, strings.TrimSpace(string(previous)), writeJournalFile(path, string(data))
+}
+
 func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
 		fmt.Println(issueClaimUsage)
@@ -692,7 +714,19 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 		operationID = saved.OperationID
 	}
 	replaySaved := saved.OperationID != "" && saved.OperationID == operationID
+	interactive := !replaySaved && invocationMode != core.InvocationModeScheduled
+	var checkout string
 	if replaySaved && saved.Holder != "" {
+		data, err := os.ReadFile(journalPath)
+		if err != nil {
+			return err
+		}
+		var original core.ClaimRequest
+		if err := json.Unmarshal(data, &original); err != nil || original.OperationID != operationID {
+			return fmt.Errorf("invalid or changed journaled claim for %s", issueID)
+		}
+		interactive = original.InteractiveClaim
+		checkout = original.WorktreePath
 		if holderSet && holder != saved.Holder || ttlSet && ttl != saved.TTLSeconds || sessionSet && sessionID != saved.SessionID {
 			return usageErr(issueClaimUsage, "claim flags differ from the journaled operation")
 		}
@@ -726,7 +760,13 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
+	if interactive && !replaySaved {
+		if cwd, err := os.Getwd(); err == nil {
+			checkout, _ = controlCheckoutRoot(ctx, cwd)
+		}
+	}
 	req := core.ClaimRequest{
+		InteractiveClaim: interactive, WorktreePath: checkout,
 		Holder: holder, TTLSeconds: ttl, SessionID: sessionID,
 		InvocationMode: invocationMode, OperationID: operationID,
 		OperatorOverride: operatorOverride, OverrideReason: overrideReason,
@@ -734,7 +774,7 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 	previousOperationID := ""
 	journaled := false
 	if !replaySaved {
-		path, previous, jerr := journalClaimOperation(issueID, req)
+		path, previous, jerr := journalManualClaim(issueID, req)
 		if jerr != nil {
 			return fmt.Errorf("%s", jerr)
 		}
@@ -768,6 +808,9 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 		fmt.Fprintf(os.Stderr, "journaled at: %s\n", journalPath)
 		fmt.Fprintf(os.Stderr, "retry safely: dibs issue claim %s --retry-last\n", issueID)
 		fail(err)
+	}
+	if resp.Warning != "" {
+		fmt.Fprintln(os.Stderr, "WARNING:", resp.Warning)
 	}
 	if tokenPath != "" {
 		// The daemon resolves aliases but returns neither ID. Bind to the exact
