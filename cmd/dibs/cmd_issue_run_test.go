@@ -242,6 +242,7 @@ func testSocketDir(t *testing.T) string {
 
 func startMockCoordinator(t *testing.T, mock *mockCoordinator) string {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir()) // Keep claim journals private to the test.
 	sockPath := filepath.Join(testSocketDir(t), "af-coordinator.sock")
 	l, err := net.Listen("unix", sockPath)
 	if err != nil {

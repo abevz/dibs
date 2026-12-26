@@ -193,17 +193,35 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	if host, hostErr := os.Hostname(); hostErr == nil {
 		sessionID = fmt.Sprintf("dibs-run:v1:%s:%d", host, os.Getpid())
 	}
+	claimReq := core.ClaimRequest{
+		Holder: holder, TTLSeconds: ttl, SessionID: sessionID, InvocationMode: invocationMode,
+		WorktreePath: controlReq.WorktreePath, OperatorOverride: operatorOverride, OverrideReason: overrideReason,
+		OperationID: newOperationID(),
+	}
+	journalPath, previous, err := journalClaimOperation(issueID, claimReq)
+	if err != nil {
+		return err
+	}
 	if operatorOverride {
 		c.SetOperatorToken(operatorToken)
 	}
-	claim, err := c.ClaimIssueWithRequest(ctx, issueID, core.ClaimRequest{
-		Holder: holder, TTLSeconds: ttl, SessionID: sessionID, InvocationMode: invocationMode,
-		WorktreePath: controlReq.WorktreePath, OperatorOverride: operatorOverride, OverrideReason: overrideReason,
-	})
+	claim, err := c.ClaimIssueWithRequest(ctx, issueID, claimReq)
 	if operatorOverride {
 		c.SetOperatorToken("")
 	}
 	if err != nil {
+		var rejection *client.ClientError
+		if errors.As(err, &rejection) {
+			restoreJournaledOperationID(journalPath, previous)
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "claim outcome is unconfirmed; it may already have committed.")
+		fmt.Fprintf(os.Stderr, "operation_id: %s\njournaled at: %s\n", claimReq.OperationID, journalPath)
+		if claimReq.WorktreePath == "" {
+			fmt.Fprintf(os.Stderr, "retry safely: dibs issue claim %s --retry-last --token-file <writable-path>\n", issueID)
+		} else {
+			fmt.Fprintf(os.Stderr, "dibs issue claim %s --retry-last cannot reproduce worktree_path %q; verify the lease before retrying.\n", issueID, claimReq.WorktreePath)
+		}
 		return err
 	}
 	if jsonOutput {

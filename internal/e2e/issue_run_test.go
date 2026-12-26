@@ -2,6 +2,8 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -66,4 +68,38 @@ func TestClaimReplayWriteFailure(t *testing.T) {
 	h.RunCLI("issue", "claim", id, "--retry-last", "--token-file", retry).RequireSuccess(t)
 	checkPrivateFile(t, retry)
 	h.closeIssue(id, []string{"DIBS_LEASE_TOKEN_FILE=" + retry}, "Recovered")
+}
+
+func TestIssueRunClaimRecovery(t *testing.T) {
+	t.Parallel()
+	h, id := seeded(t)
+	env := h.interceptReplies(func(resp *http.Response) error {
+		if strings.HasSuffix(resp.Request.URL.Path, "/claim") && resp.StatusCode == http.StatusOK {
+			return errors.New("drop committed claim reply")
+		}
+		return nil
+	})
+	r := h.RunCLIWithEnv(env, "issue", "run", id, "--ttl", "120", "--", "true")
+	journal := filepath.Join(h.Dir, ".local", "state", "dibs", "operations", "claim-"+id+".json")
+	checkPrivateFile(t, journal)
+	data, err := os.ReadFile(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record struct {
+		ID string `json:"operation_id"`
+	}
+	if json.Unmarshal(data, &record) != nil || record.ID == "" || r.Code == 0 ||
+		!strings.Contains(r.Stderr, "operation_id: "+record.ID) || !strings.Contains(r.Stderr, journal) ||
+		!strings.Contains(r.Stderr, "dibs issue claim "+id+" --retry-last") {
+		t.Fatal("ambiguous claim did not report its journal, operation ID and retry instructions")
+	}
+	// A second, rejected run must restore the recoverable claim.
+	if rejected := h.RunCLI("issue", "run", id, "--", "true"); rejected.Code != 3 {
+		t.Fatalf("expected lease_held, got %d: %s", rejected.Code, rejected.Stderr)
+	}
+	path := filepath.Join(h.Dir, "recovered.lease")
+	h.RunCLI("issue", "claim", id, "--retry-last", "--token-file", path).RequireSuccess(t)
+	checkPrivateFile(t, path)
+	h.closeIssue(id, []string{"DIBS_LEASE_TOKEN_FILE=" + path}, "Recovered")
 }
