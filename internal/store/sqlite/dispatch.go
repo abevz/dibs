@@ -101,13 +101,7 @@ func evaluateDispatchBlockFromState(issue core.Issue, worktreeRepo string, actua
 			}
 		}
 	}
-	if state.capped(max) {
-		return &core.DispatchBlock{
-			Code: core.DispatchBlockAttemptCap, Summary: core.FormatAttemptCapSummary(state.count, max),
-			Attempts: state.count, MaxAttempts: max,
-		}
-	}
-	return nil
+	return state.block(max)
 }
 
 func populateDispatchBlocks(ctx context.Context, q queryContext, issues []core.Issue, now string) ([]core.Issue, error) {
