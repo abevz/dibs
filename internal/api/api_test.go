@@ -926,7 +926,7 @@ func TestHandoffLeaseRecordsNoteAndReleasesAtomically(t *testing.T) {
 	body, err := json.Marshal(core.HandoffRequest{
 		LeaseToken:      claim.LeaseToken,
 		LeaseGeneration: claim.LeaseGeneration,
-		Note:            "HANDOFF: validate the API response",
+		Note:            "validate the API response",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -964,7 +964,7 @@ func TestHandoffLeaseRecordsNoteAndReleasesAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	invalidBody, err := json.Marshal(core.HandoffRequest{LeaseToken: invalidClaim.LeaseToken, Note: "missing prefix"})
+	invalidBody, err := json.Marshal(core.HandoffRequest{LeaseToken: invalidClaim.LeaseToken, LeaseGeneration: invalidClaim.LeaseGeneration, Note: " \t\n"})
 	if err != nil {
 		t.Fatal(err)
 	}

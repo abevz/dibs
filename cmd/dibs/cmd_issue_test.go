@@ -255,9 +255,9 @@ func TestIssueHandoffValidatesRequiredHandoffNote(t *testing.T) {
 			wantErr: "note is required",
 		},
 		{
-			name:    "malformed note",
-			args:    []string{"handoff", "afc-52", "--lease-token", "token", "--lease-generation", "1", "--note", "continue later"},
-			wantErr: "note must begin with HANDOFF:",
+			name:    "whitespace note",
+			args:    []string{"handoff", "afc-52", "--lease-token", "token", "--lease-generation", "1", "--note", " \t\n"},
+			wantErr: "note is required",
 		},
 		{
 			name:    "unknown flag",
