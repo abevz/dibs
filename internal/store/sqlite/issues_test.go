@@ -2107,6 +2107,8 @@ func TestCloseIssue(t *testing.T) {
 
 	result, err := CloseIssue(context.Background(), db, issue.ID, core.CloseIssueRequest{
 		Resolution:      "done",
+		Note:            "private details",
+		PublicSummary:   "public result",
 		Branch:          "codex/afc-27",
 		PRURL:           "https://github.com/abevz/dibs/pull/27",
 		CommitSHA:       "ba6d011",
@@ -2154,18 +2156,27 @@ func TestCloseIssue(t *testing.T) {
 		t.Fatalf("expected valid JSON payload, got %q", last.PayloadJSON)
 	}
 	var payload struct {
-		Resolution string   `json:"resolution"`
-		AttemptID  string   `json:"attempt_id"`
-		EndReason  string   `json:"end_reason"`
-		FromStatus string   `json:"from_status"`
-		ToStatus   string   `json:"to_status"`
-		Branch     string   `json:"branch"`
-		PRURL      string   `json:"pr_url"`
-		CommitSHA  string   `json:"commit_sha"`
-		Changed    []string `json:"changed"`
+		Resolution    string   `json:"resolution"`
+		PublicSummary string   `json:"public_summary"`
+		ClosingNoteID string   `json:"closing_note_id"`
+		AttemptID     string   `json:"attempt_id"`
+		EndReason     string   `json:"end_reason"`
+		FromStatus    string   `json:"from_status"`
+		ToStatus      string   `json:"to_status"`
+		Branch        string   `json:"branch"`
+		PRURL         string   `json:"pr_url"`
+		CommitSHA     string   `json:"commit_sha"`
+		Changed       []string `json:"changed"`
 	}
 	if err := json.Unmarshal([]byte(last.PayloadJSON), &payload); err != nil {
 		t.Fatal(err)
+	}
+	notes, err := ListNotes(t.Context(), db, issue.ID)
+	if err != nil || len(notes) != 1 || notes[0].ID == "" || payload.ClosingNoteID != notes[0].ID || notes[0].Body != "private details" {
+		t.Fatalf("closing note mismatch: %+v, %v", notes, err)
+	}
+	if result.CloseEventID == "" || result.CloseEventID != last.ID || payload.PublicSummary != "public result" || strings.Contains(last.PayloadJSON, "private details") {
+		t.Fatalf("close result %+v does not match event %+v", result, last)
 	}
 	if payload.Resolution != "done" || payload.Branch != "codex/afc-27" ||
 		payload.PRURL != "https://github.com/abevz/dibs/pull/27" ||

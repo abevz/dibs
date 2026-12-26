@@ -1733,13 +1733,18 @@ func closeIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 
 	// A close note is appended before its closing event so the audit stream has
 	// a deterministic note-then-close order.
+	payload := terminalEventPayload(issue.Status, req.Resolution, issue.ExternalKey)
 	if req.Note != "" {
-		if err := insertCloseNote(ctx, tx, issueID, req.Actor, req.Note, now, invocationMode); err != nil {
+		noteID, err := insertCloseNoteWithID(ctx, tx, issueID, req.Actor, req.Note, now, invocationMode)
+		if err != nil {
 			return core.CloseIssueResult{}, err
 		}
+		payload["closing_note_id"] = noteID
+	}
+	if req.PublicSummary != "" {
+		payload["public_summary"] = req.PublicSummary
 	}
 
-	payload := terminalEventPayload(issue.Status, req.Resolution, issue.ExternalKey)
 	payload["invocation_mode"] = invocationMode
 	payload["attempt_id"] = attemptID
 	payload["lease_generation"] = leaseGeneration
@@ -1757,6 +1762,13 @@ func closeIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 	}
 	if err := insertEvent(ctx, tx, issueID, req.Actor, "issue_closed", payload, now); err != nil {
 		return core.CloseIssueResult{}, err
+	}
+	// The transaction pins this connection. Capture the inserted sequence
+	// before any other insert, including the operation replay record.
+	if err := tx.QueryRowContext(ctx,
+		`SELECT id FROM events WHERE sequence = last_insert_rowid() AND issue_id = ? AND event_type = 'issue_closed'`,
+		issueID).Scan(&result.CloseEventID); err != nil {
+		return core.CloseIssueResult{}, fmt.Errorf("read close event ID: %w", err)
 	}
 	if req.OperationID != "" {
 		if err := recordOperation(ctx, tx, req.OperationID, core.OperationKindClose, issueID, req.Actor, fingerprint, result, nowTime); err != nil {
@@ -2092,13 +2104,19 @@ func updateTerminalIssue(ctx context.Context, tx *sql.Tx, issue core.Issue, reso
 }
 
 func insertCloseNote(ctx context.Context, tx *sql.Tx, issueID, actor, note, now, invocationMode string) error {
+	_, err := insertCloseNoteWithID(ctx, tx, issueID, actor, note, now, invocationMode)
+	return err
+}
+
+func insertCloseNoteWithID(ctx context.Context, tx *sql.Tx, issueID, actor, note, now, invocationMode string) (string, error) {
+	noteID := uuid.New().String()
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO notes (id, issue_id, author, body, created_at) VALUES (?, ?, ?, ?, ?)`,
-		uuid.New().String(), issueID, actor, note, now,
+		noteID, issueID, actor, note, now,
 	); err != nil {
-		return fmt.Errorf("insert note: %w", err)
+		return "", fmt.Errorf("insert note: %w", err)
 	}
-	return insertEvent(ctx, tx, issueID, actor, "note_added", map[string]any{"invocation_mode": invocationMode}, now)
+	return noteID, insertEvent(ctx, tx, issueID, actor, "note_added", map[string]any{"invocation_mode": invocationMode}, now)
 }
 
 func terminalEventPayload(fromStatus, resolution, externalKey string) map[string]any {
