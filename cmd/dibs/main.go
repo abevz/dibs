@@ -102,21 +102,22 @@ func main() {
 	if lease.Token != "" {
 		ctx = context.WithValue(ctx, leaseFileKey{}, lease)
 	}
+	var err error
+	var h core.Health
+	checkRevision := shouldCheckDaemonRevision(filtered)
 	if commandNeedsDaemon(filtered) {
-		if err := firstuse.EnsureDaemon(ctx, cfg, firstuse.FindDaemon()); err != nil {
+		h, err = firstuse.EnsureDaemon(ctx, cfg, firstuse.FindDaemon())
+		if err != nil {
 			fail(err)
 		}
+	} else if checkRevision {
+		// Commands that skip autostart only need a best-effort revision check.
+		h, _ = c.Health(ctx)
+	}
+	if checkRevision && h.Revision != "" && h.Revision != "unknown" && build.Revision != "unknown" && h.Revision != build.Revision {
+		fmt.Fprintf(os.Stderr, "dibs revision %s != daemon revision %s; restart dibsd\n", shortRev(build.Revision), shortRev(h.Revision))
 	}
 
-	if shouldCheckDaemonRevision(filtered) {
-		if h, err := c.Health(ctx); err == nil {
-			if h.Revision != "" && h.Revision != "unknown" && build.Revision != "unknown" && h.Revision != build.Revision {
-				fmt.Fprintf(os.Stderr, "dibs revision %s != daemon revision %s; restart dibsd\n", shortRev(build.Revision), shortRev(h.Revision))
-			}
-		}
-	}
-
-	var err error
 	var exitCode int
 	switch filtered[0] {
 	case "update":
@@ -131,7 +132,7 @@ func main() {
 		err = runInitSetup(ctx, c, cfg, filtered[1:])
 	case "daemon":
 		if filtered[1] == "start" {
-			err = firstuse.EnsureDaemon(ctx, cfg, firstuse.FindDaemon())
+			_, err = firstuse.EnsureDaemon(ctx, cfg, firstuse.FindDaemon())
 		} else {
 			err = firstuse.StopDaemon(ctx, cfg)
 		}
