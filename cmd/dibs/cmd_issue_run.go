@@ -294,7 +294,7 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	hbWG.Add(1)
 	go func() {
 		defer hbWG.Done()
-		runHeartbeat(hbCtx, c, issueID, claim.LeaseToken, claim.LeaseGeneration, ttl, heartbeatInterval, knownExpiry, childCancel, lostCh, observe)
+		knownExpiry = runHeartbeat(hbCtx, c, issueID, claim.LeaseToken, claim.LeaseGeneration, ttl, heartbeatInterval, knownExpiry, childCancel, lostCh, observe)
 	}()
 
 	cmd := exec.CommandContext(childCtx, cmdArgs[0], cmdArgs[1:]...)
@@ -420,31 +420,37 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 		safePointErr = checkCompletionSafePoint(background, c, issueID, claim.LeaseGeneration)
 		runErr = safePointErr
 	}
+	var finalizationErr error
 	if runErr == nil {
-		expectedVersion := claim.Version
-		if controlEnabled {
-			expectedVersion = core.LatestIssueVersion
-		}
-		result, err := c.CloseIssue(background, issueID, core.CloseIssueRequest{
+		// The child may have updated metadata. The daemon checks the live
+		// lease token, generation and expiry inside the close transaction.
+		req := core.CloseIssueRequest{
 			Resolution:      closeResolution,
 			Branch:          branch,
 			PRURL:           prURL,
 			CommitSHA:       commitSHA,
-			ExpectedVersion: expectedVersion,
+			ExpectedVersion: core.LatestIssueVersion,
 			LeaseToken:      claim.LeaseToken,
 			LeaseGeneration: claim.LeaseGeneration,
 			Actor:           holder,
 			Note:            note,
 			InvocationMode:  invocationMode,
+			OperationID:     newOperationID(),
+		}
+		result, err := retryRunFinalization(ctx, knownExpiry, func(attempt context.Context) (core.CloseIssueResult, error) {
+			return c.CloseIssue(attempt, issueID, req)
 		})
 		if err == nil {
 			return printRunClose(background, c, result, issueID, claim.LeaseToken, publish)
 		}
-		var controlErr *client.ClientError
-		if !controlEnabled || !errors.As(err, &controlErr) || controlErr.Code != core.ErrControlRestricted {
-			return fmt.Errorf("command succeeded but close failed: %w", err)
+		finalizationErr = fmt.Errorf("command succeeded but close failed: %w", err)
+	}
+	if finalizationErr != nil {
+		var rejected *client.ClientError
+		if errors.As(finalizationErr, &rejected) && (rejected.Code == core.ErrLeaseExpired || rejected.Code == core.ErrControlStopped) {
+			return rejected
 		}
-		runErr = controlErr
+		runErr = finalizationErr
 	}
 
 	exitCode := 1
@@ -469,7 +475,13 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 		handoffNote = "HANDOFF: completion refused after the command exited successfully. " +
 			runoutput.RedactSecrets(safePointErr.Error(), secrets, redactExtra)
 	}
-	handoffNote += "\nRecovery pending; lease retained until TTL; heartbeat stopped."
+	if finalizationErr != nil {
+		// A lost reply can also mean the mutation already committed.
+		handoffNote = "HANDOFF: " + runoutput.RedactSecrets(finalizationErr.Error(), secrets, redactExtra)
+		handoffNote += "\nRecovery pending; verify issue and lease status before retrying; heartbeat stopped."
+	} else {
+		handoffNote += "\nRecovery pending; lease retained until TTL; heartbeat stopped."
+	}
 	handoffNote += runoutput.RedactSecrets(runWorkContext(), secrets, redactExtra)
 	noteBody := handoffNote
 	childExitCode := exitCode
@@ -487,9 +499,9 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	if _, noteErr := c.CreateNoteWithMode(background, issueID, holder, noteBody, invocationMode); noteErr != nil {
 		fmt.Fprintf(os.Stderr, "issue run: could not record recovery note: %v\n", noteErr)
 	}
-	fmt.Fprintf(os.Stderr, "issue run: command failed; lease retained until TTL (no further heartbeats). %s\n", handoffNote)
+	fmt.Fprintf(os.Stderr, "issue run: %s\n", handoffNote)
 	if tokenPath != "" {
-		fmt.Fprintf(os.Stderr, "Recovery: set DIBS_LEASE_TOKEN_FILE=%q and run dibs issue handoff %s --lease-generation %d --note 'HANDOFF: <verified work and next steps>' before expiry. Metadata: %s\n", tokenPath, issueID, claim.LeaseGeneration, strings.TrimSuffix(tokenPath, "lease-token")+"recovery.json")
+		fmt.Fprintf(os.Stderr, "Recovery: if the lease is still active, set DIBS_LEASE_TOKEN_FILE=%q and run dibs issue handoff %s --lease-generation %d --note 'HANDOFF: <verified work and next steps>' before expiry. Metadata: %s\n", tokenPath, issueID, claim.LeaseGeneration, strings.TrimSuffix(tokenPath, "lease-token")+"recovery.json")
 	}
 	if exitCode < 1 {
 		exitCode = 1
@@ -500,6 +512,39 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 	}
 	os.Exit(exitCode)
 	return nil // unreachable
+}
+
+// Each caller constructs one immutable request, including its operation ID.
+// Bound retries even on a long lease so a sustained outage leaves recovery time.
+func retryRunFinalization[T any](ctx context.Context, expiry time.Time, send func(context.Context) (T, error)) (T, error) {
+	if limit := time.Now().Add(6 * time.Second); limit.Before(expiry) {
+		expiry = limit
+	}
+	ctx, cancel := context.WithDeadline(ctx, expiry)
+	defer cancel()
+	delay := 100 * time.Millisecond
+	var zero T
+	for {
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
+		if !time.Now().Before(expiry) {
+			return zero, context.DeadlineExceeded
+		}
+		attempt, stop := context.WithTimeout(ctx, 2*time.Second)
+		result, err := send(attempt)
+		stop()
+		var rejection *client.ClientError
+		if err == nil || (errors.As(err, &rejection) && rejection.Code != "internal_error") {
+			return result, err
+		}
+		select {
+		case <-ctx.Done():
+			return result, err
+		case <-time.After(delay):
+			delay = min(2*delay, time.Second)
+		}
+	}
 }
 
 func printRunClose(background context.Context, c *client.Client, result core.CloseIssueResult, issueID, token string, publish bool) error {
@@ -551,7 +596,7 @@ func signalCommandProcessGroup(cmd *exec.Cmd, signal syscall.Signal) error {
 // loss it terminates the child (stopChild) and reports a distinct
 // ownership-loss error on lostCh before returning, so the run loop can join it
 // and never close after ownership moved.
-func runHeartbeat(ctx context.Context, c *client.Client, issueID, leaseToken string, leaseGeneration int64, ttlSeconds int, interval time.Duration, knownExpiry time.Time, stopChild func(), lostCh chan<- *client.ClientError, observe func(context.Context, core.HeartbeatResponse, time.Time) error) {
+func runHeartbeat(ctx context.Context, c *client.Client, issueID, leaseToken string, leaseGeneration int64, ttlSeconds int, interval time.Duration, knownExpiry time.Time, stopChild func(), lostCh chan<- *client.ClientError, observe func(context.Context, core.HeartbeatResponse, time.Time) error) time.Time {
 	const initialRetryDelay = time.Second
 	const maxRetryDelay = 5 * time.Second
 
@@ -643,20 +688,20 @@ func runHeartbeat(ctx context.Context, c *client.Client, issueID, leaseToken str
 		remaining := time.Until(knownExpiry)
 		if remaining <= 0 {
 			reportLoss("known lease window closed without fresh proof")
-			return
+			return knownExpiry
 		}
 		deadline := time.NewTimer(remaining)
 		select {
 		case <-ctx.Done():
 			deadline.Stop()
-			return
+			return knownExpiry
 		case <-deadline.C:
 			reportLoss("known lease window closed without fresh proof")
-			return
+			return knownExpiry
 		case <-ticker.C:
 			deadline.Stop()
 			if !attempt() {
-				return
+				return knownExpiry
 			}
 		}
 	}

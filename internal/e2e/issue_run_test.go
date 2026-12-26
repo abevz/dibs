@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,9 @@ import (
 	"net/http/httputil"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -102,4 +105,95 @@ func TestIssueRunClaimRecovery(t *testing.T) {
 	h.RunCLI("issue", "claim", id, "--retry-last", "--token-file", path).RequireSuccess(t)
 	checkPrivateFile(t, path)
 	h.closeIssue(id, []string{"DIBS_LEASE_TOKEN_FILE=" + path}, "Recovered")
+}
+
+func TestIssueRunChildUpdate(t *testing.T) {
+	t.Parallel()
+	h, id := seeded(t)
+	h.RunCLI("issue", "run", id, "--note", "Verified changes", "--", "sh", "-c",
+		`dibs issue update "$DIBS_ISSUE_ID" --title revised --lease-generation "$DIBS_LEASE_GENERATION" --expected-version "$DIBS_EXPECTED_VERSION"`).RequireSuccess(t)
+	if v := h.requireDone(id); v.Issue.Title != "revised" {
+		t.Fatalf("title after close = %q", v.Issue.Title)
+	}
+}
+
+// Stop after a real commit, with its response still in flight. Losing the
+// reply across a restart forces an exact replay to avoid a second mutation.
+func (h *Harness) runWithOutage(endpoint string, restart bool, args ...string) CLIResult {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(h.t.Context(), timeout)
+	defer cancel()
+	committed, resume := make(chan struct{}), make(chan struct{})
+	var seen atomic.Bool
+	env := h.interceptReplies(func(resp *http.Response) error {
+		if strings.HasSuffix(resp.Request.URL.Path, endpoint) && resp.StatusCode < 300 && !seen.Swap(true) {
+			close(committed)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			if restart {
+				return errors.New("drop committed reply")
+			}
+		}
+		return nil
+	})
+	cmd := h.command(ctx, "dibs", args...)
+	cmd.Env = append(cmd.Env, env...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		h.t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-committed:
+	case err := <-done:
+		h.t.Fatalf("exited before %s: %v: %s", endpoint, err, stderr.String())
+	}
+	h.StopDaemon()
+	if restart {
+		h.StartDaemon()
+	}
+	close(resume)
+	<-done
+	if ctx.Err() != nil {
+		h.t.Fatal(ctx.Err())
+	}
+	return CLIResult{stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()}
+}
+
+func TestIssueRunCloseRestart(t *testing.T) {
+	t.Parallel()
+	h, id := seeded(t)
+	r := h.runWithOutage("/close", true, "issue", "run", id, "--note", "Verified", "--", "true")
+	r.RequireSuccess(t)
+	v := h.requireDone(id)
+	if len(v.Notes) != 1 || v.Notes[0].Body != "Verified" {
+		t.Fatal("expected exactly one close note")
+	}
+}
+
+func TestIssueRunCloseOffline(t *testing.T) {
+	t.Parallel()
+	h, id := seeded(t)
+	// Deliver the successful claim, then keep the daemon down through close.
+	r := h.runWithOutage("/claim", false, "issue", "run", id, "--ttl", "60", "--", "true")
+	if r.Code == 0 || !strings.Contains(r.Stderr, "DIBS_LEASE_TOKEN_FILE=") || !strings.Contains(r.Stderr, "close") {
+		t.Fatalf("missing close recovery instructions: %s", r.Stderr)
+	}
+	files, err := filepath.Glob(filepath.Join(h.Dir, "state", "dibs", "evidence", "recovery", "*", "lease-token"))
+	if err != nil || len(files) != 1 || !strings.Contains(r.Stderr, files[0]) {
+		t.Fatalf("missing recovery file: %v", err)
+	}
+	checkPrivateFile(t, files[0])
+	h.StartDaemon()
+	v := h.issue(id)
+	if v.Issue.Status != "in_progress" || v.Lease == nil {
+		t.Fatal("offline close lost its lease")
+	}
+	h.RunCLIWithEnv([]string{"DIBS_LEASE_TOKEN_FILE=" + files[0]}, "issue", "handoff", id,
+		"--lease-generation", strconv.Itoa(v.Lease.Generation), "--note", "HANDOFF: recovered").RequireSuccess(t)
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/abevz/dibs/internal/config"
+	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/testsocket"
 )
 
@@ -88,6 +89,8 @@ type mockCoordinator struct {
 	claimVersion               int
 	claimExpiry                string
 	closeReqs                  []map[string]any
+	firstCloseError            string
+	recoveryNotes              []string
 	handoffReqs                []map[string]any
 	heartbeatCount             int
 	heartbeatOperationIDs      []string
@@ -195,7 +198,13 @@ func (m *mockCoordinator) handler() http.Handler {
 		json.NewDecoder(r.Body).Decode(&body)
 		m.mu.Lock()
 		m.closeReqs = append(m.closeReqs, body)
+		first := len(m.closeReqs) == 1
 		m.mu.Unlock()
+		if first && m.firstCloseError != "" {
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(core.APIErrorResponse{Error: core.NewAPIError(m.firstCloseError, "close rejected")})
+			return
+		}
 		if !leaseGenerationMatches(body) {
 			writeLeaseExpired(w)
 			return
@@ -213,6 +222,14 @@ func (m *mockCoordinator) handler() http.Handler {
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{"note": map[string]any{"id": "n1", "body": body["note"]}})
+	})
+	mux.HandleFunc("POST /v1/issues/{id}/notes", func(w http.ResponseWriter, r *http.Request) {
+		var note struct{ Body string }
+		json.NewDecoder(r.Body).Decode(&note)
+		m.mu.Lock()
+		m.recoveryNotes = append(m.recoveryNotes, note.Body)
+		m.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]string{"id": "n1"})
 	})
 	return mux
 }
@@ -305,8 +322,8 @@ func TestIssueRunClosesOnSuccess(t *testing.T) {
 	if got["resolution"] != "done" {
 		t.Errorf("resolution = %v, want done", got["resolution"])
 	}
-	if v, ok := got["expected_version"].(float64); !ok || int(v) != 7 {
-		t.Errorf("expected_version = %v, want the claimed version 7 (not re-fetched)", got["expected_version"])
+	if v, ok := got["expected_version"].(float64); !ok || int(v) != core.LatestIssueVersion {
+		t.Errorf("expected_version = %v, want latest", got["expected_version"])
 	}
 	if got["lease_token"] != "test-lease-token" {
 		t.Errorf("lease_token = %v, want test-lease-token", got["lease_token"])
@@ -570,10 +587,12 @@ func TestIssueRunRejectsUnknownClaimDeadlineBeforeStartingChild(t *testing.T) {
 // ownership-loss path fires.
 func TestIssueRunCleanShutdownWithHeartbeats(t *testing.T) {
 	binPath := buildAfctlForRunTest(t)
-	mock := &mockCoordinator{claimVersion: 4}
+	// The original deadline will pass before child exit. Finalization must
+	// use the renewed deadline returned by a successful heartbeat.
+	mock := &mockCoordinator{claimVersion: 4, claimExpiry: time.Now().Add(6 * time.Second).Format(time.RFC3339)}
 	sockPath := startMockCoordinator(t, mock)
 
-	cmd := exec.Command(binPath, "issue", "run", "afc-6", "--actor", "tester", "--ttl", "15", "--", "sh", "-c", "sleep 10")
+	cmd := exec.Command(binPath, "issue", "run", "afc-6", "--actor", "tester", "--ttl", "6", "--", "sh", "-c", "sleep 8")
 	cmd.Env = append(os.Environ(), "DIBS_SOCKET="+sockPath)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -632,5 +651,44 @@ func TestIssueRunFailureRetainsLeaseForRecovery(t *testing.T) {
 	data, err := os.ReadFile(matches[0])
 	if err != nil || string(data) != "test-lease-token" {
 		t.Fatal("token not recoverable")
+	}
+}
+
+func TestIssueRunCloseErrors(t *testing.T) {
+	bin := buildAfctlForRunTest(t)
+	for _, tc := range []struct {
+		code           string
+		exit, attempts int
+		recover        bool
+	}{
+		{"internal_error", 0, 2, false},
+		{core.ErrLeaseExpired, 4, 1, false},
+		{core.ErrControlStopped, 4, 1, false},
+		{core.ErrValidationFailed, 1, 1, true},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			mock := &mockCoordinator{claimVersion: 1, firstCloseError: tc.code}
+			sock := startMockCoordinator(t, mock)
+			cmd := exec.Command(bin, "issue", "run", "demo-1", "--", "true")
+			cmd.Env = append(os.Environ(), "DIBS_SOCKET="+sock)
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState.ExitCode() != tc.exit || strings.Contains(string(out), "test-lease-token") {
+				t.Fatalf("unexpected result: %v", err)
+			}
+			mock.mu.Lock()
+			defer mock.mu.Unlock()
+			if len(mock.closeReqs) != tc.attempts {
+				t.Fatalf("close attempts = %d, want %d", len(mock.closeReqs), tc.attempts)
+			}
+			id, _ := mock.closeReqs[0]["operation_id"].(string)
+			if id == "" || mock.closeReqs[tc.attempts-1]["operation_id"] != id {
+				t.Fatal("missing or changed close operation ID")
+			}
+			if strings.Contains(string(out), "DIBS_LEASE_TOKEN_FILE=") != tc.recover ||
+				(tc.recover && (len(mock.recoveryNotes) != 1 || !strings.Contains(mock.recoveryNotes[0], "close failed"))) ||
+				(!tc.recover && len(mock.recoveryNotes) != 0) {
+				t.Fatalf("unexpected recovery for %s: %s", tc.code, out)
+			}
+		})
 	}
 }
