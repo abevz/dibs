@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -15,8 +14,7 @@ import (
 func handleCreateRepo(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.CreateRepoRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 
@@ -54,8 +52,7 @@ func handleCreateRepo(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 func handleRelocateRepo(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.RelocateRepoRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 		if req.NewCanonicalGitDir == "" || !filepath.IsAbs(req.NewCanonicalGitDir) || filepath.Clean(req.NewCanonicalGitDir) != req.NewCanonicalGitDir || req.Actor == "" || req.OperationID == "" {

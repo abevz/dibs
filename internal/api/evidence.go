@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/abevz/dibs/internal/core"
@@ -15,8 +14,7 @@ func handleRegisterEvidence(st store.CoordinatorStore) http.HandlerFunc {
 			return
 		}
 		var req core.RegisterEvidenceRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, 400, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 		e, err := st.RegisterEvidence(r.Context(), id, req)
@@ -52,8 +50,7 @@ func handleListEvidence(st store.CoordinatorStore) http.HandlerFunc {
 func handlePruneEvidence(st store.CoordinatorStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.EvidenceMaintenanceRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, 400, core.ErrValidationFailed, "invalid JSON body")
+		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
 			return
 		}
 		if req.IssueID != "" {

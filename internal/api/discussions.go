@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 
@@ -43,14 +41,7 @@ func discussionPOST[Request, Response any](logger *slog.Logger, status int,
 			return
 		}
 		var req Request
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "invalid discussion request")
-			return
-		}
-		if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
-			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "expected one discussion request")
+		if !decodeJSONBody(w, r, &req, 128<<10) {
 			return
 		}
 		response, err := apply(r.Context(), r.PathValue("issue_id"), req, operator)
