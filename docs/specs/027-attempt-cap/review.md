@@ -1,25 +1,30 @@
 # Review
 
-afc-191 is implemented on `dd168c6`. The shared dispatch evaluator projects
-attempt caps in ready, issue reads and watch. Holder handoff and a claim
-refused after expiry materialize the cap and its audit records. Operator
-override and reset use the existing authentication and operation ledger.
+afc-224 implements the split cap in the existing event history and issue
+status model. This revision replaces the handoff-counting rule from
+afc-191. No migration or change to the required store interface is needed.
 
 ## Verification
 
-- `gofmt -w .` passed.
-- `go build ./...` passed.
-- `TMPDIR=/tmp go test ./...` passed with a default cap of three. Existing
-  test invariants required no change. New tests cover handoff, expiry, mixed
-  outcomes, generation deduplication, release exclusions, reset boundaries,
-  ownership and dependency checks, and operator interfaces.
-- The CLI tests exercised a migrated in-memory database behind a scratch
-  socket. Startup validation was checked against a scratch database path.
-- `git diff --cached --check` passed.
+The original binaries failed all three new lifecycle scenarios. Ordinary
+handoffs exhausted the old limit, the fifth fast release left work open,
+and an idle expiry remained unrecorded.
 
-## Scope
+Focused tests passed against migrated scratch databases and isolated
+daemon processes. Coverage includes distinct generations, mixed failures,
+progress, the 60-second cutoff, disabled limits, both close paths,
+a reset during ownership, controls, dependencies, and replay with changed
+claim permissions. The binary tests verify ready filtering, batch refusal,
+scheduled refusal, authenticated override, manual warning and audit.
+The expiry scenario leaves the daemon idle between a one-second claim
+and the first read after several 200 ms ticks.
 
-This packet uses the existing SQLite schema. A materialized blocked issue
-requires operator recovery if the configured cap is later disabled. Override
-permits one claim and keeps the existing attempt window. Architect review
-is the next gate for the local branch.
+## Boundaries
+
+The public handoff endpoint still emits an ordinary handoff. Explicit
+failure outcomes are tested at the store transaction boundary. Existing
+blocked rows are preserved across configuration changes. Operator reset
+can reopen a recorded cap without clearing a manual block.
+
+This is a local revision for architect review. Deployment and live data
+changes are outside this packet.

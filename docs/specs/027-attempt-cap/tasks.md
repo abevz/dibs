@@ -1,7 +1,7 @@
 # Tasks
 
-- [x] R1, R2. Validate configuration and load attempt history from existing data.
-- [x] R2, R3. Apply the cap in shared dispatch, claim and holder handoff.
-- [x] R4. Implement transactional operator reset and preserve claim override.
-- [x] R4, R5. Wire HTTP, client, CLI, operator MCP and watch.
-- [x] R1–R5. Exercise the contract and update the operator documentation.
+- [x] R1–R3. Derive separate failure and fast-release counts from existing history.
+- [x] R4. Project the triggering limit and materialize cap audits on lifecycle changes.
+- [x] R5. Preserve claim safeguards, warning, audit, replay, override and reset.
+- [x] R6. Sweep expired leases in the daemon and stop the worker on shutdown.
+- [x] R1–R6. Exercise the store, HTTP and CLI contracts and real binary lifecycles.
