@@ -88,3 +88,46 @@ func TestCheckRequiresIntactPassReview(t *testing.T) {
 		t.Fatal("pruned evidence accepted")
 	}
 }
+
+func TestVerifiedRecheckRequiresSameRowsWithoutDiskIO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "evidence")
+	if err := os.WriteFile(path, []byte("passed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := Hash(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff := strings.Repeat("b", 64)
+	review := core.Evidence{ID: "first", Path: path, SHA256: digest, Kind: "review", Status: "PASS", DiffHash: diff}
+	log := core.Evidence{ID: "second", Path: path, SHA256: digest, Kind: "log", DiffHash: diff}
+	verified, err := Verify([]core.Evidence{review, log}, []string{"review", "log", "review"}, diff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := verified.Recheck([]core.Evidence{log, review}); err != nil {
+		t.Fatal(err)
+	}
+	if verified.Recheck([]core.Evidence{review}) == nil {
+		t.Fatal("accepted missing log")
+	}
+	for name, change := range map[string]func(*core.Evidence){
+		"id":     func(e *core.Evidence) { e.ID = "other" },
+		"pruned": func(e *core.Evidence) { e.PrunedAt = "2026-07-03T19:35:00Z" },
+		"kind":   func(e *core.Evidence) { e.Kind = "log" },
+		"diff":   func(e *core.Evidence) { e.DiffHash = strings.Repeat("c", 64) },
+		"digest": func(e *core.Evidence) { e.SHA256 = strings.Repeat("d", 64) },
+		"status": func(e *core.Evidence) { e.Status = "FAIL" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := review
+			change(&changed)
+			if verified.Recheck([]core.Evidence{log, changed}) == nil {
+				t.Fatal("accepted changed evidence")
+			}
+		})
+	}
+}

@@ -180,3 +180,54 @@ func TestEvidenceCloseRechecksExpiryAfterVerification(t *testing.T) {
 		t.Fatalf("expired close changed status to %s", got.Status)
 	}
 }
+
+func TestCloseEvidenceBeforeBeginTx(t *testing.T) {
+	t.Setenv("DIBS_EVIDENCE_DIR", t.TempDir())
+	db := newTestDB(t)
+	ctx := t.Context()
+	issue := seedClaimableIssue(t, db, "Evidence race")
+	claim, err := ClaimIssue(ctx, db, issue.ID, "owner", 900)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "log")
+	if err := os.WriteFile(path, []byte("passed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	diff := strings.Repeat("a", 64)
+	e, err := NewStore(db).RegisterEvidence(ctx, issue.ID, core.RegisterEvidenceRequest{SourcePath: path, Kind: "log", DiffHash: diff})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := core.CloseIssueRequest{
+		Resolution: "done", ExpectedVersion: claim.Version, LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration,
+		RequireEvidence: []string{"log"}, DiffHash: diff, OperationID: "close-evidence-verified-before-tx",
+	}
+	prune := context.WithValue(ctx, coordinationProofHookContextKey{}, coordinationProofHook(func(point coordinationProofPoint) {
+		if point != coordinationProofCloseEvidenceVerified {
+			return
+		}
+		if db.Stats().InUse != 0 {
+			t.Fatal("evidence verified while holding the database connection")
+		}
+		if _, err := db.ExecContext(ctx, "UPDATE issue_evidence SET pruned_at=? WHERE id=?", time.Now().UTC().Format(time.RFC3339), e.ID); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	_, err = CloseIssue(prune, db, issue.ID, req)
+	requireCoordinationErrorCode(t, err, core.ErrValidationFailed)
+	if _, err := db.ExecContext(ctx, "UPDATE issue_evidence SET pruned_at='' WHERE id=?", e.ID); err != nil {
+		t.Fatal(err)
+	}
+	result, err := CloseIssue(ctx, db, issue.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(e.Path); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := CloseIssue(ctx, db, issue.ID, req)
+	if err != nil || replay != result {
+		t.Fatalf("replay after evidence removal: %+v, %v", replay, err)
+	}
+}
