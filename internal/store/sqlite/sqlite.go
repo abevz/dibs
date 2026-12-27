@@ -23,7 +23,8 @@ const sqliteBusyTimeoutMillis = 5000
 // The daemon's single sql.DB is therefore its serialized mutation boundary.
 // Correctness-affecting PRAGMAs live in the DSN so the driver applies them to
 // every physical connection, including any future pool-size increase.
-func Open(dbPath string) (*sql.DB, error) {
+func Open(dbPath string) (_ *sql.DB, retErr error) {
+	defer classifyError(&retErr)
 	dsn, err := connectionDSN(dbPath)
 	if err != nil {
 		return nil, err
@@ -56,7 +57,8 @@ func Open(dbPath string) (*sql.DB, error) {
 }
 
 // VerifyIntegrity fails startup when SQLite reports structural corruption.
-func VerifyIntegrity(ctx context.Context, db *sql.DB) error {
+func VerifyIntegrity(ctx context.Context, db *sql.DB) (retErr error) {
+	defer classifyError(&retErr)
 	var result string
 	if err := db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&result); err != nil {
 		return fmt.Errorf("SQLite integrity check failed: %w", err)
@@ -69,7 +71,8 @@ func VerifyIntegrity(ctx context.Context, db *sql.DB) error {
 
 // VerifyKnownMigrations rejects a database written by a newer or different
 // migration set before this binary can serve or alter it.
-func VerifyKnownMigrations(ctx context.Context, db *sql.DB, migrationsFS fs.FS) error {
+func VerifyKnownMigrations(ctx context.Context, db *sql.DB, migrationsFS fs.FS) (retErr error) {
+	defer classifyError(&retErr)
 	entries, err := fs.Glob(migrationsFS, "*.sql")
 	if err != nil {
 		return fmt.Errorf("list migration files: %w", err)
@@ -161,7 +164,8 @@ func verifyConnectionSettings(ctx context.Context, db *sql.DB) error {
 // Migrate applies embedded SQL migration files that have not yet been applied.
 // Migrations are sorted lexicographically and applied in a single transaction
 // each. Applied migrations are tracked in the _migrations table.
-func Migrate(ctx context.Context, db *sql.DB, migrationsFS fs.FS) error {
+func Migrate(ctx context.Context, db *sql.DB, migrationsFS fs.FS) (retErr error) {
+	defer classifyError(&retErr)
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS _migrations (
 		name       text primary key,
 		applied_at text not null

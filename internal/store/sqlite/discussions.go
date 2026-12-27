@@ -13,7 +13,8 @@ import (
 	"github.com/google/uuid"
 )
 
-func (s *Store) CreateDiscussion(ctx context.Context, req core.CreateDiscussionRequest) (core.Discussion, error) {
+func (s *Store) CreateDiscussion(ctx context.Context, req core.CreateDiscussionRequest) (_ core.Discussion, retErr error) {
+	defer classifyError(&retErr)
 	req, err := core.NormalizeCreateDiscussion(req)
 	if err != nil {
 		return core.Discussion{}, err
@@ -56,7 +57,8 @@ func (s *Store) CreateDiscussion(ctx context.Context, req core.CreateDiscussionR
 		})
 }
 
-func (s *Store) GetDiscussion(ctx context.Context, issueRef, viewer string, isOperator bool) (core.Discussion, error) {
+func (s *Store) GetDiscussion(ctx context.Context, issueRef, viewer string, isOperator bool) (_ core.Discussion, retErr error) {
+	defer classifyError(&retErr)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.Discussion{}, err
@@ -73,7 +75,8 @@ func (s *Store) GetDiscussion(ctx context.Context, issueRef, viewer string, isOp
 	return discussion, nil
 }
 
-func (s *Store) ReadDiscussionRound(ctx context.Context, issueRef, roundRef, viewer string, isOperator bool) (core.DiscussionRound, error) {
+func (s *Store) ReadDiscussionRound(ctx context.Context, issueRef, roundRef, viewer string, isOperator bool) (_ core.DiscussionRound, retErr error) {
+	defer classifyError(&retErr)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.DiscussionRound{}, err
@@ -344,7 +347,8 @@ func discussionAuthorizationFingerprint(request any, isOperator bool) string {
 	}{request, isOperator})
 }
 
-func (s *Store) PostDiscussionNote(ctx context.Context, issueRef string, req core.PostDiscussionNoteRequest) (core.DiscussionMutation, error) {
+func (s *Store) PostDiscussionNote(ctx context.Context, issueRef string, req core.PostDiscussionNoteRequest) (_ core.DiscussionMutation, retErr error) {
+	defer classifyError(&retErr)
 	op := req.OperationID
 	req.OperationID = ""
 	req.Author = core.NormalizeDiscussionName(req.Author)
@@ -415,7 +419,8 @@ func validateCollectingRound(d core.Discussion, round int) error {
 	return nil
 }
 
-func (s *Store) AdvanceDiscussionRound(ctx context.Context, issueRef string, req core.AdvanceDiscussionRoundRequest, isOperator bool) (core.DiscussionMutation, error) {
+func (s *Store) AdvanceDiscussionRound(ctx context.Context, issueRef string, req core.AdvanceDiscussionRoundRequest, isOperator bool) (_ core.DiscussionMutation, retErr error) {
+	defer classifyError(&retErr)
 	op := req.OperationID
 	req.OperationID = ""
 	return writeDiscussion(ctx, s.db, op, core.OperationKindDiscussionAdvance, issueRef, req.Actor, discussionAuthorizationFingerprint(req, isOperator),
@@ -464,7 +469,8 @@ func advanceDiscussion(ctx context.Context, tx *sql.Tx, d *core.Discussion, acto
 	return insertEvent(ctx, tx, d.Issue.ID, actor, "discussion_round_advanced", payload, now)
 }
 
-func (s *Store) SynthesizeDiscussion(ctx context.Context, issueRef string, req core.SynthesizeDiscussionRequest, isOperator bool) (core.DiscussionMutation, error) {
+func (s *Store) SynthesizeDiscussion(ctx context.Context, issueRef string, req core.SynthesizeDiscussionRequest, isOperator bool) (_ core.DiscussionMutation, retErr error) {
+	defer classifyError(&retErr)
 	op := req.OperationID
 	req.OperationID = ""
 	return writeDiscussion(ctx, s.db, op, core.OperationKindDiscussionSynthesize, issueRef, req.Actor, discussionAuthorizationFingerprint(req, isOperator),
@@ -521,7 +527,8 @@ func (s *Store) SynthesizeDiscussion(ctx context.Context, issueRef string, req c
 		})
 }
 
-func (s *Store) CloseDiscussion(ctx context.Context, issueRef string, req core.CloseDiscussionRequest, isOperator bool) (core.DiscussionMutation, error) {
+func (s *Store) CloseDiscussion(ctx context.Context, issueRef string, req core.CloseDiscussionRequest, isOperator bool) (_ core.DiscussionMutation, retErr error) {
+	defer classifyError(&retErr)
 	op := req.OperationID
 	req.OperationID = ""
 	return writeDiscussion(ctx, s.db, op, core.OperationKindDiscussionClose, issueRef, req.Actor, discussionAuthorizationFingerprint(req, isOperator),

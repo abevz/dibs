@@ -61,7 +61,8 @@ func populateTags(ctx context.Context, db dependencyQueryer, issues []core.Issue
 
 // AddTag applies a namespaced tag to an issue, emitting an issue_tagged
 // audit event.
-func AddTag(ctx context.Context, db *sql.DB, issueID string, req core.AddTagRequest) error {
+func AddTag(ctx context.Context, db *sql.DB, issueID string, req core.AddTagRequest) (retErr error) {
+	defer classifyError(&retErr)
 	if _, _, err := GetIssue(ctx, db, issueID); err != nil {
 		return err
 	}
@@ -100,7 +101,8 @@ func AddTag(ctx context.Context, db *sql.DB, issueID string, req core.AddTagRequ
 
 // RemoveTag removes a tag from an issue, emitting an issue_untagged audit
 // event.
-func RemoveTag(ctx context.Context, db *sql.DB, issueID, tag, actor string) error {
+func RemoveTag(ctx context.Context, db *sql.DB, issueID, tag, actor string) (retErr error) {
+	defer classifyError(&retErr)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)

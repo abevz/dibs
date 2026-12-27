@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -50,7 +51,7 @@ func handleCreateIssue(st store.CoordinatorStore, logger *slog.Logger) http.Hand
 					return
 				}
 			}
-			if isUniqueConstraintError(err) {
+			if errors.Is(err, store.ErrUniqueConstraint) {
 				writeError(w, http.StatusConflict, "short_id_taken",
 					"an issue with this short_id already exists")
 				return

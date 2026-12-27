@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -33,7 +34,7 @@ func handleCreateArtifactRoot(st store.CoordinatorStore, logger *slog.Logger) ht
 
 		root, err := st.CreateArtifactRoot(r.Context(), repo.ID, req)
 		if err != nil {
-			if isUniqueConstraintError(err) {
+			if errors.Is(err, store.ErrUniqueConstraint) {
 				writeError(w, http.StatusConflict, "artifact_root_exists",
 					"an artifact root with this path already exists in the repository")
 				return
@@ -105,7 +106,7 @@ func handleCreateArtifact(st store.CoordinatorStore, logger *slog.Logger) http.H
 
 		artifact, err := st.CreateArtifact(r.Context(), repo.ID, req)
 		if err != nil {
-			if isUniqueConstraintError(err) {
+			if errors.Is(err, store.ErrUniqueConstraint) {
 				writeError(w, http.StatusConflict, "artifact_exists",
 					"an artifact with this relative_path already exists in the repository")
 				return

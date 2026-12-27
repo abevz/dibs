@@ -22,7 +22,8 @@ import (
 
 // CreateIssue inserts a new issue, allocating a short_id from the project's
 // sequence. An operation ID replays the exact committed result.
-func CreateIssue(ctx context.Context, db *sql.DB, projectKey string, req core.CreateIssueRequest) (core.Issue, error) {
+func CreateIssue(ctx context.Context, db *sql.DB, projectKey string, req core.CreateIssueRequest) (_ core.Issue, retErr error) {
+	defer classifyError(&retErr)
 	if err := core.ValidateOperationID(req.OperationID); err != nil {
 		return core.Issue{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
@@ -223,13 +224,15 @@ func resolveCreateRepo(ctx context.Context, tx *sql.Tx, projectID, ref string) (
 }
 
 // ResolveIssueID resolves an issue by either its UUID id or short_id, returning the UUID id.
-func ResolveIssueID(ctx context.Context, db *sql.DB, idOrShortID string) (string, error) {
+func ResolveIssueID(ctx context.Context, db *sql.DB, idOrShortID string) (_ string, retErr error) {
+	defer classifyError(&retErr)
 	return resolveIssueIDWith(ctx, db, idOrShortID)
 }
 
 // GetIssue retrieves an issue by ID (UUID), along with its optional active lease.
 // Callers should use ResolveIssueID first to resolve short_id to UUID.
-func GetIssue(ctx context.Context, db *sql.DB, id string) (core.Issue, *core.IssueLease, error) {
+func GetIssue(ctx context.Context, db *sql.DB, id string) (_ core.Issue, _ *core.IssueLease, retErr error) {
+	defer classifyError(&retErr)
 	return getIssue(ctx, db, id, time.Now().UTC().Format(time.RFC3339))
 }
 
@@ -334,7 +337,8 @@ func getIssue(ctx context.Context, db queryContext, id, now string) (core.Issue,
 }
 
 // ListIssues returns issues matching the given filters.
-func ListIssues(ctx context.Context, db *sql.DB, params core.IssueListParams) ([]core.Issue, error) {
+func ListIssues(ctx context.Context, db *sql.DB, params core.IssueListParams) (_ []core.Issue, retErr error) {
+	defer classifyError(&retErr)
 	var where []string
 	now := time.Now().UTC().Format(time.RFC3339)
 	args := []interface{}{now}
@@ -483,7 +487,8 @@ const noUnfinishedBlockersPredicate = `NOT EXISTS (
 // ListReadyIssues returns executable, unleased issues without unfinished
 // blocking dependencies or a dispatch block. Tags filters to issues carrying
 // every listed tag (AND semantics).
-func ListReadyIssues(ctx context.Context, db *sql.DB, projectID, repoID string, tags []string) ([]core.Issue, error) {
+func ListReadyIssues(ctx context.Context, db *sql.DB, projectID, repoID string, tags []string) (_ []core.Issue, retErr error) {
+	defer classifyError(&retErr)
 	now := time.Now().UTC().Format(time.RFC3339)
 	args := []interface{}{now}
 	query := `SELECT i.id, i.short_id, i.project_id, i.repository_id, i.worktree_id, i.scope_kind,
@@ -585,7 +590,8 @@ func ClaimIssueWithMode(ctx context.Context, db *sql.DB, issueID, holder string,
 // what holder or session_id it presents.
 //
 // An empty OperationID preserves pre-ledger behavior exactly.
-func ClaimIssueWithOperation(ctx context.Context, db *sql.DB, issueID string, req core.ClaimRequest) (core.ClaimResponse, error) {
+func ClaimIssueWithOperation(ctx context.Context, db *sql.DB, issueID string, req core.ClaimRequest) (_ core.ClaimResponse, retErr error) {
+	defer classifyError(&retErr)
 	if err := core.ValidateOperationID(req.OperationID); err != nil {
 		return core.ClaimResponse{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
@@ -884,7 +890,8 @@ func HeartbeatLeaseWithOperation(ctx context.Context, db *sql.DB, issueID string
 	return resp.ExpiresAt, err
 }
 
-func HeartbeatLeaseStatus(ctx context.Context, db *sql.DB, issueID string, req core.HeartbeatRequest, now time.Time) (core.HeartbeatResponse, error) {
+func HeartbeatLeaseStatus(ctx context.Context, db *sql.DB, issueID string, req core.HeartbeatRequest, now time.Time) (_ core.HeartbeatResponse, retErr error) {
+	defer classifyError(&retErr)
 	if err := core.ValidateOperationID(req.OperationID); err != nil {
 		return core.HeartbeatResponse{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
@@ -979,7 +986,8 @@ func heartbeatLeaseAttempt(ctx context.Context, db *sql.DB, issueID string, req 
 
 // RetireExpiredLeases materializes idle expiries using the same snapshot
 // for lease ownership, routing, and cap history.
-func (s *Store) RetireExpiredLeases(ctx context.Context, now time.Time) (int, error) {
+func (s *Store) RetireExpiredLeases(ctx context.Context, now time.Time) (_ int, retErr error) {
+	defer classifyError(&retErr)
 	stamp := now.UTC().Format(time.RFC3339)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1046,7 +1054,8 @@ func ReleaseLease(ctx context.Context, db *sql.DB, issueID, leaseToken string, l
 	return ReleaseLeaseWithOperation(ctx, db, issueID, core.ReleaseRequest{LeaseToken: leaseToken, LeaseGeneration: leaseGeneration}, now)
 }
 
-func ReleaseLeaseWithOperation(ctx context.Context, db *sql.DB, issueID string, req core.ReleaseRequest, now time.Time) error {
+func ReleaseLeaseWithOperation(ctx context.Context, db *sql.DB, issueID string, req core.ReleaseRequest, now time.Time) (retErr error) {
+	defer classifyError(&retErr)
 	if err := core.ValidateOperationID(req.OperationID); err != nil {
 		return core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
@@ -1198,7 +1207,8 @@ func leaseHeartbeatSummary(ctx context.Context, tx *sql.Tx, issueID string) (int
 // HandoffLease records a required HANDOFF note and releases its active lease
 // in one transaction. The note is authored by the current lease holder, so a
 // caller cannot separate the handoff evidence from its authorized owner.
-func HandoffLease(ctx context.Context, db *sql.DB, issueID string, req core.HandoffRequest) (core.HandoffResponse, error) {
+func HandoffLease(ctx context.Context, db *sql.DB, issueID string, req core.HandoffRequest) (_ core.HandoffResponse, retErr error) {
+	defer classifyError(&retErr)
 	if err := core.ValidateOperationID(req.OperationID); err != nil {
 		return core.HandoffResponse{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
@@ -1449,7 +1459,8 @@ func parseLeaseProcessSessionID(sessionID string) (string, int) {
 }
 
 // UpdateIssue updates an issue's mutable fields with optimistic concurrency.
-func UpdateIssue(ctx context.Context, db *sql.DB, issueID string, req core.UpdateIssueRequest) (core.Issue, error) {
+func UpdateIssue(ctx context.Context, db *sql.DB, issueID string, req core.UpdateIssueRequest) (_ core.Issue, retErr error) {
+	defer classifyError(&retErr)
 	if err := core.ValidateOperationID(req.OperationID); err != nil {
 		return core.Issue{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
@@ -1784,7 +1795,8 @@ func buildChangedFields(req core.UpdateIssueRequest) []string {
 
 // CloseIssue closes a non-terminal issue through the agent path. The caller
 // must prove it still owns an active lease for the exact issue version.
-func CloseIssue(ctx context.Context, db *sql.DB, issueID string, req core.CloseIssueRequest) (core.CloseIssueResult, error) {
+func CloseIssue(ctx context.Context, db *sql.DB, issueID string, req core.CloseIssueRequest) (_ core.CloseIssueResult, retErr error) {
+	defer classifyError(&retErr)
 	if err := core.ValidateOperationID(req.OperationID); err != nil {
 		return core.CloseIssueResult{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
@@ -2007,7 +2019,8 @@ func closeIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 // OperatorCloseIssue closes unclaimable or administratively managed work on a
 // distinct, tokenless local-operator path. It is deliberately separate from
 // CloseIssue so it cannot be mistaken for agent lease authorization.
-func OperatorCloseIssue(ctx context.Context, db *sql.DB, issueID string, req core.OperatorCloseIssueRequest) (core.CloseIssueResult, error) {
+func OperatorCloseIssue(ctx context.Context, db *sql.DB, issueID string, req core.OperatorCloseIssueRequest) (_ core.CloseIssueResult, retErr error) {
+	defer classifyError(&retErr)
 	if err := validateOperatorRequest(req.ExpectedVersion, req.Actor, req.Reason); err != nil {
 		return core.CloseIssueResult{}, err
 	}
@@ -2105,7 +2118,8 @@ func OperatorCloseIssue(ctx context.Context, db *sql.DB, issueID string, req cor
 
 // OperatorReopenIssue reopens done or cancelled work on the explicit local
 // operator path. Generic metadata updates may not reopen terminal issues.
-func OperatorReopenIssue(ctx context.Context, db *sql.DB, issueID string, req core.OperatorReopenIssueRequest) (core.Issue, error) {
+func OperatorReopenIssue(ctx context.Context, db *sql.DB, issueID string, req core.OperatorReopenIssueRequest) (_ core.Issue, retErr error) {
+	defer classifyError(&retErr)
 	if err := validateOperatorRequest(req.ExpectedVersion, req.Actor, req.Reason); err != nil {
 		return core.Issue{}, err
 	}
@@ -2172,7 +2186,8 @@ func OperatorReopenIssue(ctx context.Context, db *sql.DB, issueID string, req co
 // before expiry was operator-close followed by operator-reopen. Unlike
 // operator-close, it never touches resolution — the work is not considered
 // done, just unstuck for someone (possibly the same agent) to reclaim.
-func OperatorReleaseIssue(ctx context.Context, db *sql.DB, issueID string, req core.OperatorReleaseIssueRequest) (core.Issue, error) {
+func OperatorReleaseIssue(ctx context.Context, db *sql.DB, issueID string, req core.OperatorReleaseIssueRequest) (_ core.Issue, retErr error) {
+	defer classifyError(&retErr)
 	if err := validateOperatorRequest(req.ExpectedVersion, req.Actor, req.Reason); err != nil {
 		return core.Issue{}, err
 	}
@@ -2385,7 +2400,8 @@ type dependencyQueryer interface {
 // the dependency_added event all run in one transaction on the serialized
 // writer, so concurrent opposite edges cannot each validate against an
 // incomplete graph.
-func AddDependency(ctx context.Context, db *sql.DB, issueID string, req core.AddDependencyRequest) error {
+func AddDependency(ctx context.Context, db *sql.DB, issueID string, req core.AddDependencyRequest) (retErr error) {
+	defer classifyError(&retErr)
 	return addDependency(ctx, db, issueID, req, wouldCreateCycle)
 }
 
@@ -2507,7 +2523,8 @@ func projectIDForIssue(ctx context.Context, q dependencyQueryer, issueID string)
 }
 
 // RemoveDependency removes a dependency record.
-func RemoveDependency(ctx context.Context, db *sql.DB, issueID, dependsOn, kind, actor string) error {
+func RemoveDependency(ctx context.Context, db *sql.DB, issueID, dependsOn, kind, actor string) (retErr error) {
+	defer classifyError(&retErr)
 	if kind == "" {
 		kind = "blocks"
 	}
@@ -2602,7 +2619,8 @@ func wouldCreateCycle(ctx context.Context, q dependencyQueryer, fromIssueID, toI
 }
 
 // LinkArtifact links an artifact to an issue by inserting into issue_artifacts.
-func LinkArtifact(ctx context.Context, db *sql.DB, issueID string, req core.LinkArtifactRequest) (string, error) {
+func LinkArtifact(ctx context.Context, db *sql.DB, issueID string, req core.LinkArtifactRequest) (_ string, retErr error) {
+	defer classifyError(&retErr)
 	// Verify the issue exists to get its repository_id for path resolution.
 	issue, _, err := GetIssue(ctx, db, issueID)
 	if err != nil {
@@ -2639,7 +2657,8 @@ func LinkArtifact(ctx context.Context, db *sql.DB, issueID string, req core.Link
 }
 
 // ListIssueArtifacts returns all artifacts linked to an issue.
-func ListIssueArtifacts(ctx context.Context, db *sql.DB, issueID string) ([]core.ArtifactRef, error) {
+func ListIssueArtifacts(ctx context.Context, db *sql.DB, issueID string) (_ []core.ArtifactRef, retErr error) {
+	defer classifyError(&retErr)
 	rows, err := db.QueryContext(ctx,
 		`SELECT a.id, a.relative_path, a.kind, ia.relation
 		 FROM issue_artifacts ia
@@ -2672,7 +2691,8 @@ func ListIssueArtifacts(ctx context.Context, db *sql.DB, issueID string) ([]core
 
 // UnlinkArtifact removes an artifact link from an issue. When relation is empty
 // it removes every relation to that artifact; otherwise only the matching one.
-func UnlinkArtifact(ctx context.Context, db *sql.DB, issueID, artifact, relation, actor string) error {
+func UnlinkArtifact(ctx context.Context, db *sql.DB, issueID, artifact, relation, actor string) (retErr error) {
+	defer classifyError(&retErr)
 	issue, _, err := GetIssue(ctx, db, issueID)
 	if err != nil {
 		return err
@@ -2733,7 +2753,8 @@ func UnlinkArtifact(ctx context.Context, db *sql.DB, issueID, artifact, relation
 }
 
 // CreateNote inserts a new note on an issue.
-func CreateNote(ctx context.Context, db *sql.DB, issueID string, req core.CreateNoteRequest) (core.Note, error) {
+func CreateNote(ctx context.Context, db *sql.DB, issueID string, req core.CreateNoteRequest) (_ core.Note, retErr error) {
+	defer classifyError(&retErr)
 	// Verify issue exists.
 	issue, _, err := GetIssue(ctx, db, issueID)
 	if err != nil {
@@ -2794,7 +2815,8 @@ func CreateNote(ctx context.Context, db *sql.DB, issueID string, req core.Create
 }
 
 // ListNotes returns all notes for an issue, ordered by creation time.
-func ListNotes(ctx context.Context, db *sql.DB, issueID string) ([]core.Note, error) {
+func ListNotes(ctx context.Context, db *sql.DB, issueID string) (_ []core.Note, retErr error) {
+	defer classifyError(&retErr)
 	// Verify issue exists.
 	issue, _, err := GetIssue(ctx, db, issueID)
 	if err != nil {
@@ -2834,7 +2856,8 @@ func ListNotes(ctx context.Context, db *sql.DB, issueID string) ([]core.Note, er
 }
 
 // ListEvents returns all events for an issue, ordered by sequence.
-func ListEvents(ctx context.Context, db *sql.DB, issueID string) ([]core.Event, error) {
+func ListEvents(ctx context.Context, db *sql.DB, issueID string) (_ []core.Event, retErr error) {
+	defer classifyError(&retErr)
 	// Verify issue exists.
 	if _, _, err := GetIssue(ctx, db, issueID); err != nil {
 		return nil, err
@@ -2886,7 +2909,8 @@ type legacyEventCursor struct {
 // daemon-assigned sequence.
 // ListRecentEvents returns the newest events in ascending order and a cursor
 // positioned at the newest event, ready for subsequent ListGlobalEvents calls.
-func ListRecentEvents(ctx context.Context, db *sql.DB, limit int) (core.EventPage, error) {
+func ListRecentEvents(ctx context.Context, db *sql.DB, limit int) (_ core.EventPage, retErr error) {
+	defer classifyError(&retErr)
 	if limit <= 0 {
 		limit = 100
 	}
@@ -2926,7 +2950,8 @@ func ListRecentEvents(ctx context.Context, db *sql.DB, limit int) (core.EventPag
 	return core.EventPage{Events: events, NextSince: cursor}, nil
 }
 
-func ListGlobalEvents(ctx context.Context, db *sql.DB, since string, limit int) (core.EventPage, error) {
+func ListGlobalEvents(ctx context.Context, db *sql.DB, since string, limit int) (_ core.EventPage, retErr error) {
+	defer classifyError(&retErr)
 	if limit <= 0 {
 		limit = 100
 	}

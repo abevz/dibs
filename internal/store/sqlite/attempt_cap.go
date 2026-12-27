@@ -236,7 +236,8 @@ func retireExpiredLeaseInTx(ctx context.Context, tx *sql.Tx, issueID, now string
 
 const operatorResetAttemptsOperation = "operator_reset_attempts"
 
-func (s *Store) OperatorResetAttempts(ctx context.Context, issueID string, req core.OperatorResetAttemptsRequest) (core.Issue, error) {
+func (s *Store) OperatorResetAttempts(ctx context.Context, issueID string, req core.OperatorResetAttemptsRequest) (_ core.Issue, retErr error) {
+	defer classifyError(&retErr)
 	if req.ExpectedVersion != core.LatestIssueVersion && req.ExpectedVersion <= 0 {
 		return core.Issue{}, core.NewAPIError(core.ErrValidationFailed, "expected_version is required")
 	}

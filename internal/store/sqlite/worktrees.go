@@ -13,7 +13,8 @@ import (
 // UpsertWorktree creates or updates a worktree by absolute_path.
 // If a worktree with the given absolute_path already exists, it updates the
 // record and returns the existing ID. Otherwise it inserts a new row.
-func UpsertWorktree(ctx context.Context, db *sql.DB, repoID string, req core.CreateWorktreeRequest) (core.Worktree, bool, error) {
+func UpsertWorktree(ctx context.Context, db *sql.DB, repoID string, req core.CreateWorktreeRequest) (_ core.Worktree, _ bool, retErr error) {
+	defer classifyError(&retErr)
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	// Check if a worktree with this absolute_path already exists.
@@ -67,7 +68,8 @@ func UpsertWorktree(ctx context.Context, db *sql.DB, repoID string, req core.Cre
 }
 
 // GetWorktree retrieves a worktree by ID.
-func GetWorktree(ctx context.Context, db *sql.DB, id string) (core.Worktree, error) {
+func GetWorktree(ctx context.Context, db *sql.DB, id string) (_ core.Worktree, retErr error) {
+	defer classifyError(&retErr)
 	row := db.QueryRowContext(ctx,
 		`SELECT id, repository_id, absolute_path, branch, head_commit, remote_name, remote_branch,
 		        is_main, is_ephemeral, last_seen_at, created_at, updated_at
@@ -77,7 +79,8 @@ func GetWorktree(ctx context.Context, db *sql.DB, id string) (core.Worktree, err
 }
 
 // ListWorktrees lists worktrees, optionally filtered by repository ID.
-func ListWorktrees(ctx context.Context, db *sql.DB, repoID string) ([]core.Worktree, error) {
+func ListWorktrees(ctx context.Context, db *sql.DB, repoID string) (_ []core.Worktree, retErr error) {
+	defer classifyError(&retErr)
 	var rows *sql.Rows
 	var err error
 
@@ -118,7 +121,8 @@ func ListWorktrees(ctx context.Context, db *sql.DB, repoID string) ([]core.Workt
 
 // DeleteWorktree removes a non-main worktree that is no longer referenced by
 // issues or artifacts.
-func DeleteWorktree(ctx context.Context, db *sql.DB, id string) (core.Worktree, error) {
+func DeleteWorktree(ctx context.Context, db *sql.DB, id string) (_ core.Worktree, retErr error) {
+	defer classifyError(&retErr)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.Worktree{}, fmt.Errorf("begin delete worktree tx: %w", err)

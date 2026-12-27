@@ -32,7 +32,7 @@ func handleCreateRepo(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 					return
 				}
 			}
-			if isUniqueConstraintError(err) {
+			if errors.Is(err, store.ErrUniqueConstraint) {
 				writeError(w, http.StatusConflict, "repo_name_taken",
 					"a repository with this name already exists in the project")
 				return

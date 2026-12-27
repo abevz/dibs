@@ -79,7 +79,8 @@ func (s *Store) upsertStaleRejection(ctx context.Context, issueID, kind, holder,
 
 // SafetySnapshot derives current lease state from SQLite and returns a bounded
 // view of durable rejection counters. It never reads lease tokens.
-func (s *Store) SafetySnapshot(ctx context.Context, now time.Time) (core.SafetySnapshot, error) {
+func (s *Store) SafetySnapshot(ctx context.Context, now time.Time) (_ core.SafetySnapshot, retErr error) {
+	defer classifyError(&retErr)
 	var out core.SafetySnapshot
 	rows := s.db.QueryRowContext(ctx, `SELECT
 		coalesce(sum(case when expires_at > ? then 1 else 0 end), 0),

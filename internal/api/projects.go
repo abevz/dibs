@@ -1,9 +1,9 @@
 package api
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/store"
@@ -29,7 +29,7 @@ func handleCreateProject(st store.CoordinatorStore, logger *slog.Logger) http.Ha
 		if err != nil {
 			logger.Error("failed to create project", "key", body.Key, "error", err)
 			// Detect unique constraint violation on key.
-			if isUniqueConstraintError(err) {
+			if errors.Is(err, store.ErrUniqueConstraint) {
 				writeError(w, http.StatusConflict, "project_key_taken",
 					"a project with this key already exists")
 				return
@@ -53,13 +53,4 @@ func handleListProjects(st store.CoordinatorStore, logger *slog.Logger) http.Han
 
 		writeJSON(w, http.StatusOK, map[string][]core.Project{"projects": projects})
 	}
-}
-
-// isUniqueConstraintError returns true if the error is a SQLite UNIQUE constraint violation.
-// modernc.org/sqlite returns "UNIQUE constraint failed: <table>.<column>".
-func isUniqueConstraintError(err error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(err.Error(), "UNIQUE constraint")
 }
