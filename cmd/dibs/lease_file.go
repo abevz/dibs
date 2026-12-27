@@ -13,6 +13,7 @@ import (
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/config"
+	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/lifecycle"
 )
 
@@ -159,4 +160,28 @@ func issueCredentials(ctx context.Context, c *client.Client, id, kind string, to
 		return nil, err
 	}
 	return session, nil
+}
+
+// An explicit token can belong to a different attempt. Its owner manages
+// its lifetime independently of the session store.
+func renewActivity(ctx context.Context, c *client.Client, issue string, generation int64) {
+	if leaseTokenSourceAvailable() {
+		return
+	}
+	store, err := lifecycle.NewStore(config.Default().SocketPath)
+	if err != nil {
+		return
+	}
+	bounded, cancel := context.WithTimeout(ctx, controlLookupTimeout)
+	defer cancel()
+	_ = store.RenewActiveSession(bounded, c, issue, generation)
+}
+
+func renewUpdate(ctx context.Context, c *client.Client, s *lifecycle.Session, issue *core.Issue) {
+	bounded, cancel := context.WithTimeout(ctx, controlLookupTimeout)
+	defer cancel()
+	before := s.Record.LastRenewedAt
+	if s.RenewIfDue(bounded, c) == nil && s.Record.LastRenewedAt.After(before) {
+		issue.LeaseExpiresAt = s.Record.ExpiresAt
+	}
 }

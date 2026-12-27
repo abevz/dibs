@@ -54,6 +54,7 @@ var commandRoutes = map[string]argRoute{
 	"watch":                 {"--project --interval --as --once?", 0},
 	"hooks install":         {"--agent --path", 0},
 	"hooks session-start":   {"--agent --project", 0},
+	"hooks renew":           {"--issue", 0},
 	"hooks activity-hook":   {"", 0},
 	"hooks activity start":  {"--kind --id --detail --issue --lease-generation", 0},
 	"hooks activity stop":   {"--id --issue --lease-generation", 0},
