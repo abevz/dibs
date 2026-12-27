@@ -395,3 +395,80 @@ func containsEnvPrefix(env []string, prefix string) bool {
 func netListenUnix(path string) (net.Listener, error) {
 	return net.Listen("unix", path)
 }
+
+type backupExec struct {
+	mockExec
+	enabled string
+	probes  []string
+}
+
+func (e *backupExec) Command(name string, args ...string) ([]byte, error) {
+	probe := name + " " + strings.Join(args, " ")
+	e.probes = append(e.probes, probe)
+	if probe == e.enabled {
+		return []byte("enabled\n"), nil
+	}
+	if name == "systemctl" {
+		return []byte("disabled\n"), nil
+	}
+	return nil, errors.New("not loaded")
+}
+
+func TestBackupSchedulerNames(t *testing.T) {
+	for _, tc := range []struct{ platform, canonical, legacy, hint string }{
+		{"linux", "systemctl --user is-enabled dibs-backup.timer", "systemctl --user is-enabled af-coordinator-backup.timer", "systemctl --user enable --now dibs-backup.timer"},
+		{"darwin", "launchctl print gui/123/com.abevz.dibs-backup", "launchctl print gui/123/com.abevz.af-coordinator-backup", "make install-backup"},
+	} {
+		t.Run(tc.platform, func(t *testing.T) {
+			home := t.TempDir()
+			e := &backupExec{}
+			result := evaluateBackup(t.Context(), e, home, time.Now(), tc.platform, 123)
+			if result.Status != "WARN" || !strings.Contains(result.Hint, tc.hint) {
+				t.Fatalf("missing scheduler: %+v", result)
+			}
+			for _, name := range []string{"af-coordinator", "dibs"} {
+				dir := filepath.Join(home, "backups", name)
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if got := backupDirectory(home); got != dir {
+					t.Fatalf("directory = %q, want %q", got, dir)
+				}
+				db, err := sql.Open("sqlite", filepath.Join(dir, name+"-backup.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = db.Exec("VACUUM")
+				if closeErr := db.Close(); closeErr != nil {
+					t.Fatal(closeErr)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				e := &backupExec{enabled: tc.canonical}
+				want := tc.canonical
+				if name != "dibs" {
+					e.enabled = tc.legacy
+					want += "," + tc.legacy
+				}
+				got := evaluateBackup(t.Context(), e, dir, time.Now(), tc.platform, 123)
+				if got.Status != "ok" || strings.Join(e.probes, ",") != want {
+					t.Fatalf("%s: %+v, probes %v", name, got, e.probes)
+				}
+			}
+		})
+	}
+}
+
+func TestFreshDoctorOutput(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home)
+	t.Setenv("XDG_CACHE_HOME", home)
+	cfg := config.Config{SocketPath: testsocket.Path(t), DBPath: filepath.Join(home, "dibs.db")}
+	results := RunAll(t.Context(), client.New(cfg.SocketPath), cfg)
+	data, err := json.Marshal(results)
+	if err != nil || strings.Contains(string(data), "af-coordinator") {
+		t.Fatalf("fresh doctor: %s (%v)", data, err)
+	}
+}
