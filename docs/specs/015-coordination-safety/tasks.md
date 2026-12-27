@@ -402,6 +402,12 @@ Adoption of the remaining endpoints stays where the packet put it: create is
 `afc-112`, and heartbeat/release/update/handoff/close are `afc-113`. Those
 tasks now inherit a working ledger rather than needing to build one.
 
+### M-012 / afc-227 — Expire cached outcomes without releasing IDs
+
+Extend R-09 and design §9 with a bounded daemon sweep. Verify migration from
+the completed-only ledger, live claim protection, batch limits, and fail-closed
+retries including a delayed create through the CLI.
+
 ## AFC-SDD-0160 / afc-112 — Retry-safe create and claim
 
 **Problem.** Retrying create allocates a new short ID and issue. Claim's
