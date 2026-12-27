@@ -80,7 +80,7 @@ var commandRoutes = map[string]argRoute{
 	"issue create-form": {"--allow-duplicate?", 0},
 	"issue get":         {"--full?", 1}, "issue list": {"--project --status --type --repo --worktree --assignee --external-key --tag --limit --offset --columns", 0},
 	"issue waiting":   {"--project", 0},
-	"issue ready":     {"--project --repo --tag --columns", 0},
+	"issue ready":     {"--project --repo --tag --columns --full?", 0},
 	"issue adopt":     {"--from-session --reason", 1},
 	"issue claim":     {"--token-file --holder --actor --ttl --session-id --invocation-mode --operation-id --retry-last? --operator-override? --reason", 1},
 	"issue heartbeat": {"--lease-token --lease-generation --ttl --operation-id", 1}, "issue release": {"--lease-token --lease-generation --expected-version --operation-id", 1},

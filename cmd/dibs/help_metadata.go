@@ -185,7 +185,8 @@ var commandFlagHelpText = map[string]map[string]flagHelp{
 		"--tag": {"namespace/value[,..]", "Return issues carrying every listed tag; repeat for more filters."},
 	},
 	"issue ready": {
-		"--tag": {"namespace/value[,..]", "Return ready issues carrying every listed tag; repeat for more filters."},
+		"--full": {"", "With --json, return complete issues instead of summaries."},
+		"--tag":  {"namespace/value[,..]", "Return ready issues carrying every listed tag; repeat for more filters."},
 	},
 }
 

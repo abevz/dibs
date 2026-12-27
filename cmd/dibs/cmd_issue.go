@@ -519,19 +519,59 @@ func issueListFlagValue(args []string, index int, flag string) (string, error) {
 	return args[index+1], nil
 }
 
-const issueReadyUsage = "Usage: dibs issue ready [--project <key>] [--repo <repo>] [--tag <namespace/value[,..]>]... [--columns <key[,key...]>]"
+type readyIssue struct {
+	ID           string   `json:"id"`
+	ShortID      string   `json:"short_id"`
+	ProjectID    string   `json:"project_id"`
+	ProjectKey   string   `json:"project_key"`
+	Title        string   `json:"title"`
+	Status       string   `json:"status"`
+	IssueType    string   `json:"issue_type"`
+	Priority     int      `json:"priority"`
+	Version      int      `json:"version"`
+	Tags         []string `json:"tags,omitempty"`
+	ExternalKey  string   `json:"external_key,omitempty"`
+	Assignee     string   `json:"assignee,omitempty"`
+	RepositoryID string   `json:"repository_id,omitempty"`
+	WorktreeID   string   `json:"worktree_id,omitempty"`
+	Blocked      bool     `json:"blocked,omitempty"`
+}
+
+func compactReady(issues []core.Issue) []readyIssue {
+	rows := make([]readyIssue, len(issues))
+	for i, issue := range issues {
+		// Short IDs are <canonical project key>-<sequence>. Keys may contain hyphens.
+		key := ""
+		if sep := strings.LastIndexByte(issue.ShortID, '-'); sep > 0 {
+			key = issue.ShortID[:sep]
+		}
+		rows[i] = readyIssue{
+			ID: issue.ID, ShortID: issue.ShortID, ProjectID: issue.ProjectID, ProjectKey: key,
+			Title: issue.Title, Status: issue.Status, IssueType: issue.IssueType,
+			Priority: issue.Priority, Version: issue.Version, Tags: issue.Tags,
+			ExternalKey: issue.ExternalKey, Assignee: issue.Assignee, RepositoryID: issue.RepositoryID,
+			WorktreeID: issue.WorktreeID, Blocked: issue.Blocked,
+		}
+	}
+	return rows
+}
+
+const issueReadyUsage = "Usage: dibs issue ready [--project <key>] [--repo <repo>] [--tag <namespace/value[,..]>]... [--columns <key[,key...]>] [--json [--full]]"
 
 func runIssueReady(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
 		fmt.Println(issueReadyUsage)
 		return nil
 	}
+	full := false
 	project := ""
 	repo := ""
 	var rawTags []string
 	var columns []string
 	for i := 0; i < len(args); i++ {
-		if args[i] == "--project" && i+1 < len(args) {
+		if args[i] == "--full" {
+			full = true
+		} else if args[i] == "--project" && i+1 < len(args) {
 			project = args[i+1]
 			i++
 		} else if args[i] == "--repo" && i+1 < len(args) {
@@ -559,8 +599,10 @@ func runIssueReady(ctx context.Context, c *client.Client, args []string) error {
 		fail(err)
 	}
 	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(issues)
-		return nil
+		if full {
+			return json.NewEncoder(os.Stdout).Encode(issues)
+		}
+		return json.NewEncoder(os.Stdout).Encode(compactReady(issues))
 	}
 	if len(issues) == 0 {
 		fmt.Println("No ready issues found.")
