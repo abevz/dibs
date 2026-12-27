@@ -13,6 +13,7 @@ import (
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/core"
+	"github.com/abevz/dibs/internal/lifecycle"
 	"github.com/google/uuid"
 )
 
@@ -25,7 +26,10 @@ const (
 type leaseHandle struct {
 	handle, issueUUID, shortID, leaseToken string
 	leaseGeneration                        int64
-	expiresAt, createdAt                   time.Time
+	expiresAt, createdAt, lastRenewedAt    time.Time
+	ttlSeconds                             int
+	session                                *lifecycle.Session
+	retired                                bool
 }
 
 func (h *leaseHandle) matches(issueID string) bool {
@@ -51,6 +55,7 @@ func (h *leaseHandle) refresh(expiresAt time.Time) {
 type leaseHandles struct {
 	entries  map[string]*leaseHandle
 	recent   []string
+	stored   map[string]string
 	capacity int
 	now      func() time.Time
 }
@@ -59,6 +64,26 @@ func newLeaseHandles() leaseHandles {
 	return leaseHandles{
 		entries: make(map[string]*leaseHandle), capacity: defaultLeaseHandleCapacity, now: time.Now,
 	}
+}
+
+// Keep active credentials separate from the bounded history for redaction.
+// This index is never consulted for authentication.
+func (s *leaseHandles) track(r lifecycle.Record) {
+	if r.LeaseToken == "" {
+		return
+	}
+	if s.stored == nil {
+		s.stored = make(map[string]string)
+	}
+	if old := s.stored[r.IssueID]; old != r.LeaseToken {
+		s.remember(old)
+	}
+	s.stored[r.IssueID] = r.LeaseToken
+}
+
+func (s *leaseHandles) forget(id string) {
+	s.remember(s.stored[id])
+	delete(s.stored, id)
 }
 
 func (s *leaseHandles) remember(token string) {
@@ -84,6 +109,12 @@ func (s *leaseHandles) evictExpired(now time.Time) {
 	}
 }
 
+func newHandle() string {
+	var raw [16]byte
+	rand.Read(raw[:])
+	return "lh_" + hex.EncodeToString(raw[:])
+}
+
 func (s *leaseHandles) put(entry leaseHandle) (string, error) {
 	now := s.now()
 	s.evictExpired(now)
@@ -95,11 +126,8 @@ func (s *leaseHandles) put(entry leaseHandle) (string, error) {
 			return old.handle, nil
 		}
 	}
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", fmt.Errorf("generate lease handle: %w", err)
-	}
-	entry.handle = "lh_" + hex.EncodeToString(raw[:])
+	entry.handle = newHandle()
+	entry.lastRenewedAt = now
 	if _, exists := s.entries[entry.handle]; exists {
 		return "", fmt.Errorf("could not allocate a unique lease handle")
 	}
@@ -121,6 +149,9 @@ func (s *leaseHandles) put(entry leaseHandle) (string, error) {
 func (s *Server) resolveLeaseHandle(ctx context.Context, issueID, handle string, generation int64) (*leaseHandle, error) {
 	if generation <= 0 {
 		return nil, fmt.Errorf("lease_generation is required")
+	}
+	if s.store != nil {
+		return s.resolveStoredHandle(ctx, issueID, handle, generation)
 	}
 	s.leases.evictExpired(s.leases.now())
 	entry := s.leases.entries[handle]
@@ -154,8 +185,8 @@ type claimToolResult struct {
 	LastHandoff     *core.Note      `json:"last_handoff,omitempty"`
 }
 
-func (s *Server) claimHandle(ctx context.Context, issueID string, claim core.ClaimResponse) (claimToolResult, error) {
-	var entry leaseHandle
+func (s *Server) claimHandle(ctx context.Context, issueID string, claim core.ClaimResponse, ttl int) (claimToolResult, error) {
+	entry := leaseHandle{ttlSeconds: ttl}
 	if claim.LeaseToken == "" {
 		return claimToolResult{}, fmt.Errorf("daemon claim returned no lease credential")
 	}
@@ -190,17 +221,24 @@ func (s *Server) claimHandle(ctx context.Context, issueID string, claim core.Cla
 		s.leases.remember(claim.LeaseToken)
 		return claimToolResult{}, err
 	}
+	return claimResult(handle, claim), nil
+}
+
+func claimResult(handle string, claim core.ClaimResponse) claimToolResult {
 	return claimToolResult{
 		LeaseHandle: handle, LeaseGeneration: claim.LeaseGeneration, ExpiresAt: claim.ExpiresAt,
 		AttemptID: claim.AttemptID, Version: claim.Version, WorktreeID: claim.WorktreeID,
 		Evidence: claim.Evidence, LastHandoff: claim.LastHandoff,
-	}, nil
+	}
 }
 
 func (s *leaseHandles) tokens() []string {
 	set := make(map[string]struct{}, len(s.entries)+len(s.recent))
 	for _, entry := range s.entries {
 		set[entry.leaseToken] = struct{}{}
+	}
+	for _, token := range s.stored {
+		set[token] = struct{}{}
 	}
 	for _, token := range s.recent {
 		set[token] = struct{}{}

@@ -9,13 +9,13 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/ghsync"
 	"github.com/abevz/dibs/internal/github"
+	"github.com/abevz/dibs/internal/lifecycle"
 	"github.com/abevz/dibs/internal/untrusted"
 	"github.com/google/uuid"
 )
@@ -27,7 +27,7 @@ const (
 
 // CoordinatorClient describes the daemon API surface used by the MCP wrapper.
 type CoordinatorClient interface {
-	HeartbeatLeaseStatus(context.Context, string, core.HeartbeatRequest) (core.HeartbeatResponse, error)
+	lifecycle.RenewalClient
 	ChangeControl(context.Context, core.ControlChangeRequest) (core.ControlChange, error)
 
 	Health(ctx context.Context) (core.Health, error)
@@ -82,6 +82,7 @@ type CoordinatorClient interface {
 type Server struct {
 	operatorControl bool
 	leases          leaseHandles
+	store           *lifecycle.Store
 	client          CoordinatorClient
 	github          github.Client
 	actor           string
@@ -438,14 +439,15 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err != nil {
 			return nil, err
 		}
+		defer entry.session.End()
 		heartbeat, err := s.client.HeartbeatLeaseStatus(ctx, args.IssueID, core.HeartbeatRequest{
 			LeaseToken: entry.leaseToken, LeaseGeneration: args.LeaseGeneration,
 			TTLSeconds: args.TTLSeconds, OperationID: id,
 		})
 		if err == nil {
-			if expiry, parseErr := time.Parse(time.RFC3339, heartbeat.ExpiresAt); parseErr == nil {
-				entry.refresh(expiry)
-			}
+			err = s.refreshHeartbeat(ctx, entry, heartbeat, args.OperationID != "")
+		} else {
+			err = s.finishHandle(entry, false, err)
 		}
 		return operationOutcome(id, heartbeat, err)
 	case "release_issue":
@@ -469,10 +471,11 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err != nil {
 			return nil, err
 		}
+		defer entry.session.End()
 		err = s.client.ReleaseLeaseWithOperation(ctx, args.IssueID, core.ReleaseRequest{
 			LeaseToken: entry.leaseToken, LeaseGeneration: args.LeaseGeneration, OperationID: id,
 		})
-		return operationOutcome(id, map[string]any{"status": "ok"}, err)
+		return operationOutcome(id, map[string]any{"status": "ok"}, s.finishHandle(entry, true, err))
 	case "handoff_issue":
 		var args struct {
 			IssueID         string `json:"issue_id"`
@@ -510,11 +513,12 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err != nil {
 			return nil, err
 		}
+		defer entry.session.End()
 		resp, err := s.client.HandoffLeaseWithOperation(ctx, args.IssueID, core.HandoffRequest{
 			LeaseToken: entry.leaseToken, LeaseGeneration: args.LeaseGeneration,
 			Note: args.Note, InvocationMode: mode, OperationID: id,
 		})
-		return operationOutcome(id, resp, err)
+		return operationOutcome(id, resp, s.finishHandle(entry, true, err))
 	case "add_note":
 		var args struct {
 			IssueID        string `json:"issue_id"`
@@ -537,7 +541,11 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err != nil {
 			return nil, err
 		}
-		return s.client.CreateNoteWithMode(ctx, args.IssueID, author, args.Body, mode)
+		note, err := s.client.CreateNoteWithMode(ctx, args.IssueID, author, args.Body, mode)
+		if err == nil {
+			s.renewNote(ctx, args.IssueID)
+		}
+		return note, err
 	case "add_tag":
 		var args struct {
 			IssueID string `json:"issue_id"`
@@ -647,14 +655,24 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			ExpectedVersion: args.ExpectedVersion, LeaseGeneration: args.LeaseGeneration,
 			ReleaseLease: args.ReleaseLease, Actor: actor, OperationID: id,
 		}
+		var entry *leaseHandle
 		if args.LeaseHandle != "" || args.LeaseGeneration > 0 || args.ReleaseLease {
-			entry, err := s.resolveLeaseHandle(ctx, args.IssueID, args.LeaseHandle, args.LeaseGeneration)
+			entry, err = s.resolveLeaseHandle(ctx, args.IssueID, args.LeaseHandle, args.LeaseGeneration)
 			if err != nil {
 				return nil, err
 			}
+			defer entry.session.End()
 			req.LeaseToken = entry.leaseToken
 		}
 		issue, err := s.client.UpdateIssue(ctx, args.IssueID, req)
+		if entry != nil {
+			if err != nil || req.ReleaseLease {
+				err = s.finishHandle(entry, req.ReleaseLease, err)
+			} else {
+				err = entry.session.Refresh(issue.Version, "")
+				s.renewHandle(ctx, entry)
+			}
+		}
 		return operationOutcome(id, map[string]any{"issue": issue}, err)
 	case "close_issue":
 		var args struct {
@@ -705,6 +723,7 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err != nil {
 			return nil, err
 		}
+		defer entry.session.End()
 		if args.Publish {
 			if err := ghsync.RequireGitHubExternalKey(ctx, s.client, args.IssueID); err != nil {
 				return nil, githubToolFailure(err)
@@ -724,7 +743,7 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			InvocationMode:  mode,
 			OperationID:     id,
 		})
-		if err != nil {
+		if err = s.finishHandle(entry, true, err); err != nil {
 			return operationOutcome(id, result, err)
 		}
 		out := operationResult(id, result)
