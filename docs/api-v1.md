@@ -113,6 +113,8 @@ This is the compact route-to-implementation inventory for the current daemon.
 
 - `POST /v1/projects` -> `handleCreateProject` -> `sqlite.CreateProject`
 - `GET /v1/projects` -> `handleListProjects` -> `sqlite.ListProjects`
+- `GET /v1/projects/summary` -> `handleListProjectSummaries` ->
+  `sqlite.Store.ListProjectSummaries`
 
 ### `internal/api/repos.go`
 
@@ -187,6 +189,11 @@ This is the compact route-to-implementation inventory for the current daemon.
 - `GET /v1/events?since=&limit=&wait_ms=` -> `handleWatchEvents` ->
   `sqlite.ListGlobalEvents`
 
+### `internal/api/issue_batch.go`
+
+- `GET /v1/issues/batch?id=...` -> `handleGetIssuesBatch` ->
+  `sqlite.Store.GetIssuesBatch`
+
 ### `internal/api/issue_search.go`
 
 - `GET /v1/issues/search?q=&limit=&after=` -> `handleSearchIssues` ->
@@ -203,6 +210,13 @@ This is the compact route-to-implementation inventory for the current daemon.
   key must start with a letter, contain only lowercase letters and digits (no
   leading/trailing/double hyphens), max 16 characters
 - `GET  /v1/projects` — list
+- `GET /v1/projects/summary` — read-only `{"projects":[...]}` sorted by key,
+  including empty projects. Each row has `project_id`, `key`, `name`, `total`,
+  status counts (`open`, `in_progress`, `blocked`, `done`, `cancelled`, `deferred`),
+  `waiting_for_owner`, `ready`, latest issue event timestamp `last_event_at`
+  (empty string if none), and trailing `created_7d` and `closed_7d` counts.
+  Ready follows the ready list, including eligible expired leases and excluding
+  unresolved blockers, owner waits and dispatch restrictions.
 - `POST /v1/repos` — register repository (`project`, `logical_name`,
   `canonical_git_dir`, `default_branch`, remotes)
 - `GET  /v1/repos?project=` — list
@@ -249,9 +263,9 @@ This is the compact route-to-implementation inventory for the current daemon.
 - With no `project` filter, `report.by_project` is an object keyed by project
   key. Every registered project has a row, including projects with no issues.
   Rows contain `total`, `open`, `ready`, `in_progress`, `blocked`, `done`,
-  `cancelled`, `deferred`, `created_7d`, and `closed_7d`. `ready` is a subset of
-  `open`; the other status counts partition `total`. The seven-day counters use
-  the inclusive `[until - 7 days, until]` window independently of `since`:
+  `cancelled`, `deferred`, `created_7d`, and `closed_7d`. `ready` can overlap
+  `open` and `in_progress` after lease expiry. Status counts partition `total`.
+  The seven-day counters use the inclusive `[until - 7 days, until]` window independently of `since`:
   `created_7d` counts issues by creation time, and `closed_7d` counts close
   events, including operator closes. A report filtered by `project` has a null
   `by_project`; a report filtered only by `repo` includes all projects, with
@@ -297,6 +311,16 @@ This is the compact route-to-implementation inventory for the current daemon.
   score. Lease tokens, note bodies, and other secrets are never included.
 
 ## Issues
+
+- `GET /v1/issues/batch?id=demo-1&id=demo-2&include_notes=true&note_limit=5`
+  reads 1–100 repeated `id` values (canonical UUIDs or short IDs). The response
+  contains `issues` once per resolved issue in first-requested order and
+  `missing` with unresolved inputs. Active `leases` are keyed by issue UUID,
+  without tokens. `include_notes` defaults to `false`. When true, `notes` maps
+  each returned UUID to its newest notes first, breaking timestamp ties by
+  reverse insertion order. Discussion notes stay private to discussion reads.
+  `note_limit` is per issue (0 or omitted means 5, maximum 50). Empty maps
+  are omitted. Invalid input returns HTTP 400 `validation_failed`.
 
 - `POST /v1/issues` — create; daemon allocates `short_id`; body includes
   `project`, `scope_kind`, optional `repo`/`worktree`, `title`,

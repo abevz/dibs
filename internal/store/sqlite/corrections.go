@@ -103,28 +103,31 @@ func decodeCorrection(event core.Event) (core.Correction, error) {
 	}, nil
 }
 
-func enrichNoteCorrections(ctx context.Context, db *sql.DB, issueID string, notes []core.Note) error {
+func enrichNoteCorrections(ctx context.Context, db queryContext, issueIDsJSON string, notes []core.Note) error {
+	if len(notes) == 0 {
+		return nil
+	}
 	targets := make(map[string]*core.Note, len(notes))
 	for i := range notes {
 		targets[notes[i].ID] = &notes[i]
 	}
 	rows, err := db.QueryContext(ctx, `
-		SELECT sequence, id, actor, payload_json, created_at FROM events
-		WHERE issue_id = ? AND event_type = ? ORDER BY sequence ASC`, issueID, core.EventTypeCorrectionRecorded)
+		SELECT sequence, id, issue_id, actor, payload_json, created_at FROM events
+		WHERE issue_id IN (SELECT value FROM json_each(?)) AND event_type = ? ORDER BY sequence ASC`, issueIDsJSON, core.EventTypeCorrectionRecorded)
 	if err != nil {
 		return fmt.Errorf("list note corrections: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var event core.Event
-		if err := rows.Scan(&event.Sequence, &event.ID, &event.Actor, &event.PayloadJSON, &event.CreatedAt); err != nil {
+		if err := rows.Scan(&event.Sequence, &event.ID, &event.IssueID, &event.Actor, &event.PayloadJSON, &event.CreatedAt); err != nil {
 			return fmt.Errorf("scan note correction: %w", err)
 		}
 		correction, err := decodeCorrection(event)
 		if err != nil {
 			return err
 		}
-		if note := targets[correction.TargetID]; correction.TargetKind == core.CorrectionTargetNote && note != nil {
+		if note := targets[correction.TargetID]; correction.TargetKind == core.CorrectionTargetNote && note != nil && note.IssueID == event.IssueID {
 			note.Superseded = true
 			note.SupersededBy = append(note.SupersededBy, correction)
 		}

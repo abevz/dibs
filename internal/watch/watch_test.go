@@ -22,14 +22,16 @@ type eventResponse struct {
 }
 
 type sourceFixture struct {
-	stats     map[string]report.ProjectStats
-	notes     []core.Note
-	projects  []core.Project
-	issues    []core.Issue
-	ready     []core.Issue
-	responses []eventResponse
-	cursors   []string
-	project   string
+	summaries                []core.ProjectSummary
+	summaryCalls, statsCalls int
+	summaryErr               error
+	notes                    []core.Note
+	projects                 []core.Project
+	issues                   []core.Issue
+	ready                    []core.Issue
+	responses                []eventResponse
+	cursors                  []string
+	project                  string
 }
 
 func (f *sourceFixture) ListProjects(context.Context) ([]core.Project, error) {
@@ -191,7 +193,12 @@ func TestRenderActiveLeaseProcessMetadata(t *testing.T) {
 }
 
 func (f *sourceFixture) GetStats(context.Context, report.Query) (report.Report, error) {
-	return report.Report{ByProject: f.stats}, nil
+	f.statsCalls++
+	return report.Report{}, errors.New("unexpected stats request")
+}
+func (f *sourceFixture) ListProjectSummaries(context.Context) ([]core.ProjectSummary, error) {
+	f.summaryCalls++
+	return f.summaries, f.summaryErr
 }
 func (f *sourceFixture) GetIssue(_ context.Context, id string) (core.Issue, *core.IssueLease, error) {
 	for _, issue := range f.issues {
@@ -204,8 +211,8 @@ func (f *sourceFixture) GetIssue(_ context.Context, id string) (core.Issue, *cor
 func (f *sourceFixture) ListNotes(context.Context, string) ([]core.Note, error) { return f.notes, nil }
 
 func TestSummaryIncludesDormantProjectsAndCounts(t *testing.T) {
-	fixture := &sourceFixture{stats: map[string]report.ProjectStats{
-		"empty": {}, "deferred": {Deferred: 4}, "busy": {Open: 3, Ready: 2, Blocked: 1, InProgress: 1, Deferred: 2, LastEventAt: "2026-10-01T12:00:00Z"},
+	fixture := &sourceFixture{summaries: []core.ProjectSummary{
+		{Key: "empty"}, {Key: "deferred", Deferred: 4}, {Key: "busy", Open: 3, Ready: 2, Blocked: 1, InProgress: 1, Deferred: 2, LastEventAt: "2026-10-01T12:00:00Z"},
 	}}
 	snapshot, err := New(fixture, "").Refresh(context.Background(), time.Now())
 	if err != nil {
@@ -503,5 +510,26 @@ func TestAttemptCapWatchViews(t *testing.T) {
 	}
 	if detail := RenderDetail(Detail{Issue: issue}, nil, false, 100, 20, 0); !strings.Contains(detail, "Dispatch: blocked — "+summary) {
 		t.Fatalf("missing cap detail:\n%s", detail)
+	}
+}
+
+func TestRefreshUsesProjectSummariesWithoutStats(t *testing.T) {
+	f := &sourceFixture{projects: []core.Project{{ID: "p", Key: "demo"}},
+		summaries:  []core.ProjectSummary{{Key: "demo", Total: 5, Done: 2, Cancelled: 1, Created7d: 4, Closed7d: 3}},
+		summaryErr: errors.New("summary unavailable")}
+	s := New(f, "")
+	if _, err := s.Refresh(t.Context(), time.Now()); !errors.Is(err, f.summaryErr) || s.Cursor() != "" {
+		t.Fatalf("summary failure: %v, cursor %q", err, s.Cursor())
+	}
+	f.summaryErr = nil
+	snapshot, err := s.Refresh(t.Context(), time.Now())
+	if err != nil || len(snapshot.Projects) != 1 || snapshot.Projects[0].ProjectStats != (report.ProjectStats{Total: 5, Done: 2, Cancelled: 1, Created7d: 4, Closed7d: 3}) {
+		t.Fatalf("summary: %+v, %v", snapshot.Projects, err)
+	}
+	if _, err := New(f, "demo").Refresh(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if f.statsCalls != 0 || f.summaryCalls != 2 {
+		t.Fatalf("stats=%d summaries=%d", f.statsCalls, f.summaryCalls)
 	}
 }
