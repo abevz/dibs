@@ -724,7 +724,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, targ
 		}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, "http://af-coordinator"+path, bytes.NewReader(reqBody))
+	req, err := http.NewRequestWithContext(ctx, method, "http://dibs"+path, bytes.NewReader(reqBody))
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
@@ -770,7 +770,7 @@ func (c *Client) doStream(ctx context.Context, method, path string, body any, w 
 		}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, "http://af-coordinator"+path, bytes.NewReader(reqBody))
+	req, err := http.NewRequestWithContext(ctx, method, "http://dibs"+path, bytes.NewReader(reqBody))
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}

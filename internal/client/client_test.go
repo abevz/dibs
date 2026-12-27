@@ -541,3 +541,14 @@ func TestControlUnavailableDistinguishesLegacyEndpointFromMalformedStatus(t *tes
 		})
 	}
 }
+
+func TestUnixSocketRequestHost(t *testing.T) {
+	c := New(t.TempDir() + "/missing.sock")
+	_, healthErr := c.Health(t.Context())
+	exportErr := c.ExportJSONL(t.Context(), &bytes.Buffer{})
+	for _, err := range []error{healthErr, exportErr} {
+		if err == nil || !strings.Contains(err.Error(), "http://dibs/") {
+			t.Errorf("unexpected transport error: %v", err)
+		}
+	}
+}
