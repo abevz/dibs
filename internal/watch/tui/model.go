@@ -58,6 +58,8 @@ type appState struct {
 	detailFocus     bool
 	help            bool
 	scroll          map[scrollKey]int
+	evidenceCursor  map[string]int
+	preview         *evidencePreview
 	depCursor       map[string]string
 	depExpanded     map[string]bool
 	navStack        []navEntry
@@ -79,6 +81,7 @@ type Model struct {
 	wrap     bool
 	footer   string
 	copyTo   io.Writer
+	opener   func(string) error
 	styles   boardStyles
 
 	requestGen      uint64
@@ -99,6 +102,7 @@ type Options struct {
 	Wrap     bool
 	Footer   string
 	CopyTo   io.Writer
+	Opener   func(path string) error
 	Renderer *lipgloss.Renderer
 }
 
@@ -107,16 +111,21 @@ func NewModel(ctx context.Context, source InteractiveSource, options Options) *M
 	if interval <= 0 {
 		interval = watch.DefaultResyncInterval
 	}
+	if options.Opener == nil {
+		options.Opener = openExternal
+	}
 	return &Model{
 		appState: appState{
 			width: 80, height: 24, project: singleLine(options.Project),
 			scroll: make(map[scrollKey]int), depCursor: make(map[string]string),
-			depExpanded: make(map[string]bool),
+			depExpanded:    make(map[string]bool),
+			evidenceCursor: make(map[string]int),
 		},
 		ctx: ctx, source: source, interval: interval, now: time.Now(),
 		viewer:     ResolveViewer(options.Viewer, ""),
 		depPending: make(map[string]uint64),
 		wrap:       options.Wrap, footer: singleLine(options.Footer), copyTo: options.CopyTo,
+		opener: options.Opener,
 		styles: newBoardStyles(options.Renderer, options.Wrap),
 	}
 }
@@ -130,6 +139,9 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := message.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.preview != nil {
+			m.layoutPreview()
+		}
 		if m.stats != nil && len(m.stats.rows) != 0 {
 			m.layoutStats()
 		}
@@ -187,17 +199,40 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				m.data.putDetail(msg.data)
 				cmd = m.syncDetail()
 			}
+			// A resync briefly removes cached details. Reconcile only once
+			// the replacement arrives so an unchanged preview keeps its place.
+			if m.preview != nil && (msg.err != "" || m.preview.target != m.selectedTarget()) {
+				m.preview = nil
+			}
 		}
 	case missingDepMsg:
 		m.acceptMissingDependency(msg)
 		cmd = m.syncDetail()
+	case evidenceFileMsg:
+		if m.detailFocus && m.tab == evidenceTab && m.requestGen == msg.gen && m.selectedTarget() == msg.target {
+			if msg.preview != nil {
+				m.preview = msg.preview
+				m.layoutPreview()
+				m.scroll[m.currentScrollKey()] = 0
+				m.feedback = ""
+			} else {
+				m.showFeedback(msg.feedback)
+			}
+		}
 	case copyMsg:
 		m.now = later(m.now, msg.at)
 		m.copying = false
-		m.feedback = msg.text
-		m.feedbackUntil = m.now.Add(2 * time.Second)
+		m.showFeedback(msg.text)
+	}
+	if m.preview != nil && (!m.detailFocus || m.tab != evidenceTab) {
+		m.preview = nil
 	}
 	return m, cmd
+}
+
+func (m *Model) showFeedback(text string) {
+	m.feedback = text
+	m.feedbackUntil = m.now.Add(2 * time.Second)
 }
 
 func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
@@ -236,6 +271,34 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 			m.help = false
 		}
 		return nil
+	}
+	if m.detailFocus && m.tab == evidenceTab {
+		switch key {
+		case "enter":
+			if m.preview == nil {
+				return m.openEvidence(false)
+			}
+			return nil
+		case "o":
+			return m.openEvidence(true)
+		case "y":
+			target := m.selectedTarget()
+			if m.preview != nil {
+				target = m.preview.target
+			}
+			path := target.path
+			if target.linked && path == "" {
+				path = target.id
+			}
+			if path != "" {
+				return m.copyText(path, "Copied path")
+			}
+		case "esc", "backspace", "ctrl+h":
+			if m.preview != nil {
+				m.preview = nil
+				return nil
+			}
+		}
 	}
 	switch key {
 	case "1", "2", "3", "4", "5", "6":
@@ -306,7 +369,8 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 		m.tab = tabs[(position+step)%len(tabs)]
 		return m.syncDetail()
 	case "y":
-		return m.copySelected()
+		id := m.data.copyIDs[m.selectedIssueID]
+		return m.copyText(id, fmt.Sprintf("Copied %s", id))
 	case "j", "down", "k", "up", "g", "G", "pgdown", "pgup", "ctrl+d", "ctrl+u":
 		return m.move(key)
 	}
@@ -447,6 +511,10 @@ func (m *Model) move(key string) tea.Cmd {
 			m.moveDependency(key, step, size)
 			return nil
 		}
+		if m.tab == evidenceTab && m.preview == nil {
+			m.moveEvidence(key, step)
+			return nil
+		}
 		scroll := m.currentScrollKey()
 		offset := m.scroll[scroll] + step
 		switch key {
@@ -506,16 +574,14 @@ type copyMsg struct {
 	at   time.Time
 }
 
-func (m *Model) copySelected() tea.Cmd {
-	id := m.data.copyIDs[m.selectedIssueID]
-	if id == "" || m.copyTo == nil || m.copying {
+func (m *Model) copyText(value, text string) tea.Cmd {
+	if value == "" || m.copyTo == nil || m.copying {
 		return nil
 	}
 	m.copying = true
 	out := m.copyTo
 	return func() tea.Msg {
-		_, err := osc52.New(id).WriteTo(out)
-		text := fmt.Sprintf("Copied %s", id)
+		_, err := osc52.New(value).WriteTo(out)
 		if err != nil {
 			text = "Clipboard write failed"
 		}

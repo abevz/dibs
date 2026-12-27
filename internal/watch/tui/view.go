@@ -183,10 +183,10 @@ func (m *Model) header() []string {
 		query = "—"
 	}
 	search := "Search: " + m.display(query)
-	if status := m.searchStatus(); status != "" {
+	if m.feedback != "" && m.now.Before(m.feedbackUntil) && !m.search {
+		search = m.display(m.feedback) + "  ·  " + search
+	} else if status := m.searchStatus(); status != "" {
 		search = status + " · " + search
-	} else if m.feedback != "" && m.now.Before(m.feedbackUntil) {
-		search = m.feedback + "  ·  " + search
 	} else if m.live.stale != "" && !m.search && m.query == "" {
 		search = m.display(m.live.stale)
 	}
@@ -202,6 +202,12 @@ func (m *Model) keyBar() string {
 	}
 	if m.detailFocus && m.tab == depsTab {
 		bindings = [][2]string{{"←/→ or [/]", "tabs"}, {"Space", "expand"}, {"Enter", "jump"}, {"Backspace", "back"}, {"j/k", "move"}, {"?", "help"}}
+	}
+	if m.detailFocus && m.tab == evidenceTab {
+		bindings = [][2]string{{"Enter", "preview/open"}, {"o", "open"}, {"y", "copy path"}, {"j/k", "select"}, {"Esc", "back"}, {"←/→", "tabs"}, {"?", "help"}}
+		if m.preview != nil {
+			bindings = [][2]string{{"Esc/Backspace", "back"}, {"j/k", "scroll"}, {"o", "open"}, {"y", "copy path"}, {"PgUp/Dn", "page"}, {"g/G", "ends"}}
+		}
 	}
 	if m.search {
 		bindings = [][2]string{{"Enter", "apply"}, {"Esc", "exit search"}, {"Backspace", "delete"}}
@@ -225,6 +231,8 @@ func (m *Model) helpLines(width int) []string {
 		"Detail focus: ←/→ or h/l change tabs\n" +
 		"Stats: ←/→ period · Enter scope to project · Esc/s close\n" +
 		"Deps: Space expand · Enter jump · Backspace back\n" +
+		"Evidence: Enter preview/open · o open · y copy path · j/k select · Esc back\n" +
+		"Preview: j/k scroll · Esc or Backspace returns to Evidence\n" +
 		"j/k or ↑/↓ move or scroll · g/G top or bottom\n" +
 		"PgUp/PgDn or Ctrl+u/Ctrl+d page\n" +
 		"y copy issue ID · r refresh · ? help · q/Ctrl+c quit"
@@ -382,14 +390,8 @@ func (m *Model) detailPane(g boardGeometry) []string {
 	if m.detailFocus {
 		title += "  ▸"
 	}
-	offset := m.scroll[m.currentScrollKey()]
-	if m.tab == depsTab && m.selectedIssueID != "" {
-		lines, rows := m.depLines(g.detailWidth - 2)
-		index := slices.IndexFunc(rows, func(row depPosition) bool { return row.row.key == m.depCursor[m.selectedIssueID] })
-		offset = m.depOffset(rows, max(0, index), offset, g.bodyHeight)
-		return m.pane(g.detailWidth, g.bodyHeight, title, lines, offset, m.detailFocus)
-	}
-	return m.pane(g.detailWidth, g.bodyHeight, title, m.detailLines(g.detailWidth-2), offset, m.detailFocus)
+	lines, offset := m.detailContent(g.detailWidth - 2)
+	return m.pane(g.detailWidth, g.bodyHeight, title, lines, offset, m.detailFocus)
 }
 
 func (m *Model) maxDetailOffset() int {
@@ -401,12 +403,22 @@ func (m *Model) maxDetailOffset() int {
 }
 
 func (m *Model) detailLines(width int) []string {
+	lines, _ := m.detailContent(width)
+	return lines
+}
+
+func (m *Model) detailContent(width int) ([]string, int) {
 	if width < 4 || m.selectedIssueID == "" {
-		return []string{" Select an issue."}
+		return []string{" Select an issue."}, 0
 	}
+	offset := m.scroll[m.currentScrollKey()]
 	if m.tab == depsTab {
-		lines, _ := m.depLines(width)
-		return lines
+		lines, rows := m.depLines(width)
+		index := slices.IndexFunc(rows, func(row depPosition) bool { return row.row.key == m.depCursor[m.selectedIssueID] })
+		return lines, m.depOffset(rows, max(0, index), offset, m.geometry().bodyHeight)
+	}
+	if m.tab == evidenceTab && m.preview != nil {
+		return m.preview.lines, offset
 	}
 	var lines []string
 	wrapText := func(text string) []string {
@@ -453,22 +465,58 @@ func (m *Model) detailLines(width int) []string {
 		} else if m.detailError == "" {
 			add(m.styles.muted, "Loading discussion…")
 		}
-		return lines
+		return lines, offset
 	}
 	if m.tab == evidenceTab {
-		if entry != nil {
-			m.renderEvidence(entry.Value.(detailData).evidence, add, meta)
-		} else if m.detailError == "" {
-			add(m.styles.muted, "Loading evidence…")
+		if entry == nil {
+			if m.detailError == "" {
+				add(m.styles.muted, "Loading evidence…")
+			}
+			return lines, 0
 		}
-		return lines
+		items, index := m.evidenceSelection()
+		if warning := entry.Value.(detailData).evidenceWarning; warning != "" {
+			add(m.styles.warning, warning)
+		} else if len(items) == 0 {
+			add(m.styles.muted, "No evidence or linked artifacts.")
+		}
+		offset = 0
+		for i, item := range items {
+			if i == 0 || item.target.linked != items[i-1].target.linked {
+				if item.target.linked {
+					section("Linked Artifacts")
+				} else {
+					section("Evidence")
+				}
+			} else {
+				lines = append(lines, "")
+			}
+			first := len(lines)
+			style, marker := m.styles.badge, "  "
+			switch {
+			case i == index && m.detailFocus:
+				style, marker = m.styles.selected, "▸ "
+			case item.status == "PASS":
+				style = m.styles.good
+			case item.status == "FAIL":
+				style = m.styles.warning
+			}
+			add(style, marker+item.header)
+			for _, field := range item.fields {
+				meta(field[0], field[1])
+			}
+			if i == index {
+				offset = min(first, max(0, len(lines)-m.geometry().bodyHeight))
+			}
+		}
+		return lines, offset
 	}
 	if m.tab == historyTab {
 		if entry == nil {
 			if m.detailError == "" {
 				add(m.styles.muted, "Loading history…")
 			}
-			return lines
+			return lines, offset
 		}
 		items := entry.Value.(detailData).timeline
 		if len(items) == 0 {
@@ -503,12 +551,12 @@ func (m *Model) detailLines(width int) []string {
 				add(m.styles.warning, item.Correction)
 			}
 		}
-		return lines
+		return lines, offset
 	}
 
 	if !known && entry == nil {
 		add(m.styles.muted, "Issue is outside the current snapshot.")
-		return lines
+		return lines, offset
 	}
 	laneIssue := issue
 	if current, ok := m.data.byID[m.selectedIssueID]; ok {
@@ -554,7 +602,7 @@ func (m *Model) detailLines(width int) []string {
 	} else {
 		add(m.styles.muted, "—")
 	}
-	return lines
+	return lines, offset
 }
 
 func emptyText(text string) string {
