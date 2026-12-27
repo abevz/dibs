@@ -48,6 +48,7 @@ func TestMCPExternalAgentWorkflow(t *testing.T) {
 		CommentsURL: "https://api.github.com/repos/o/r/issues/7/comments",
 	}}
 	s := NewServerWithGitHub(c, gh, "agent", "test")
+	enableTools(t, s, "all")
 	call := func(name string, args map[string]any) map[string]any {
 		t.Helper()
 		return githubContent(t, mcpWireCall(t, s, name, args))
@@ -98,6 +99,9 @@ func TestMCPExternalAgentWorkflow(t *testing.T) {
 		return out["issue"].(map[string]any)["short_id"].(string)
 	}
 	blocker := create("Write design", "task", "area/spec")
+	if got := objects("list_evidence", "evidence", map[string]any{"issue_id": blocker}); len(got) != 0 {
+		t.Fatalf("new issue has evidence: %v", got)
+	}
 	dependent := create("Implement design", "bug", "area/spec", "stage/test")
 	imported := call("import_issue", map[string]any{"project": "ops", "source": "o/r#7"})
 	foreign := imported["issue"].(map[string]any)["short_id"].(string)
@@ -198,6 +202,7 @@ func TestMCPWorkflowSchemasAndAuthorities(t *testing.T) {
 		"operator_close_issue", "operator_reopen_issue", "operator_release_issue"}
 	for _, actor := range []string{"", "configured"} {
 		s := NewServer(&fakeClient{}, actor, "test")
+		enableTools(t, s, "all")
 		list := func() map[string]map[string]any {
 			t.Helper()
 			resp := s.handleRequest(t.Context(), rpcRequest{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/list"})
@@ -215,7 +220,7 @@ func TestMCPWorkflowSchemasAndAuthorities(t *testing.T) {
 			"add_dependency": {"issue_id", "depends_on"}, "remove_dependency": {"issue_id", "depends_on"},
 			"list_pr_comments":    {"source"},
 			"list_artifact_roots": nil, "list_artifacts": nil, "create_artifact": {"repo", "kind", "relative_path"},
-			"list_issue_links": {"issue_id"}, "link_artifact": {"issue_id", "artifact"}, "unlink_artifact": {"issue_id", "artifact"},
+			"list_evidence": {"issue_id"}, "list_issue_links": {"issue_id"}, "link_artifact": {"issue_id", "artifact"}, "unlink_artifact": {"issue_id", "artifact"},
 		}
 		if actor == "" {
 			want["add_dependency"] = append(want["add_dependency"], "actor")
@@ -294,6 +299,7 @@ func TestMCPOperatorRecoveryRequiresDaemonBearer(t *testing.T) {
 func TestMCPWorkflowStrictArgumentsAndActorFallback(t *testing.T) {
 	f := &fakeClient{}
 	s := NewServer(f, "", "test")
+	enableTools(t, s, "all")
 	for _, tc := range []struct {
 		name string
 		args map[string]any
@@ -305,6 +311,7 @@ func TestMCPWorkflowStrictArgumentsAndActorFallback(t *testing.T) {
 		{"create_artifact", map[string]any{"repo": "app", "kind": "unknown", "relative_path": "README.md"}},
 		{"create_artifact", map[string]any{"repo": "app", "kind": "readme"}},
 		{"list_issue_links", nil},
+		{"list_evidence", nil},
 		{"link_artifact", map[string]any{"issue_id": "afc-2"}},
 		{"unlink_artifact", map[string]any{"artifact": "README.md"}},
 	} {
@@ -332,6 +339,7 @@ func TestMCPWorkflowStrictArgumentsAndActorFallback(t *testing.T) {
 		t.Fatalf("optional removal actor changed request: %+v", f.lastDependencyRemoval)
 	}
 	s = NewServer(f, "configured", "test")
+	enableTools(t, s, "all")
 	githubContent(t, mcpWireCall(t, s, "add_dependency", edge))
 	githubContent(t, mcpWireCall(t, s, "remove_dependency", edge))
 	githubContent(t, mcpWireCall(t, s, "unlink_artifact", map[string]any{"issue_id": "afc-2", "artifact": "README.md"}))
@@ -355,8 +363,10 @@ func TestMCPWorkflowArtifactTextDelimiting(t *testing.T) {
 		artifactRootsResp: []core.ArtifactRoot{{RootPath: untrustedMCPFixture}},
 		artifactsResp:     []core.Artifact{{Title: untrustedMCPFixture}},
 		issueLinksResp:    []core.ArtifactRef{{Relation: untrustedMCPFixture}},
+		evidenceResp:      []core.Evidence{{Path: untrustedMCPFixture}},
 	}
 	s := NewServer(f, "test", "test")
+	enableTools(t, s, "all")
 	for _, tc := range []struct {
 		tool, key, field string
 		args             map[string]any
@@ -365,6 +375,7 @@ func TestMCPWorkflowArtifactTextDelimiting(t *testing.T) {
 		{"list_artifact_roots", "artifact_roots", "root_path", nil, true},
 		{"list_artifacts", "artifacts", "title", nil, true},
 		{"create_artifact", "artifact", "title", map[string]any{"repo": "app", "kind": "design", "relative_path": "design.md", "title": untrustedMCPFixture}, false},
+		{"list_evidence", "evidence", "path", map[string]any{"issue_id": "afc-1"}, true},
 		{"list_issue_links", "links", "relation", map[string]any{"issue_id": "afc-1"}, true},
 	} {
 		result := mcpWireCall(t, s, tc.tool, tc.args)

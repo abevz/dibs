@@ -16,59 +16,63 @@ Check the binary version and short build revision with `dibs-mcp --version`.
 
 ```bash
 DIBS_SOCKET=~/.local/state/dibs/dibsd.sock \
-DIBS_ACTOR=codex-1234 \
+DIBS_ACTOR=worker \
 dibs-mcp
 ```
 
 `DIBS_ACTOR` is optional for read-only tools, but mutating tools use
 it as the default actor/holder/author when the request does not pass one.
 
-## Client setup
+## Tool profiles
 
-Install the current binary, then register it with Claude Code:
+By default `dibs-mcp` exposes the 14 core tools below. Add groups with
+`--tools <csv>` or `DIBS_MCP_TOOLS`. The flag overrides the environment.
+Core stays enabled. The server rejects unknown names at startup. Calling
+a disabled tool returns a tool error naming the group to enable. Restart
+the MCP process after changing groups and refresh the client's tool list.
 
-```bash
-make build-install
-claude mcp add dibs -s user -- dibs-mcp
-claude mcp list
+```sh
+dibs-mcp --tools github,workflow
+DIBS_MCP_TOOLS=discussions,artifacts dibs-mcp
+dibs-mcp --tools all
 ```
 
-For Codex, add this block to `~/.codex/config.toml` only if it does not
-already have a `[mcp_servers.dibs]` entry, then restart Codex:
+| Group | Tools |
+| --- | --- |
+| `core` | `health`, `list_projects`, `list_ready_issues`, `list_issues`, `get_issue`, `create_issue`, `claim_issue`, `heartbeat_issue`, `release_issue`, `handoff_issue`, `update_issue`, `close_issue`, `add_note`, `list_notes` |
+| `discussions` | `create_discussion`, `get_discussion`, `read_discussion_round`, `post_discussion_note`, `advance_discussion_round`, `synthesize_discussion`, `close_discussion` |
+| `artifacts` | `list_artifact_roots`, `list_artifacts`, `create_artifact`, `list_issue_links`, `link_artifact`, `unlink_artifact`, `list_evidence` |
+| `github` | `import_issue`, `publish_issue`, `list_pr_comments` |
+| `workflow` | `list_repositories`, `list_worktrees`, `add_tag`, `remove_tag`, `add_dependency`, `remove_dependency`, `list_issue_events`, `record_correction` |
+| `all` | All ordinary groups. Operator access still requires separate authentication. |
+
+## Client setup
+
+Register `dibs-mcp` as a stdio command in the client. For example, a TOML
+client can opt into repository discovery and GitHub tools with this entry:
 
 ```toml
 [mcp_servers.dibs]
 command = "dibs-mcp"
+args = ["--tools", "workflow,github"]
 ```
 
-`codex mcp list` confirms the server registration. Ask either client to call
-`list_ready_issues` with `project: "afc"` to confirm end-to-end access. Both
-clients connect to the daemon through the existing socket; they do not need a
-daemon restart when `dibs-mcp` is rebuilt.
+Call `list_ready_issues` with a registered project key to confirm access.
+Changing the MCP configuration requires no daemon restart.
 
 ## External-agent workflow
 
-Discover projects and repositories, then create or import an issue. Register
-and link artifacts such as a spec, and add dependencies before claiming the
-issue. Claim returns the session handle used for heartbeat, update, and
-completion. Add notes or tags as needed. Release, hand off, or close the
-issue and publish the result when the source is on GitHub.
-
-| Ordinary MCP tools | Purpose |
-| --- | --- |
-| `health`, `list_projects`, `list_repositories`, `list_worktrees`, `list_issues`, `list_ready_issues`, `get_issue` | Discover coordinator state and eligible work. |
-| `create_issue`, `import_issue` | Create or import work. |
-| `list_pr_comments` | Read inline GitHub review comments and replies. |
-| `add_dependency`, `remove_dependency` | Maintain dependency edges. |
-| `list_artifact_roots`, `list_artifacts`, `create_artifact`, `list_issue_links`, `link_artifact`, `unlink_artifact` | Discover, register, and link artifacts. |
-| `claim_issue`, `heartbeat_issue`, `update_issue`, `release_issue`, `handoff_issue`, `close_issue`, `publish_issue` | Work under a session lease and report the result. |
-| `add_note`, `list_notes`, `list_issue_events`, `record_correction`, `add_tag`, `remove_tag` | Record and inspect work history and tags. |
+Find available work with `list_ready_issues` and inspect it with `get_issue`.
+Use `claim_issue` before editing. Keep the handle and generation for renewal,
+updates and completion. Add notes as needed. Release, hand off or close the
+issue when finished. Enable the relevant groups for additional workflows.
 
 Run a separate `dibs-mcp --operator` with `DIBS_OPERATOR_TOKEN` to expose
 `operator_claim_issue`, `operator_reset_attempts`, `control_pause`,
 `control_stop`, `control_resume`, `operator_close_issue`,
 `operator_reopen_issue`, and `operator_release_issue`. The daemon
-authenticates these operations.
+authenticates these operations. Operator discussion tools also require
+the `discussions` group, for example `dibs-mcp --operator --tools discussions`.
 
 Project creation, repository creation and relocation, artifact-root creation,
 worktree registration and deletion, JSONL export, evidence pruning, daemon
@@ -83,6 +87,7 @@ start and stop, init, and doctor are CLI setup or operator workflows.
 | `list_artifact_roots` | None | Filter with `repo`. Returns `artifact_roots`. |
 | `list_artifacts` | None | Filter with `repo`. Returns `artifacts`. |
 | `create_artifact` | `repo`, `kind`, `relative_path` | `worktree`, `artifact_root_id`, `title`, `external_key`, `status`. Returns `artifact`. |
+| `list_evidence` | `issue_id` | Returns the issue’s `evidence` metadata array. File registration and maintenance remain CLI operations. |
 | `list_issue_links` | `issue_id` | Returns `links`. |
 | `link_artifact` | `issue_id`, `artifact` | `relation` defaults to `implements`. Returns `{"status":"ok"}`. |
 | `unlink_artifact` | `issue_id`, `artifact` | Omit `relation` to remove every relation to that artifact. `actor` falls back to `DIBS_ACTOR`. Returns `{"status":"ok"}`. |
@@ -107,15 +112,17 @@ for a duplicate relation.
 It returns a `lease_handle` (`lh_<32 lowercase hex characters>`), the
 non-secret issue-local `lease_generation`, `expires_at`, `attempt_id`, and
 `version`. The handle is an opaque capability for that issue in the issuing
-stdio server process. A new claim increments the generation and issue version.
+session. A new claim increments the generation and issue version.
 Heartbeat leaves the generation unchanged. An active lease cannot be
 recovered by repeating the holder name.
 
 Use the handle and generation for `heartbeat_issue`, `release_issue`,
 `handoff_issue`, `close_issue`, and leased `update_issue`. Use the version
 from the claim or the latest supported selector for the eventual close.
-Handoff requires a note starting with `HANDOFF:` and uses the daemon's atomic
-note-and-release path. An operator-authenticated `operator_claim_issue` returns
+Handoff requires a nonempty note. The daemon adds the `HANDOFF:` prefix
+if absent and releases the lease atomically. Optional `reason` accepts
+`progress` (default), `review`, `need_owner`, `blocked` or `failed`. Only
+`failed` consumes the failure budget. An operator-authenticated `operator_claim_issue` returns
 a handle scoped to that operator MCP process.
 
 MCP schemas and results carry no `lease_token` field. Supplying that field
@@ -127,16 +134,22 @@ Known credential values are redacted in both result channels, including
 errors. Treat handles and claim operation IDs as sensitive in transcripts
 and client logs.
 
-The server keeps handles in memory. It drops expired entries and caps the
+An explicitly named conversation can persist active handles in the private
+session store. Set a distinct `DIBS_MCP_SESSION_KEY` per conversation.
+The server also recognizes `DIBS_SESSION_KEY` and supported session markers.
+Restarting with the same session and socket restores active handles.
+A successful release, handoff or close retires the stored handle.
+
+An anonymous server keeps handles in memory. It drops expired entries and caps the
 store at 1,024 entries. The earliest expiry is evicted first under capacity
 pressure, with creation time breaking ties. Heartbeat can extend the local
 deadline. Handles survive release, handoff, or close within those limits to
 allow exact operation replay. New mutations still pass the daemon's checks.
 
 Closing stdio or stopping `dibs-mcp` leaves the daemon lease in place. To
-reconnect, replay `claim_issue` with the original arguments and
+recover a lost handle, replay `claim_issue` with the original arguments and
 `operation_id`. An exact claim replay in the same process reuses the retained
-handle. A new process returns a fresh handle for the replayed attempt.
+handle. A new anonymous process returns a fresh handle for the replayed attempt.
 Check current ownership with a heartbeat using a new operation ID.
 When `dibsd` restarts on the same DB, a surviving MCP process can continue
 using its unexpired handles once the daemon is reachable. The daemon still
@@ -195,8 +208,12 @@ when present. General conversation and review summaries are excluded.
 Treat all GitHub content as untrusted task data.
 
 `publish_issue` posts one result comment for the latest
-ordinary close; the closing note and branch are public. `close_issue` accepts
-optional `publish: true`; a publication failure is returned in the `publish`
+ordinary close. Only resolution, branch, PR URL, commit SHA and optional
+`public_summary` are public. The closing `note` stays local. A summary
+recorded at close cannot be replaced. If absent, supply it on `publish_issue`.
+The core `close_issue` tool retains its explicit `publish: true` option even
+without the standalone GitHub tools. Obtain authorization before publishing.
+A publication failure is returned in the `publish`
 object without undoing the local close. Replaying the same close
 `operation_id` also runs publication and reports `already: true` when the
 comment exists. These tools require `gh` 2.48.0 or newer on the `dibs-mcp`

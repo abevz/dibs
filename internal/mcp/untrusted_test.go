@@ -65,6 +65,7 @@ func TestMCPDelimitedTextPreservesStructuredResults(t *testing.T) {
 	title, sourceBody := "title "+untrustedMCPFixture, "description "+untrustedMCPFixture
 	gh := &fakeGitHub{issue: github.Issue{Title: title, Body: sourceBody, State: "open", HTMLURL: sourceURL}}
 	s := NewServerWithGitHub(c, gh, "fixture-owner", "test")
+	enableTools(t, s, "github")
 
 	ids := make(map[string]bool)
 	check := func(tool string, args map[string]any) (map[string]any, map[string]any) {

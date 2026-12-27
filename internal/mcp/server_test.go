@@ -19,6 +19,7 @@ type fakeClient struct {
 	artifactRootsResp      []core.ArtifactRoot
 	artifactsResp          []core.Artifact
 	issueLinksResp         []core.ArtifactRef
+	evidenceResp           []core.Evidence
 	lastDependencyReq      core.AddDependencyRequest
 	lastDependencyRemoval  core.RemoveDependencyRequest
 	lastArtifactReq        core.CreateArtifactRequest
@@ -98,6 +99,10 @@ func (f *fakeClient) ListArtifacts(context.Context, string) ([]core.Artifact, er
 func (f *fakeClient) CreateArtifact(_ context.Context, req core.CreateArtifactRequest) (core.Artifact, error) {
 	f.lastArtifactReq = req
 	return core.Artifact{Title: req.Title, RelativePath: req.RelativePath}, nil
+}
+func (f *fakeClient) ListEvidence(_ context.Context, id string) ([]core.Evidence, error) {
+	f.lastIssueID = id
+	return f.evidenceResp, nil
 }
 func (f *fakeClient) ListIssueLinks(context.Context, string) ([]core.ArtifactRef, error) {
 	return f.issueLinksResp, nil
@@ -304,17 +309,23 @@ func TestToolCallHandoffIssueUsesAtomicClientPath(t *testing.T) {
 		claimResp: core.ClaimResponse{LeaseToken: "lease-fixture", LeaseGeneration: 1}}
 	s := NewServer(fake, "codex-actor", "0055")
 	handle := mcpClaim(t, s, "afc-52").LeaseHandle
+	invalidReason := mcpWireCall(t, s, "handoff_issue", map[string]any{
+		"issue_id": "afc-52", "lease_handle": handle, "lease_generation": 1, "note": "continue", "reason": "unknown",
+	})
+	if invalidReason["isError"] != true || fake.lastHandoffNote != "" {
+		t.Fatalf("invalid reason reached handoff: %v", invalidReason)
+	}
 	resp := s.handleRequest(context.Background(), rpcRequest{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage("4"),
 		Method:  "tools/call",
-		Params:  json.RawMessage(`{"name":"handoff_issue","arguments":{"issue_id":"afc-52","lease_handle":"` + handle + `","lease_generation":1,"note":"HANDOFF: continue after review"}}`),
+		Params:  json.RawMessage(`{"name":"handoff_issue","arguments":{"issue_id":"afc-52","lease_handle":"` + handle + `","lease_generation":1,"note":"continue after review","reason":"review"}}`),
 	})
 
 	if resp == nil || resp.Error != nil {
 		t.Fatalf("expected handoff tool result, got %+v", resp)
 	}
-	if fake.lastIssueID != "afc-52" || fake.lastLeaseToken != "lease-fixture" || fake.lastHandoffNote != "HANDOFF: continue after review" {
+	if fake.lastIssueID != "afc-52" || fake.lastLeaseToken != "lease-fixture" || fake.lastHandoffNote != "continue after review" || fake.lastHandoffReq.Reason != core.HandoffReview {
 		t.Fatalf("unexpected handoff call: issue=%q token=%q note=%q", fake.lastIssueID, fake.lastLeaseToken, fake.lastHandoffNote)
 	}
 
@@ -333,6 +344,7 @@ func TestToolCallHandoffIssueUsesAtomicClientPath(t *testing.T) {
 func TestToolCallAddTagUsesDefaultActor(t *testing.T) {
 	fake := &fakeClient{}
 	s := NewServer(fake, "codex-actor", "0055")
+	enableTools(t, s, "workflow")
 	resp := s.handleRequest(context.Background(), rpcRequest{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage("6"),
@@ -366,6 +378,7 @@ func TestToolCallAddTagUsesDefaultActor(t *testing.T) {
 func TestToolCallRemoveTagUsesDefaultActor(t *testing.T) {
 	fake := &fakeClient{}
 	s := NewServer(fake, "codex-actor", "0055")
+	enableTools(t, s, "workflow")
 	resp := s.handleRequest(context.Background(), rpcRequest{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage("8"),

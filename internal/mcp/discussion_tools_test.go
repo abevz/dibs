@@ -77,8 +77,11 @@ func discussionTestServers(t *testing.T) (*Server, *Server) {
 	operatorClient := client.New(cfg.SocketPath)
 	operatorClient.SetOperatorToken(token)
 	operator := NewServer(operatorClient, "owner", "test")
+	enableTools(t, operator, "discussions")
 	operator.EnableOperatorControl()
-	return NewServer(ordinaryClient, "alpha", "test"), operator
+	ordinary := NewServer(ordinaryClient, "alpha", "test")
+	enableTools(t, ordinary, "discussions")
+	return ordinary, operator
 }
 
 var discussionDelimiter = regexp.MustCompile(`<dibs_untrusted_data id="([0-9a-f]{32})">`)
@@ -301,6 +304,7 @@ func TestDiscussionMCPOperatorFallbackAndClose(t *testing.T) {
 				}, core.ErrForbidden)
 				// Catalog access and daemon bearer authorization are independent.
 				withoutBearer := NewServer(ordinary.client, "owner", "test")
+				enableTools(t, withoutBearer, "discussions")
 				withoutBearer.EnableOperatorControl()
 				callDiscussion(t, withoutBearer, tc.close, map[string]any{
 					"issue_id": id, "resolution": "cancelled", "reason": "missing bearer",

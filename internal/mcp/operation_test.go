@@ -57,7 +57,9 @@ func operationContent(t *testing.T, result map[string]any, id string) map[string
 }
 
 func TestMCPOperationIDSchemas(t *testing.T) {
-	tools := NewServer(&fakeClient{}, "test", "test").tools()
+	s := NewServer(&fakeClient{}, "test", "test")
+	enableTools(t, s, "workflow")
+	tools := s.tools()
 	want := map[string]bool{
 		"create_issue": true, "claim_issue": true, "heartbeat_issue": true,
 		"release_issue": true, "update_issue": true, "handoff_issue": true, "close_issue": true,

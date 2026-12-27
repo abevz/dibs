@@ -123,7 +123,7 @@ func (s *Server) callWorkflowTool(ctx context.Context, params toolCallParams) (a
 		}
 		artifact, err := s.client.CreateArtifact(ctx, req)
 		return map[string]any{"artifact": artifact}, err
-	case "list_issue_links":
+	case "list_issue_links", "list_evidence":
 		var args struct {
 			IssueID string `json:"issue_id"`
 		}
@@ -132,6 +132,13 @@ func (s *Server) callWorkflowTool(ctx context.Context, params toolCallParams) (a
 		}
 		if strings.TrimSpace(args.IssueID) == "" {
 			return nil, workflowValidationError("issue_id is required")
+		}
+		if params.Name == "list_evidence" {
+			items, err := s.client.ListEvidence(ctx, args.IssueID)
+			if items == nil {
+				items = []core.Evidence{}
+			}
+			return map[string]any{"evidence": items}, err
 		}
 		links, err := s.client.ListIssueLinks(ctx, args.IssueID)
 		if links == nil {
@@ -207,6 +214,7 @@ func (s *Server) workflowTools() []map[string]any {
 			{name: "external_key", fieldType: "string", description: "External identifier."},
 			{name: "status", fieldType: "string", description: "Artifact status."},
 		})),
+		toolDefinition("list_evidence", "List evidence metadata for one issue.", objectSchema([]schemaField{issue})),
 		toolDefinition("list_issue_links", "List an issue's artifact links.", objectSchema([]schemaField{issue})),
 		toolDefinition("link_artifact", "Link a registered artifact to an issue.", objectSchema([]schemaField{
 			issue, artifact, {name: "relation", fieldType: "string", description: "Link relation.", defaultValue: "implements"},
