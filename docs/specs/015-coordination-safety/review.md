@@ -855,6 +855,19 @@ documented, but no automatic reaper deletes expired rows yet. Endpoint
 adoption beyond claim stays with `afc-112` (create) and `afc-113` (lifecycle
 mutations), and the black-box crash/restart matrix remains `afc-114`.
 
+## R-09 retention follow-up / afc-227
+
+M-012 supersedes the open retention item above. Migration 0016 preserves
+completed outcomes and indexes only those rows. The daemon scrubs eligible
+payloads in batches and preserves all operation IDs. Earlier binaries that
+check the migration ledger will refuse a database upgraded to 0016.
+
+Focused race checks passed for `internal/store/sqlite/operations_reaper_test.go`
+and `internal/e2e/operations_reaper_test.go`. The latter reproduced zero
+scrubbed rows before the change. With the sweep enabled, the active claim
+remained intact, the closed claim lost its payload, and retrying an expired
+create returned the original short ID in a conflict with one issue remaining.
+
 ## R-13 verification follow-up / afc-214
 
 On Linux/amd64, Go 1.27.5, the package exhausted its **wall-clock**

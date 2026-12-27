@@ -92,9 +92,11 @@ ready and claim semantics are correct and the expiry outcome is auditable.
 Create, claim, heartbeat, update, handoff, close, and release MUST accept a
 client operation ID. The daemon MUST persist the operation identity, request
 fingerprint, and committed outcome in the same transaction as the mutation.
-Retrying the same operation after an ambiguous outcome MUST return the original
-result without another side effect. Reusing an operation ID with a different
-request MUST fail with a typed conflict.
+Retrying the same operation MUST return the original result while retained.
+After scrubbing, the operation ID MUST remain reserved and retries MUST return
+a typed conflict without repeating the mutation. Reusing an operation ID with
+a different request MUST always fail with a typed conflict. Scrubbing MUST
+preserve claim outcomes for live attempts.
 
 ### R-10: Crash and recovery behavior
 
