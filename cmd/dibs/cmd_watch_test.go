@@ -132,9 +132,10 @@ func TestParseWatchInterval(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.value, func(t *testing.T) {
-			got, err := parseWatchInterval(tt.value)
+			flags, err := watch.ParseFlags([]string{"--interval", tt.value})
+			got := flags.Interval
 			if (err != nil) != tt.wantErr || got != tt.want {
-				t.Fatalf("parseWatchInterval(%q) = %v,%v", tt.value, got, err)
+				t.Fatalf("watch --interval %q = %v,%v", tt.value, got, err)
 			}
 		})
 	}
@@ -242,5 +243,24 @@ func TestWatchViewerFlagUnprivileged(t *testing.T) {
 	})
 	if !strings.Contains(out, "demo-1") {
 		t.Fatalf("watch once output missing: %q", out)
+	}
+}
+
+func TestFindWatchTUI(t *testing.T) {
+	bin, other := t.TempDir(), t.TempDir()
+	exe := filepath.Join(bin, "dibs")
+	t.Setenv("PATH", other)
+	if _, err := findWatchTUI(exe); err == nil || !strings.Contains(err.Error(), "dibs-tui") ||
+		!strings.Contains(err.Error(), "dibs watch --once") || !strings.Contains(err.Error(), "dibs watch --json") {
+		t.Fatalf("missing companion: %v", err)
+	}
+	for _, dir := range []string{other, bin} {
+		want := filepath.Join(dir, "dibs-tui")
+		if err := os.WriteFile(want, []byte("#!/bin/sh\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := findWatchTUI(exe); err != nil || got != want {
+			t.Fatalf("got %q, %v; want %q", got, err, want)
+		}
 	}
 }

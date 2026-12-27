@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	eventPageSize = 500
+	EventPageSize = 500
 	maxEventPages = 20
 	maxRecent     = 8
 )
@@ -94,9 +94,9 @@ func (s *Service) Refresh(ctx context.Context, now time.Time) (Snapshot, error) 
 		var page core.EventPage
 		var err error
 		if cursor == "" {
-			page, err = s.source.RecentEvents(ctx, eventPageSize)
+			page, err = s.source.RecentEvents(ctx, EventPageSize)
 		} else {
-			page, err = s.source.WatchEvents(ctx, cursor, eventPageSize, 0)
+			page, err = s.source.WatchEvents(ctx, cursor, EventPageSize, 0)
 		}
 		if err != nil {
 			return Snapshot{}, fmt.Errorf("list recent events: %w", err)
@@ -105,7 +105,7 @@ func (s *Service) Refresh(ctx context.Context, now time.Time) (Snapshot, error) 
 		if page.NextSince != "" {
 			cursor = page.NextSince
 		}
-		if len(page.Events) < eventPageSize || s.cursor == "" {
+		if len(page.Events) < EventPageSize || s.cursor == "" {
 			break
 		}
 		if pageNumber == maxEventPages-1 {
@@ -199,7 +199,7 @@ func (s *Service) Refresh(ctx context.Context, now time.Time) (Snapshot, error) 
 		if stale, ok := staleIssue(issue, now); ok {
 			snapshot.Stale = append(snapshot.Stale, stale)
 		}
-		if issue.Holder != "" && leaseActive(issue.LeaseExpiresAt, now) {
+		if issue.Holder != "" && LeaseActive(issue.LeaseExpiresAt, now) {
 			snapshot.Active = append(snapshot.Active, issue)
 		}
 		var blockers []string
@@ -270,7 +270,7 @@ func (snapshot Snapshot) NextLeaseExpiry(now time.Time) (time.Time, bool) {
 	return next, !next.IsZero()
 }
 
-func leaseActive(expiresAt string, now time.Time) bool {
+func LeaseActive(expiresAt string, now time.Time) bool {
 	expires, err := time.Parse(time.RFC3339, expiresAt)
 	return err == nil && expires.After(now)
 }
@@ -279,7 +279,7 @@ func staleIssue(issue core.Issue, now time.Time) (StaleIssue, bool) {
 	if issue.Status == "done" || issue.Status == "cancelled" || issue.Status == "deferred" {
 		return StaleIssue{}, false
 	}
-	if issue.Holder != "" && leaseActive(issue.LeaseExpiresAt, now) {
+	if issue.Holder != "" && LeaseActive(issue.LeaseExpiresAt, now) {
 		return StaleIssue{}, false
 	}
 	if expires, err := time.Parse(time.RFC3339, issue.LeaseExpiresAt); err == nil && !expires.After(now) {
@@ -296,7 +296,7 @@ func (snapshot Snapshot) At(now time.Time) Snapshot {
 	snapshot.Active = []core.Issue{}
 	snapshot.Stale = []StaleIssue{}
 	for _, issue := range snapshot.Issues {
-		if issue.Holder != "" && leaseActive(issue.LeaseExpiresAt, now) {
+		if issue.Holder != "" && LeaseActive(issue.LeaseExpiresAt, now) {
 			snapshot.Active = append(snapshot.Active, issue)
 		}
 		if stale, ok := staleIssue(issue, now); ok {

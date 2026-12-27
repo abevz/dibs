@@ -74,8 +74,11 @@ jobs:
           go build -buildvcs=false -ldflags "${ldflags}" -o "dist/${archive}/dibs" ./cmd/dibs/
           go build -buildvcs=false -ldflags "${ldflags}" -o "dist/${archive}/dibsd" ./cmd/dibsd/
           go build -buildvcs=false -ldflags "${ldflags}" -o "dist/${archive}/dibs-mcp" ./cmd/dibs-mcp/
+          go build -buildvcs=false -ldflags "${ldflags}" -o "dist/${archive}/dibs-tui" ./cmd/dibs-tui/
           cp LICENSE "dist/${archive}/LICENSE"
-          tar -C "dist/${archive}" -czf "dist/${archive}.tar.gz" dibs dibsd dibs-mcp LICENSE
+          # Installed updaters reject archives with extra members.
+          tar -C "dist/${archive}" -czf "dist/update_${archive}.tar.gz" dibs dibsd dibs-mcp LICENSE
+          tar -C "dist/${archive}" -czf "dist/${archive}.tar.gz" dibs dibsd dibs-mcp dibs-tui LICENSE
       - uses: actions/upload-artifact@v4
         with:
           name: dibs-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -94,7 +97,25 @@ jobs:
           path: release-bundle
           merge-multiple: true
       - name: Package a version-pinned installer and checksum manifest
-        run: sh contrib/install/package-release.sh "$VERSION" release-bundle
+        run: |
+          set -euo pipefail
+          # Generate formula hashes from the full archives. Reserve the original
+          # asset names for three-binary updates and rollback.
+          sh contrib/install/package-release.sh "$VERSION" release-bundle
+          cd release-bundle
+          for archive in dibs_*.tar.gz; do
+            mv "$archive" "dibs_full_${archive#dibs_}"
+            mv "update_$archive" "$archive"
+          done
+          sha256sum dibs_*.tar.gz > checksums.txt
+          sed -i '
+            s/^asset="dibs_/asset="dibs_full_/
+            /dibs-mcp"$/ { p; s/dibs-mcp/dibs-tui/g; }
+          ' install.sh
+          sed -i '/url /s|/dibs_|/dibs_full_|; s/"dibs-mcp"/"dibs-mcp", "dibs-tui"/' dibs.rb
+          test "$(grep -c '/dibs_full_' dibs.rb)" = 4
+          grep -q 'bin.install .*"dibs-tui"' dibs.rb
+          sh -n install.sh
       - uses: actions/upload-artifact@v4
         with:
           name: dibs-release-bundle
@@ -148,6 +169,7 @@ jobs:
           test -x "$BINDIR/dibs"
           test -x "$BINDIR/dibsd"
           test -x "$BINDIR/dibs-mcp"
+          test "$("$BINDIR/dibs-tui" --version)" = "dibs-tui $VERSION (${GITHUB_SHA:0:7})"
           tar -xOf "release-bundle/dibs_${TARGET}.tar.gz" LICENSE > "$RUNNER_TEMP/archive-LICENSE"
           cmp "$RUNNER_TEMP/archive-LICENSE" "$RUNNER_TEMP/share/licenses/dibs/LICENSE"
           test "$("$BINDIR/dibs" version)" = "dibs $VERSION (${GITHUB_SHA:0:7})"

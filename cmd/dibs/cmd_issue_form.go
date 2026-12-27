@@ -1,15 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/core"
-	"github.com/charmbracelet/huh"
 )
 
 func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) error {
@@ -37,156 +38,34 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 		return fmt.Errorf("no projects found, please create a project first")
 	}
 
-	projectOpts := make([]huh.Option[string], len(projects))
-	projectKeyByID := make(map[string]string)
-	for i, p := range projects {
-		projectOpts[i] = huh.NewOption(p.Key, p.Key)
-		projectKeyByID[p.ID] = p.Key
-	}
-
 	repos, err := c.ListRepos(ctx, "")
 	if err != nil {
 		return fmt.Errorf("fetch all repos: %w", err)
 	}
-	var allRepoOpts []huh.Option[string]
-	repoNameByID := make(map[string]string)
-	for _, r := range repos {
-		pKey := projectKeyByID[r.ProjectID]
-		allRepoOpts = append(allRepoOpts, huh.NewOption(fmt.Sprintf("[%s] %s", pKey, r.LogicalName), r.LogicalName))
-		repoNameByID[r.ID] = r.LogicalName
-	}
-	if len(allRepoOpts) == 0 {
-		allRepoOpts = append(allRepoOpts, huh.NewOption("No repos available", ""))
-	}
-
 	wts, err := c.ListWorktrees(ctx, "")
 	if err != nil {
 		return fmt.Errorf("fetch all worktrees: %w", err)
 	}
-	var allWtOpts []huh.Option[string]
-	for _, w := range wts {
-		rName := repoNameByID[w.RepositoryID]
-		label := fmt.Sprintf("[%s] %s (%s)", rName, w.Branch, w.ID[:8])
-		allWtOpts = append(allWtOpts, huh.NewOption(label, w.ID))
+
+	// A terminal read may still be waiting for a newline when interrupted.
+	done := make(chan issueForm, 1)
+	go func() {
+		done <- readIssueForm(os.Stdin, os.Stdout, actor, projects, repos, wts)
+	}()
+	var form issueForm
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case form = <-done:
 	}
-	if len(allWtOpts) == 0 {
-		allWtOpts = append(allWtOpts, huh.NewOption("No worktrees available", ""))
+	if form.err != nil {
+		return form.err
 	}
-
-	var project, scope, repo, worktree, title, issueType, externalKey string
-	// Preselect the API default (priority 3) instead of huh's first option.
-	priorityStr := "3"
-	var description, acceptance, assignee string
-	var blockedByStr, parentStr, artifactLink string
-	var confirm bool
-
-	fields1 := []huh.Field{
-		huh.NewInput().Title("Title").Value(&title).Validate(func(s string) error {
-			if strings.TrimSpace(s) == "" {
-				return fmt.Errorf("title is required")
-			}
-			return nil
-		}),
-		huh.NewSelect[string]().Title("Project").Options(projectOpts...).Value(&project),
-		huh.NewSelect[string]().Title("Scope").Options(
-			huh.NewOption("Project", "project"),
-			huh.NewOption("Repository", "repository"),
-			huh.NewOption("Worktree", "worktree"),
-		).Value(&scope),
-		huh.NewSelect[string]().Title("Type").Options(
-			huh.NewOption("Task", "task"),
-			huh.NewOption("Bug", "bug"),
-			huh.NewOption("Feature", "feature"),
-			huh.NewOption("Epic", "epic"),
-			huh.NewOption("Chore", "chore"),
-		).Value(&issueType),
-		huh.NewSelect[string]().Title("Priority").Options(
-			huh.NewOption("1 (Urgent)", "1"),
-			huh.NewOption("2 (High)", "2"),
-			huh.NewOption("3 (Normal)", "3"),
-			huh.NewOption("4 (Low)", "4"),
-		).Value(&priorityStr),
-	}
-
-	if actor == "" {
-		fields1 = append(fields1, huh.NewInput().Title("Actor").Value(&actor).Validate(func(s string) error {
-			if strings.TrimSpace(s) == "" {
-				return fmt.Errorf("actor is required")
-			}
-			return nil
-		}))
-	}
-
-	err = huh.NewForm(
-		huh.NewGroup(fields1...).Title("Context & Basics"),
-		huh.NewGroup(
-			huh.NewSelect[string]().Title("Repository").Options(allRepoOpts...).Value(&repo).Validate(func(r string) error {
-				for _, rp := range repos {
-					if rp.LogicalName == r && projectKeyByID[rp.ProjectID] == project {
-						return nil
-					}
-				}
-				return fmt.Errorf("repository %s does not exist in project %s", r, project)
-			}),
-		).Title("Repository").WithHideFunc(func() bool {
-			return scope != "repository" && scope != "worktree"
-		}),
-		huh.NewGroup(
-			huh.NewSelect[string]().Title("Worktree").Options(allWtOpts...).Value(&worktree).Validate(func(w string) error {
-				for _, wt := range wts {
-					if wt.ID == w {
-						rName := repoNameByID[wt.RepositoryID]
-						if rName != repo {
-							return fmt.Errorf("worktree belongs to repo %s, not %s", rName, repo)
-						}
-						return nil
-					}
-				}
-				return fmt.Errorf("worktree not found")
-			}),
-		).Title("Worktree").WithHideFunc(func() bool {
-			return scope != "worktree"
-		}),
-		huh.NewGroup(
-			huh.NewText().Title("Description").Value(&description).Lines(5),
-			huh.NewText().Title("Acceptance criteria (optional)").Value(&acceptance).Lines(4),
-			huh.NewInput().Title("External key (optional)").Value(&externalKey),
-			huh.NewInput().Title("Assignee (optional)").Value(&assignee),
-		).Title("Details"),
-		huh.NewGroup(
-			huh.NewInput().Title("Blocked by (comma-separated short IDs, e.g. utils-5,afc-3)").Value(&blockedByStr),
-			huh.NewInput().Title("Parent issue (short ID, e.g. utils-10)").Value(&parentStr),
-			huh.NewInput().Title("Artifact Link (relative path or UUID)").Value(&artifactLink),
-		).Title("Dependencies & Links"),
-		huh.NewGroup(
-			huh.NewConfirm().Title("Create Issue?").Value(&confirm),
-		),
-	).WithTheme(huh.ThemeBase()).Run()
-
-	if err != nil {
-		return err // User cancelled
-	}
-
-	if !confirm {
+	if !form.confirm {
 		fmt.Println("Cancelled.")
 		return nil
 	}
-
-	priority, _ := strconv.Atoi(priorityStr)
-
-	req := core.CreateIssueRequest{
-		Project:            project,
-		ScopeKind:          scope,
-		IssueType:          issueType,
-		Repo:               repo,
-		Worktree:           worktree,
-		Title:              title,
-		ExternalKey:        externalKey,
-		Description:        description,
-		AcceptanceCriteria: acceptance,
-		Priority:           priority,
-		Actor:              actor,
-	}
+	req := form.req
 	req.OperationID = newOperationID()
 	journalTarget := req.Project + "-" + core.OperationFingerprint(core.CreateFingerprintFields(req.Project, req))
 	journalPath, previousOperationID, err := journalOperationID("create", journalTarget, req.OperationID)
@@ -225,21 +104,21 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 	fmt.Printf("Operation ID: %s\n", req.OperationID)
 
 	// Post-create steps
-	if assignee != "" {
+	if form.assignee != "" {
 		_, err := c.UpdateIssue(ctx, issue.ID, core.UpdateIssueRequest{
-			Assignee:        assignee,
+			Assignee:        form.assignee,
 			ExpectedVersion: issue.Version,
-			Actor:           actor,
+			Actor:           req.Actor,
 		})
 		if err != nil {
 			fmt.Printf("Warning: failed to set assignee: %v\n", err)
 		} else {
-			fmt.Printf("Set assignee to: %s\n", assignee)
+			fmt.Printf("Set assignee to: %s\n", form.assignee)
 		}
 	}
 
-	if blockedByStr != "" {
-		deps := strings.Split(blockedByStr, ",")
+	if form.blockedBy != "" {
+		deps := strings.Split(form.blockedBy, ",")
 		for _, dep := range deps {
 			dep = strings.TrimSpace(dep)
 			if dep == "" {
@@ -248,7 +127,7 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 			err := c.AddDependency(ctx, issue.ID, core.AddDependencyRequest{
 				DependsOn: dep,
 				Kind:      "blocks",
-				Actor:     actor,
+				Actor:     req.Actor,
 			})
 			if err != nil {
 				fmt.Printf("Warning: failed to add blocker %s: %v\n", dep, err)
@@ -258,31 +137,157 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 		}
 	}
 
-	if parentStr != "" {
-		parentStr = strings.TrimSpace(parentStr)
+	if form.parent != "" {
+		form.parent = strings.TrimSpace(form.parent)
 		err := c.AddDependency(ctx, issue.ID, core.AddDependencyRequest{
-			DependsOn: parentStr,
+			DependsOn: form.parent,
 			Kind:      "parent",
-			Actor:     actor,
+			Actor:     req.Actor,
 		})
 		if err != nil {
-			fmt.Printf("Warning: failed to set parent %s: %v\n", parentStr, err)
+			fmt.Printf("Warning: failed to set parent %s: %v\n", form.parent, err)
 		} else {
-			fmt.Printf("Set parent: %s\n", parentStr)
+			fmt.Printf("Set parent: %s\n", form.parent)
 		}
 	}
 
-	if artifactLink != "" {
+	if form.artifact != "" {
 		err := c.LinkArtifact(ctx, issue.ID, core.LinkArtifactRequest{
-			Artifact: artifactLink,
+			Artifact: form.artifact,
 			Relation: "implements",
 		})
 		if err != nil {
-			fmt.Printf("Warning: failed to link artifact %s: %v\n", artifactLink, err)
+			fmt.Printf("Warning: failed to link artifact %s: %v\n", form.artifact, err)
 		} else {
-			fmt.Printf("Linked artifact: %s\n", artifactLink)
+			fmt.Printf("Linked artifact: %s\n", form.artifact)
 		}
 	}
 
 	return nil
+}
+
+type issueForm struct {
+	req                                   core.CreateIssueRequest
+	assignee, blockedBy, parent, artifact string
+	confirm                               bool
+	err                                   error
+}
+
+func readIssueForm(in io.Reader, out io.Writer, actor string, projects []core.Project, repos []core.Repository, wts []core.Worktree) issueForm {
+	var form issueForm
+	reader := bufio.NewReader(in)
+	line := func(label string) string {
+		if form.err != nil {
+			return ""
+		}
+		fmt.Fprint(out, label)
+		var value string
+		value, form.err = reader.ReadString('\n')
+		return strings.TrimSuffix(strings.TrimSuffix(value, "\n"), "\r")
+	}
+	required := func(label string) string {
+		for form.err == nil {
+			if value := strings.TrimSpace(line(label + ": ")); value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	choose := func(label string, options []string, def int) int {
+		if form.err != nil {
+			return 0
+		}
+		if len(options) == 0 {
+			form.err = fmt.Errorf("no choices available for %s", label)
+			return 0
+		}
+		for i, name := range options {
+			fmt.Fprintf(out, "  %d) %q\n", i+1, name)
+		}
+		for form.err == nil {
+			value := strings.TrimSpace(line(fmt.Sprintf("%s [%d]: ", label, def)))
+			if value == "" {
+				return def - 1
+			}
+			index, err := strconv.Atoi(value)
+			if err == nil && index >= 1 && index <= len(options) {
+				return index - 1
+			}
+			fmt.Fprintf(out, "Enter a number from 1 to %d.\n", len(options))
+		}
+		return 0
+	}
+	text := func(label string) string {
+		var lines []string
+		for prompt := label + " (finish with a single . on a line):\n"; form.err == nil; prompt = "" {
+			value := line(prompt)
+			if value == "." {
+				break
+			}
+			lines = append(lines, value)
+		}
+		return strings.Join(lines, "\n")
+	}
+
+	req := &form.req
+	req.Title = required("Title")
+	var keys []string
+	for _, project := range projects {
+		keys = append(keys, project.Key)
+	}
+	index := choose("Project", keys, 1)
+	if form.err != nil {
+		return form
+	}
+	project := projects[index]
+	req.Project = project.Key
+	scopes := []string{"project", "repository", "worktree"}
+	req.ScopeKind = scopes[choose("Scope", scopes, 1)]
+	types := []string{"task", "bug", "feature", "epic", "chore"}
+	req.IssueType = types[choose("Type", types, 1)]
+	req.Priority = 1 + choose("Priority", []string{"Urgent", "High", "Normal", "Low"}, 3)
+	if actor == "" {
+		actor = required("Actor")
+	}
+	req.Actor = actor
+
+	if req.ScopeKind != "project" {
+		var names []string
+		var ids []string
+		for _, repo := range repos {
+			if repo.ProjectID == project.ID {
+				names = append(names, repo.LogicalName)
+				ids = append(ids, repo.ID)
+			}
+		}
+		repo := choose("Repository", names, 1)
+		if form.err != nil {
+			return form
+		}
+		req.Repo = names[repo]
+		if req.ScopeKind == "worktree" {
+			var labels, worktreeIDs []string
+			for _, wt := range wts {
+				if wt.RepositoryID == ids[repo] {
+					labels = append(labels, fmt.Sprintf("%s (%s)", wt.Branch, wt.ID))
+					worktreeIDs = append(worktreeIDs, wt.ID)
+				}
+			}
+			index := choose("Worktree", labels, 1)
+			if form.err != nil {
+				return form
+			}
+			req.Worktree = worktreeIDs[index]
+		}
+	}
+	req.Description = text("Description")
+	req.AcceptanceCriteria = text("Acceptance criteria (optional)")
+	req.ExternalKey = line("External key (optional): ")
+	form.assignee = line("Assignee (optional): ")
+	form.blockedBy = line("Blocked by (comma-separated short IDs): ")
+	form.parent = line("Parent issue (short ID): ")
+	form.artifact = line("Artifact link (relative path or UUID): ")
+	answer := strings.TrimSpace(line("Create issue? [y/N]: "))
+	form.confirm = form.err == nil && (strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes"))
+	return form
 }
