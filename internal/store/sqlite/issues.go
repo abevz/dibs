@@ -233,18 +233,56 @@ func GetIssue(ctx context.Context, db *sql.DB, id string) (core.Issue, *core.Iss
 	return getIssue(ctx, db, id, time.Now().UTC().Format(time.RFC3339))
 }
 
-func getIssue(ctx context.Context, db queryContext, id, now string) (core.Issue, *core.IssueLease, error) {
+// A claim or owner edit consumes the wait, but leaves recovery history
+// intact. Event sequence orders transitions even within the same second.
+// Unrelated events (including ordinary notes) do not answer an owner request.
+const waitingRelease = `CASE WHEN i.status = 'open' AND l.issue_id IS NULL THEN (
+	SELECT CASE WHEN e.event_type = 'issue_released' AND json_extract(e.payload_json, '$.handoff_reason') = 'need_owner'
+		THEN e.sequence END
+	FROM events e WHERE e.issue_id = i.id AND e.event_type IN
+		('issue_released','issue_claimed','issue_updated','issue_closed','issue_operator_closed','issue_reopened')
+	ORDER BY e.sequence DESC LIMIT 1
+) END`
 
-	row := db.QueryRowContext(ctx,
-		`SELECT i.id, i.short_id, i.project_id, i.repository_id, i.worktree_id, i.scope_kind,
-		        i.issue_type, i.title, i.external_key, i.description, i.acceptance_criteria, i.status, i.priority, i.assignee, i.version,
-		        i.claimed_at, i.closed_at, i.created_at, i.updated_at,
-		        COALESCE(l.holder, ''), COALESCE(l.expires_at, ''), COALESCE(l.session_id, '')
-		 FROM issues i
-		 LEFT JOIN leases l ON l.issue_id = i.id AND l.expires_at > ?
-		 WHERE i.id = ?`, now, id,
-	)
-	issue, err := scanIssue(row)
+const issueWithWaiting = `SELECT i.id, i.short_id, i.project_id, i.repository_id, i.worktree_id, i.scope_kind,
+	i.issue_type, i.title, i.external_key, i.description, i.acceptance_criteria, i.status, i.priority, i.assignee, i.version,
+	i.claimed_at, i.closed_at, i.created_at, i.updated_at,
+	COALESCE(l.holder, ''), COALESCE(l.expires_at, ''), COALESCE(l.session_id, ''),
+	w.payload_json, n.body, n.author, n.created_at
+	FROM issues i
+	LEFT JOIN leases l ON l.issue_id = i.id AND l.expires_at > ?
+	LEFT JOIN events w ON w.sequence = ` + waitingRelease + `
+	LEFT JOIN notes n ON n.id = json_extract(w.payload_json, '$.note_id') AND n.issue_id = i.id`
+
+func handoffNote(payload, body, author, createdAt, issueID string) (*core.Note, error) {
+	var release struct {
+		NoteID          string                  `json:"note_id"`
+		Reason          string                  `json:"handoff_reason"`
+		GitContext      *core.HandoffGitContext `json:"git_context"`
+		AttemptID       string                  `json:"attempt_id"`
+		LeaseGeneration int64                   `json:"lease_generation"`
+	}
+	if err := json.Unmarshal([]byte(payload), &release); err != nil {
+		return nil, fmt.Errorf("decode handoff: %w", err)
+	}
+	return &core.Note{ID: release.NoteID, IssueID: issueID, Author: author, Body: body, CreatedAt: createdAt,
+		Reason: release.Reason, GitContext: release.GitContext, AttemptID: release.AttemptID, LeaseGeneration: release.LeaseGeneration}, nil
+}
+
+func scanIssueWithWaiting(row scanner) (core.Issue, error) {
+	var payload, body, author, createdAt sql.NullString
+	issue, err := scanIssue(row, &payload, &body, &author, &createdAt)
+	if err != nil || !payload.Valid {
+		return issue, err
+	}
+	issue.WaitingForOwner = true
+	issue.LastHandoff, err = handoffNote(payload.String, body.String, author.String, createdAt.String, issue.ID)
+	return issue, err
+}
+
+func getIssue(ctx context.Context, db queryContext, id, now string) (core.Issue, *core.IssueLease, error) {
+	row := db.QueryRowContext(ctx, issueWithWaiting+" WHERE i.id = ?", now, id)
+	issue, err := scanIssueWithWaiting(row)
 	if err != nil {
 		return core.Issue{}, nil, err
 	}
@@ -271,12 +309,21 @@ func getIssue(ctx context.Context, db queryContext, id, now string) (core.Issue,
 	if err != nil {
 		return core.Issue{}, nil, err
 	}
-	var handoff core.Note
-	err = db.QueryRowContext(ctx, `SELECT id,issue_id,author,body,created_at FROM notes WHERE issue_id=? AND substr(body,1,8)='HANDOFF:' ORDER BY rowid DESC LIMIT 1`, issue.ID).Scan(&handoff.ID, &handoff.IssueID, &handoff.Author, &handoff.Body, &handoff.CreatedAt)
-	if err == nil {
-		issue.LastHandoff = &handoff
-	} else if err != sql.ErrNoRows {
-		return core.Issue{}, nil, err
+	if issue.LastHandoff == nil {
+		// Older handoffs have a marker but no linked release event.
+		var payload, body, author, createdAt string
+		err = db.QueryRowContext(ctx, `SELECT COALESCE((
+			SELECT e.payload_json FROM events e WHERE e.issue_id=n.issue_id AND e.event_type='issue_released'
+			AND json_extract(e.payload_json,'$.note_id')=n.id ORDER BY e.sequence DESC LIMIT 1
+		), json_object('note_id', n.id, 'handoff_reason', 'progress')), n.body,n.author,n.created_at
+		FROM notes n WHERE n.issue_id=? AND substr(n.body,1,8)='HANDOFF:' ORDER BY n.rowid DESC LIMIT 1`, issue.ID).
+			Scan(&payload, &body, &author, &createdAt)
+		if err == nil {
+			issue.LastHandoff, err = handoffNote(payload, body, author, createdAt, issue.ID)
+		}
+		if err != nil && err != sql.ErrNoRows {
+			return core.Issue{}, nil, err
+		}
 	}
 
 	populated, err = populateDispatchBlocks(ctx, db, []core.Issue{issue}, now)
@@ -347,12 +394,10 @@ func ListIssues(ctx context.Context, db *sql.DB, params core.IssueListParams) ([
 		args = append(args, tag)
 	}
 
-	query := `SELECT i.id, i.short_id, i.project_id, i.repository_id, i.worktree_id, i.scope_kind,
-	                 i.issue_type, i.title, i.external_key, i.description, i.acceptance_criteria, i.status, i.priority, i.assignee, i.version,
-	                 i.claimed_at, i.closed_at, i.created_at, i.updated_at,
-	                 COALESCE(l.holder, ''), COALESCE(l.expires_at, ''), COALESCE(l.session_id, '')
-	          FROM issues i
-	          LEFT JOIN leases l ON l.issue_id = i.id AND l.expires_at > ?`
+	if params.WaitingForOwner {
+		where = append(where, "w.sequence IS NOT NULL")
+	}
+	query := issueWithWaiting
 	if len(where) > 0 {
 		query += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -377,7 +422,7 @@ func ListIssues(ctx context.Context, db *sql.DB, params core.IssueListParams) ([
 
 	var issues []core.Issue
 	for rows.Next() {
-		issue, err := scanIssue(rows)
+		issue, err := scanIssueWithWaiting(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -448,9 +493,7 @@ func ListReadyIssues(ctx context.Context, db *sql.DB, projectID, repoID string, 
 	          FROM issues i
 	          LEFT JOIN leases l ON l.issue_id = i.id AND l.expires_at > ?
 	          WHERE ` + readyIssueEligibilityPredicate + `
-	            AND NOT EXISTS (SELECT 1 FROM leases active_lease WHERE active_lease.issue_id = i.id AND active_lease.expires_at > ?)`
-
-	args = append(args, now)
+	            AND l.issue_id IS NULL AND ` + waitingRelease + ` IS NULL`
 
 	if projectID != "" {
 		query += " AND i.project_id = ?"
@@ -1192,13 +1235,21 @@ func handoffLeaseAttempt(ctx context.Context, db *sql.DB, issueID string, req co
 	replayReq := req
 	replayReq.OperationID = ""
 	replayReq.InvocationMode = invocationMode
+	// Keep the pre-reason fingerprint for omitted and explicit progress.
+	if replayReq.Reason == core.HandoffProgress {
+		replayReq.Reason = ""
+	}
 	fingerprint := requestFingerprint(replayReq)
 	if outcome, found, err := replayOperation[core.HandoffResponse](ctx, tx, req.OperationID, core.OperationKindHandoff, issueID, fingerprint); err != nil || found {
 		return outcome, err
 	}
 
 	nowTime := time.Now().UTC()
-	outcome, err := handoffLeaseInTx(ctx, tx, issueID, req, invocationMode, nowTime, "handoff")
+	endReason := "handoff"
+	if req.Reason == core.HandoffFailed {
+		endReason = "failed"
+	}
+	outcome, err := handoffLeaseInTx(ctx, tx, issueID, req, invocationMode, nowTime, endReason)
 	if err != nil {
 		return core.HandoffResponse{}, err
 	}
@@ -1230,7 +1281,13 @@ func handoffLeaseInTx(ctx context.Context, tx *sql.Tx, issueID string, req core.
 		return core.HandoffResponse{}, fmt.Errorf("select active lease: %w", err)
 	}
 
+	reason, err := core.NormalizeHandoffReason(req.Reason)
+	if err != nil {
+		return core.HandoffResponse{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
+	}
 	note := core.Note{
+		Reason: reason, GitContext: req.GitContext,
+		AttemptID: attemptID, LeaseGeneration: leaseGeneration,
 		ID:        uuid.New().String(),
 		IssueID:   issueID,
 		Author:    holder,
@@ -1277,13 +1334,19 @@ func handoffLeaseInTx(ctx context.Context, tx *sql.Tx, issueID string, req core.
 	} else if rows != 1 {
 		return core.HandoffResponse{}, core.NewAPIError(core.ErrConflict, "issue changed while handing off")
 	}
-	if err := insertEvent(ctx, tx, issueID, holder, "issue_released", map[string]any{
+	payload := map[string]any{
+		"note_id":           note.ID,
+		"handoff_reason":    note.Reason,
 		"attempt_id":        attemptID,
 		"lease_generation":  leaseGeneration,
 		"end_reason":        endReason,
 		"heartbeat_count":   heartbeatCount,
 		"last_heartbeat_at": lastHeartbeat,
-	}, now); err != nil {
+	}
+	if note.GitContext != nil {
+		payload["git_context"] = note.GitContext
+	}
+	if err := insertEvent(ctx, tx, issueID, holder, "issue_released", payload, now); err != nil {
 		return core.HandoffResponse{}, err
 	}
 
@@ -1318,14 +1381,15 @@ func getActiveLease(ctx context.Context, db queryContext, issueID, now string) (
 	return &lease, nil
 }
 
-func scanIssue(s scanner) (core.Issue, error) {
+func scanIssue(s scanner, extra ...any) (core.Issue, error) {
 	var i core.Issue
 	var repoID, worktreeID, claimedAt, closedAt sql.NullString
 	var holder, leaseExpiresAt, leaseSessionID sql.NullString
-	err := s.Scan(&i.ID, &i.ShortID, &i.ProjectID, &repoID, &worktreeID,
+	fields := []any{&i.ID, &i.ShortID, &i.ProjectID, &repoID, &worktreeID,
 		&i.ScopeKind, &i.IssueType, &i.Title, &i.ExternalKey, &i.Description, &i.AcceptanceCriteria, &i.Status, &i.Priority,
 		&i.Assignee, &i.Version, &claimedAt, &closedAt,
-		&i.CreatedAt, &i.UpdatedAt, &holder, &leaseExpiresAt, &leaseSessionID)
+		&i.CreatedAt, &i.UpdatedAt, &holder, &leaseExpiresAt, &leaseSessionID}
+	err := s.Scan(append(fields, extra...)...)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return core.Issue{}, core.NewAPIError(core.ErrNotFound, "issue not found")

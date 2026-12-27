@@ -34,21 +34,11 @@ func capFailedHandoff(t *testing.T, s *Store, issue core.Issue, claim core.Claim
 	capHandoffWithReason(t, s, issue, claim, "failed")
 }
 
-// The public handoff endpoint always uses "handoff". Exercise explicit
-// outcomes at the transaction boundary that records the end reason.
 func capHandoffWithReason(t *testing.T, s *Store, issue core.Issue, claim core.ClaimResponse, reason string) {
 	t.Helper()
-	tx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if _, err := handoffLeaseInTx(t.Context(), tx, issue.ID, core.HandoffRequest{
-		LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration, Note: "HANDOFF: next steps",
-	}, "unknown", time.Now().UTC(), reason); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
+	if _, err := s.HandoffLease(t.Context(), issue.ID, core.HandoffRequest{
+		LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration, Note: "HANDOFF: next steps", Reason: reason,
+	}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -436,9 +426,9 @@ func TestAttemptCapDisabledAndControlPrecedence(t *testing.T) {
 func TestAttemptCapProgressPreservesFailures(t *testing.T) {
 	s, issue := newAttemptCapIssue(t, "2")
 	capFailedHandoff(t, s, issue, capClaim(t, s, issue, "first"))
-	for _, reason := range []string{"handoff", "progress", "review", "blocked", "need_owner"} {
+	for _, reason := range []string{"", "progress", "review", "blocked", "need_owner"} {
 		capHandoffWithReason(t, s, issue, capClaim(t, s, issue, "worker"), reason)
-		assertCapReady(t, s, issue, true)
+		assertCapReady(t, s, issue, reason != core.HandoffNeedOwner)
 	}
 	capFailedHandoff(t, s, issue, capClaim(t, s, issue, "second"))
 	assertCapBlock(t, getCapIssue(t, s, issue.ID), 2, 2)
