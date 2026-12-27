@@ -32,6 +32,7 @@ build-install:
 	$(GO) build -buildvcs=false $(LD_VERSION_FLAG) -o $(BINDIR)/dibsd ./cmd/dibsd/
 	$(GO) build -buildvcs=false $(LD_VERSION_FLAG) -o $(BINDIR)/dibs ./cmd/dibs/
 	$(GO) build -buildvcs=false $(LD_VERSION_FLAG) -o $(BINDIR)/dibs-mcp ./cmd/dibs-mcp/
+	$(GO) build -buildvcs=false $(LD_VERSION_FLAG) -o $(BINDIR)/dibs-tui ./cmd/dibs-tui/
 	@for pair in afctl:dibs af-coordinatord:dibsd afc-mcp:dibs-mcp; do \
 		legacy="$${pair%%:*}"; target="$${pair#*:}"; \
 		if [ -L "$(BINDIR)/$$legacy" ]; then \

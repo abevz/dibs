@@ -413,6 +413,12 @@ relationship list. To query children of `aion-500` from JSON output:
 
 ## Live watch
 
+Interactive `dibs watch` runs the sibling `dibs-tui` executable or looks
+for it on PATH. You can also run `dibs-tui --project <key> --as <viewer>`
+directly. Both start the configured daemon if needed. Text and JSON
+snapshots run entirely in `dibs` and require a running daemon.
+See [installation and updates](install.md#standalone-watch-board).
+
 `dibs watch --project <key>` opens a read-only terminal board with ready issues,
 active lease holders and remaining time, blocked issues, and recent activity.
 Without `--project`, the board starts with a summary for every project;
@@ -431,7 +437,7 @@ Clock updates move an expiring lease to STALE without coordinator writes.
 Press `r` to refresh or `q` to quit. Between full snapshots the board
 long-polls the event cursor (one indexed read every few seconds) and reloads
 only when a coordinator event arrives, just after the earliest active lease
-expires, or after `--interval` (default `5m`, minimum `2s`) for changes that
+expires, or after `--interval` (default `1m`, minimum `2s`) for changes that
 emit no event, such as a newly registered project. An idle board therefore
 does not re-read the database. It marks
 the last complete view stale if the daemon becomes unavailable. Use
