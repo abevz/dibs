@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/abevz/dibs/internal/client"
@@ -29,13 +30,18 @@ func (s *Server) ConfigureSession(socket string) error {
 	return nil
 }
 
-func (s *Server) claimStored(ctx context.Context, id string, req core.ClaimRequest, replayable bool) (claimToolResult, error) {
+func (s *Server) claimStored(ctx context.Context, id string, req *core.ClaimRequest, replayable bool) (claimToolResult, error) {
 	session, err := s.store.Begin(ctx, s.client, id)
 	if err != nil {
 		return claimToolResult{}, err
 	}
 	defer session.End()
-	claim, err := session.ClaimWithHandle(ctx, s.client, req, newHandle())
+	if session.Record.State == lifecycle.ClaimPending && !replayable {
+		// Report the durable operation instead of the newly generated ID.
+		req.OperationID = session.Record.PendingOpID
+		return claimToolResult{}, fmt.Errorf("retry claim_issue with operation_id %s and the original arguments", req.OperationID)
+	}
+	claim, err := session.ClaimWithHandle(ctx, s.client, *req, newHandle())
 	s.leases.remember(claim.LeaseToken)
 	if err != nil {
 		return claimToolResult{}, err

@@ -1356,7 +1356,7 @@ func (app *App) runIssueUpdate(ctx context.Context, c *client.Client, args []str
 	if err != nil {
 		return err
 	}
-	if session != nil && (req.ReleaseLease || (req.LeaseToken == "" && session.Record.State == lifecycle.Active)) {
+	if session != nil && (req.ReleaseLease || (req.LeaseToken == "" && session.Record.State != "")) {
 		err = session.Finish(nil)
 	} else {
 		err = session.Refresh(issue.Version, "")

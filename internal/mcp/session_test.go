@@ -1,14 +1,17 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/core"
+	"github.com/abevz/dibs/internal/lifecycle"
 )
 
 const storedIssueID = "7f32be8a-7276-4f82-bf91-820c5d06035b"
@@ -193,4 +196,27 @@ func TestStoredHeartbeatTTLAndStaleExpiry(t *testing.T) {
 	if err != nil || got.ExpiresAt != f.heartbeatResp || got.LeaseToken != r.LeaseToken || got.LeaseHandle != claim.LeaseHandle {
 		t.Fatal("live lease lost", err)
 	}
+}
+
+func TestPendingClaimReportsOriginalOperation(t *testing.T) {
+	f, start := sessionFixture(t)
+	s := start("a", "socket")
+	req := core.ClaimRequest{OperationID: "lost-reply", Holder: "tester", InvocationMode: core.InvocationModeUnknown}
+	data, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.Save(lifecycle.Record{IssueID: storedIssueID, ShortID: "test-1", State: lifecycle.ClaimPending, PendingOpID: req.OperationID, PendingOpKind: "claim", PendingRequest: data, Holder: req.Holder, IssueVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	f.getLeaseResp = &core.IssueLease{AttemptID: f.claimResp.AttemptID, LeaseGeneration: f.claimResp.LeaseGeneration, ExpiresAt: f.claimResp.ExpiresAt}
+	args := map[string]any{"issue_id": "test-1", "holder": "tester"}
+	result := mcpWireCall(t, s, "claim_issue", args)
+	payload := requireMCPError(t, result, "")
+	assertMCPSecretAbsent(t, result, f.claimResp.LeaseToken)
+	if payload["operation_id"] != req.OperationID || !strings.Contains(payload["message"].(string), req.OperationID) {
+		t.Fatal("missing original operation", payload)
+	}
+	args["operation_id"] = req.OperationID
+	claimFromMCPResult(t, mcpWireCall(t, s, "claim_issue", args))
 }
