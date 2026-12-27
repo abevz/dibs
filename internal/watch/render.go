@@ -61,6 +61,11 @@ func Render(snapshot Snapshot, refreshErr error, now time.Time, width, height in
 			sectionRows = 2
 		}
 	}
+	if waiting := snapshot.WaitingForOwner; len(waiting) > 0 {
+		lines = appendSection(lines, waitingHeading(waiting), sectionRows, width, func(i int) string {
+			return waitingRow(waiting[i])
+		}, len(waiting))
+	}
 	if len(snapshot.Suppressed) > 0 {
 		lines = appendSection(lines, suppressedHeading(snapshot.Suppressed), sectionRows, width, func(i int) string {
 			return suppressedRow(snapshot.Suppressed[i])
@@ -112,6 +117,18 @@ func Render(snapshot Snapshot, refreshErr error, now time.Time, width, height in
 		lines = lines[:height]
 	}
 	return strings.Join(lines, "\n")
+}
+
+func waitingHeading(issues []core.Issue) string {
+	return fmt.Sprintf("WAITING FOR OWNER (%d)", len(issues))
+}
+
+func waitingRow(issue core.Issue) string {
+	row := fmt.Sprintf("%s  %q", issue.ShortID, issue.Title)
+	if note := issue.LastHandoff; note != nil {
+		row += fmt.Sprintf("  %q", note.Body)
+	}
+	return row
 }
 
 func appendSection(lines []string, heading string, rows, width int, entry func(int) string, count int) []string {

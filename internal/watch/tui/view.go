@@ -167,7 +167,7 @@ func (m *Model) header() []string {
 	left := ansi.Truncate("dibs watch  /  "+m.display(project), available, "…")
 	top := left + strings.Repeat(" ", max(1, m.width-ansi.StringWidth(left)-ansi.StringWidth(status))) + status
 	var slicesBar []string
-	for i, name := range []string{"1:Active", "2:Ready", "3:Done", "4:Disc", "5:All"} {
+	for i, name := range []string{"1:Active", "2:Ready", "3:Done", "4:Disc", "5:All", "6:Owner"} {
 		if issueSlice(i) == m.slice {
 			name = m.styles.activeTab.Render("[" + name + "]")
 		} else {
@@ -220,7 +220,7 @@ func (m *Model) keyBar() string {
 }
 
 func (m *Model) helpLines(width int) []string {
-	text := "1–5 slices · p project · s stats · / search · Esc clears search\n" +
+	text := "1–6 slices (6: waiting for owner) · p project · s stats · / search · Esc clears search\n" +
 		"Enter open · Esc back · Tab split focus · [ / ] detail tabs\n" +
 		"Detail focus: ←/→ or h/l change tabs\n" +
 		"Stats: ←/→ period · Enter scope to project · Esc/s close\n" +
@@ -322,6 +322,9 @@ func (m *Model) listPane(g boardGeometry) []string {
 	if m.issueSearch.term != "" && !m.issueSearch.complete {
 		title = " List"
 	}
+	if m.slice == waitingSlice {
+		title = fmt.Sprintf(" WAITING FOR OWNER · %d", len(ids))
+	}
 	if !m.detailFocus {
 		title += "  ▸"
 	}
@@ -347,6 +350,9 @@ func (m *Model) lane(issue core.Issue) (string, lipgloss.Style) {
 			return "STALE " + watch.Age(since, m.now), m.styles.warning
 		}
 		return "STALE", m.styles.warning
+	}
+	if issue.WaitingForOwner {
+		return "OWNER", m.styles.warning
 	}
 	if issue.DispatchBlock != nil {
 		return "SUPPRESSED", m.styles.warning
@@ -536,6 +542,12 @@ func (m *Model) detailLines(width int) []string {
 	section("Last handoff")
 	if issue.LastHandoff != nil {
 		meta("Author", issue.LastHandoff.Author)
+		meta("Reason", issue.LastHandoff.Reason)
+		meta("Attempt", issue.LastHandoff.AttemptID)
+		meta("Handed off", issue.LastHandoff.CreatedAt)
+		if git := issue.LastHandoff.GitContext; git != nil {
+			meta("Checkout", fmt.Sprintf("%s · %s @ %s · dirty=%t", git.Worktree, git.Branch, git.Head, git.Dirty))
+		}
 		add(lipgloss.Style{}, emptyText(issue.LastHandoff.Body))
 	} else if entry == nil && m.data.detail(detailKey{m.selectedIssueID, depsTab, m.viewer}) == nil && m.detailError == "" {
 		add(m.styles.muted, "Loading issue details…")

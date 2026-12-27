@@ -117,12 +117,14 @@ func TestControlScopeEnrollmentAndHeartbeatReplay(t *testing.T) {
 	requireCoordinationErrorCode(t, err, core.ErrLeaseExpired)
 
 	hb := core.HeartbeatRequest{LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration, TTLSeconds: 7200, OperationID: "heartbeat-control-0001"}
-	snapshot, err := s.HeartbeatLeaseStatus(ctx, issue.ID, hb, time.Now().UTC())
-	if err != nil || snapshot.Ref == nil || snapshot.Ref.Revision != worktree.Revision || snapshot.HeartbeatCount == nil || *snapshot.HeartbeatCount != 1 {
-		t.Fatalf("heartbeat = %+v, err = %v", snapshot, err)
-	}
+	_, err = s.HeartbeatLeaseStatus(ctx, issue.ID, hb, time.Now().UTC())
+	requireCoordinationErrorCode(t, err, core.ErrControlStopped)
 	resume := applyControl(t, s, "worktree", first.ID, core.ControlResume)
 	applyControl(t, s, "repo", repo.ID, core.ControlResume)
+	snapshot, err := s.HeartbeatLeaseStatus(ctx, issue.ID, hb, time.Now().UTC())
+	if err != nil || snapshot.Ref == nil || snapshot.Ref.Revision != narrow.Revision || snapshot.HeartbeatCount == nil || *snapshot.HeartbeatCount != 1 {
+		t.Fatalf("heartbeat = %+v, err = %v", snapshot, err)
+	}
 	req.Observed = []core.ControlRef{worktree.ControlRef, narrow.ControlRef}
 	now, err := s.ControlStatus(ctx, req, false)
 	if err != nil || now.Ref == nil || now.Ref.Revision != narrow.Revision || now.ExpiresAt != snapshot.ExpiresAt || len(now.Resumes) != 1 || now.Resumes[0].Revision != resume.Revision {
@@ -197,6 +199,9 @@ func TestControlPauseAndStopLifecycle(t *testing.T) {
 	}
 	_, err = s.CloseIssue(ctx, issue.ID, closeReq)
 	requireCoordinationErrorCode(t, err, core.ErrControlRestricted)
+
+	_, err = s.HeartbeatLease(ctx, issue.ID, claim.LeaseToken, claim.LeaseGeneration, 7200, time.Now())
+	requireCoordinationErrorCode(t, err, core.ErrControlStopped)
 
 	applyControl(t, s, "worktree", sibling.ID, core.ControlResume)
 	ack.Quiescent, ack.OperationID = true, "stop-cancelled-by-resume"
@@ -333,5 +338,30 @@ func TestControlRejectsAmbiguousRepoAndReplaysOrphanWorktreeChange(t *testing.T)
 	replay, err := s.ChangeControl(ctx, req)
 	if err != nil || replay != first {
 		t.Fatalf("orphan replay = %+v, err = %v, want %+v", replay, err, first)
+	}
+}
+
+func TestHeartbeatPauseAndStop(t *testing.T) {
+	s, issue, claim, _, _, _ := controlFixture(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	applyControl(t, s, "global", "", core.ControlPause)
+	req := core.HeartbeatRequest{LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration, TTLSeconds: 7200}
+	paused, err := s.HeartbeatLeaseStatus(ctx, issue.ID, req, now)
+	if err != nil || paused.Control != core.ControlPause || paused.ExpiresAt != now.Add(2*time.Hour).Format(time.RFC3339) {
+		t.Fatalf("pause heartbeat = %+v, %v", paused, err)
+	}
+	deadline, err := HeartbeatLease(ctx, s.db, issue.ID, claim.LeaseToken, claim.LeaseGeneration, 7200, now.Add(time.Minute))
+	if err != nil || deadline <= paused.ExpiresAt {
+		t.Fatalf("pause renewal: %s %v", deadline, err)
+	}
+	applyControl(t, s, "issue", issue.ID, core.ControlStop)
+	_, err = HeartbeatLease(ctx, s.db, issue.ID, claim.LeaseToken, claim.LeaseGeneration, 7200, now.Add(2*time.Minute))
+	requireCoordinationErrorCode(t, err, core.ErrControlStopped)
+	_, err = s.HeartbeatLeaseStatus(ctx, issue.ID, req, now.Add(3*time.Minute))
+	requireCoordinationErrorCode(t, err, core.ErrControlStopped)
+	_, lease, err := s.GetIssue(ctx, issue.ID)
+	if err != nil || lease == nil || lease.ExpiresAt != deadline {
+		t.Fatalf("stop changed lease: %+v %v", lease, err)
 	}
 }
