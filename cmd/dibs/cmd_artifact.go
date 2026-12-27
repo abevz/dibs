@@ -11,21 +11,6 @@ import (
 
 // ─── Artifact Root ──────────────────────────────────────────────────────────
 
-func (app *App) runArtifactRoot(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("%s", "Usage: dibs artifact-root <add|list>")
-	}
-
-	switch args[0] {
-	case "add":
-		return app.runArtifactRootAdd(ctx, c, args[1:])
-	case "list":
-		return app.runArtifactRootList(ctx, c, args[1:])
-	default:
-		return fmt.Errorf("unknown artifact-root subcommand: %s\n", args[0])
-	}
-}
-
 func (app *App) runArtifactRootAdd(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 4 {
 		return fmt.Errorf("%s", "Usage: dibs artifact-root add --repo <repo-id> --root-path <path> [--kind <kind>] [--primary]")
@@ -108,23 +93,6 @@ func (app *App) printArtifactRoot(r core.ArtifactRoot) {
 }
 
 // ─── Artifact ───────────────────────────────────────────────────────────────
-
-func (app *App) runArtifact(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("%s", "Usage: dibs artifact <register|list>")
-	}
-
-	switch args[0] {
-	case "prune", "cleanup":
-		return app.runEvidenceMaintenance(ctx, c, args[0], args[1:])
-	case "register":
-		return app.runArtifactRegister(ctx, c, args[1:])
-	case "list":
-		return app.runArtifactList(ctx, c, args[1:])
-	default:
-		return fmt.Errorf("unknown artifact subcommand: %s\n", args[0])
-	}
-}
 
 func (app *App) runArtifactRegister(ctx context.Context, c *client.Client, args []string) error {
 	if evidenceFlags(args)["--issue"] != "" {

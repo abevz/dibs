@@ -41,7 +41,7 @@ func TestImportWithComments(t *testing.T) {
 
 func TestPRCommentsCLI(t *testing.T) {
 	args := []string{"pr", "comments", "o/r#4"}
-	if err := validateCommandArgs(args); err != nil || commandNeedsDaemon(args) || shouldCheckDaemonRevision(args) {
+	if err := validateCommandArgs(args); err != nil || matchCommand(args).policy != noProbe {
 		t.Fatalf("route: %v", err)
 	}
 	for _, bad := range []string{"pr comments", "pr comments --unknown", "pr comments o/r#0", "pr comments https://github.com/o/r/issues/4", "pr comments o/r#4 extra"} {

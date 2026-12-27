@@ -73,79 +73,6 @@ func resolveExpectedVersion(ctx context.Context, c *client.Client, usage, issueI
 	return nil
 }
 
-func (app *App) runIssue(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return usageErr(issueUsage, "")
-	}
-	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Fprintln(app.stdout, issueUsage)
-		return nil
-	}
-
-	switch args[0] {
-	case "create":
-		return app.runIssueCreate(ctx, c, args[1:])
-	case "create-form":
-		return app.runIssueCreateForm(ctx, c, args[1:])
-	case "import":
-		return app.runIssueImport(ctx, c, args[1:])
-	case "publish":
-		return app.runIssuePublish(ctx, c, args[1:])
-	case "get":
-		return app.runIssueGet(ctx, c, args[1:])
-	case "list":
-		return app.runIssueList(ctx, c, args[1:])
-	case "waiting":
-		return app.runIssueWaiting(ctx, c, args[1:])
-	case "ready":
-		return app.runIssueReady(ctx, c, args[1:])
-	case "adopt":
-		return app.runIssueAdopt(ctx, c, args[1:])
-	case "claim":
-		return app.runIssueClaim(ctx, c, args[1:])
-	case "heartbeat":
-		return app.runIssueHeartbeat(ctx, c, args[1:])
-	case "release":
-		return app.runIssueRelease(ctx, c, args[1:])
-	case "handoff":
-		return app.runIssueHandoff(ctx, c, args[1:])
-	case "run":
-		return app.runIssueRun(ctx, c, args[1:])
-	case "edit":
-		return app.runIssueUpdate(ctx, c, args[1:])
-	case "update":
-		return app.runIssueUpdate(ctx, c, args[1:])
-	case "close":
-		return app.runIssueClose(ctx, c, args[1:])
-	case "operator-close":
-		return app.runIssueOperatorClose(ctx, c, args[1:])
-	case "operator-reopen":
-		return app.runIssueOperatorReopen(ctx, c, args[1:])
-	case "operator-release":
-		return app.runIssueOperatorRelease(ctx, c, args[1:])
-	case "operator-reset-attempts":
-		return app.runIssueOperatorResetAttempts(ctx, c, args[1:])
-	case "cancel":
-		return app.runIssueCancel(ctx, c, args[1:])
-	case "link":
-		return app.runIssueLink(ctx, c, args[1:])
-	case "unlink":
-		return app.runIssueUnlink(ctx, c, args[1:])
-	case "dependency":
-		return app.runIssueDependency(ctx, c, args[1:])
-	case "correct":
-		return app.runIssueCorrect(ctx, c, args[1:])
-	case "note":
-		return app.runIssueNote(ctx, c, args[1:])
-	case "tag":
-		return app.runIssueTag(ctx, c, args[1:])
-	case "events":
-		return app.runIssueEvents(ctx, c, args[1:])
-	default:
-		return usageErr(issueUsage, fmt.Sprintf("unknown issue subcommand: %s", args[0]))
-	}
-}
-
 const issueCreateUsage = "Usage: dibs issue create --project <key> --scope-kind <project|repository|worktree> --title <title> [--type <task|bug|feature|epic|chore>] [--repo <repo>] [--worktree <worktree>] [--external-key <key>] [--description <desc>] [--acceptance <criteria>] [--priority <n>] [--tag <namespace/value>]... [--allow-duplicate] [--operation-id <id> | --retry-last]"
 
 func (app *App) runIssueCreate(ctx context.Context, c *client.Client, args []string) error {
@@ -914,11 +841,6 @@ func (app *App) runIssueClaim(ctx context.Context, c *client.Client, args []stri
 }
 
 func (app *App) runIssueAdopt(ctx context.Context, c *client.Client, args []string) error {
-	if hasHelpFlag(args) || len(args) == 0 {
-		help, _ := leafHelp([]string{"issue", "adopt"})
-		fmt.Fprint(app.stdout, help)
-		return nil
-	}
 	var from, reason string
 	for i := 1; i+1 < len(args); i += 2 {
 		switch args[i] {
@@ -2173,25 +2095,6 @@ func (app *App) runIssueUnlink(ctx context.Context, c *client.Client, args []str
 
 const issueDependencyUsage = "Usage: dibs issue dependency <add|remove> <issue-id> --depends-on <other-issue> [--kind blocks|parent|related|discovered-from]"
 
-func (app *App) runIssueDependency(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return usageErr(issueDependencyUsage, "")
-	}
-	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Fprintln(app.stdout, issueDependencyUsage)
-		return nil
-	}
-
-	switch args[0] {
-	case "add":
-		return app.runIssueDependencyAdd(ctx, c, args[1:])
-	case "remove":
-		return app.runIssueDependencyRemove(ctx, c, args[1:])
-	default:
-		return usageErr(issueDependencyUsage, fmt.Sprintf("unknown dependency subcommand: %s", args[0]))
-	}
-}
-
 const dependencyAddUsage = "Usage: dibs issue dependency add <issue-id> (--blocked-by <id> | --blocks <id> | --depends-on <id> [--kind blocks|parent|related|discovered-from])"
 
 // dependencyEdge is the resolved, direction-unambiguous form of a dependency
@@ -2397,25 +2300,6 @@ func (app *App) runIssueDependencyRemove(ctx context.Context, c *client.Client, 
 
 const issueNoteUsage = "Usage: dibs issue note <add|list> <issue-id> [--author <name> --body <text>]"
 
-func (app *App) runIssueNote(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return usageErr(issueNoteUsage, "")
-	}
-	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Fprintln(app.stdout, issueNoteUsage)
-		return nil
-	}
-
-	switch args[0] {
-	case "add":
-		return app.runIssueNoteAdd(ctx, c, args[1:])
-	case "list":
-		return app.runIssueNoteList(ctx, c, args[1:])
-	default:
-		return usageErr(issueNoteUsage, fmt.Sprintf("unknown note subcommand: %s", args[0]))
-	}
-}
-
 const issueNoteAddUsage = "Usage: dibs issue note add <issue-id> [--author <name>|--actor <name>] --body <text> [--invocation-mode interactive|scheduled|unknown]"
 
 func (app *App) runIssueNoteAdd(ctx context.Context, c *client.Client, args []string) error {
@@ -2530,27 +2414,6 @@ func writeIssueNotes(out *strings.Builder, notes []core.Note) {
 
 const issueTagUsage = "Usage: dibs issue tag <add|remove|list>"
 
-func (app *App) runIssueTag(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return usageErr(issueTagUsage, "")
-	}
-	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Fprintln(app.stdout, issueTagUsage)
-		return nil
-	}
-
-	switch args[0] {
-	case "add":
-		return app.runIssueTagAdd(ctx, c, args[1:])
-	case "remove":
-		return app.runIssueTagRemove(ctx, c, args[1:])
-	case "list":
-		return app.runIssueTagList(ctx, c, args[1:])
-	default:
-		return usageErr(issueTagUsage, fmt.Sprintf("unknown tag subcommand: %s", args[0]))
-	}
-}
-
 const issueTagAddUsage = "Usage: dibs issue tag add <issue-id> --tag <namespace/value>"
 
 func (app *App) runIssueTagAdd(ctx context.Context, c *client.Client, args []string) error {
@@ -2662,23 +2525,6 @@ func (app *App) runIssueTagList(ctx context.Context, c *client.Client, args []st
 // ─── Issue Events ──────────────────────────────────────────────────────────
 
 const issueEventsUsage = "Usage: dibs issue events list <issue-id>"
-
-func (app *App) runIssueEvents(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return usageErr(issueEventsUsage, "")
-	}
-	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Fprintln(app.stdout, issueEventsUsage)
-		return nil
-	}
-
-	switch args[0] {
-	case "list":
-		return app.runIssueEventsList(ctx, c, args[1:])
-	default:
-		return usageErr(issueEventsUsage, fmt.Sprintf("unknown events subcommand: %s", args[0]))
-	}
-}
 
 func (app *App) runIssueEventsList(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {

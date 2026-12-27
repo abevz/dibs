@@ -12,25 +12,6 @@ import (
 
 // ─── Worktree ───────────────────────────────────────────────────────────────
 
-func (app *App) runWorktree(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("%s", "Usage: dibs worktree <register|list|unregister|prune>")
-	}
-
-	switch args[0] {
-	case "register":
-		return app.runWorktreeRegister(ctx, c, args[1:])
-	case "list":
-		return app.runWorktreeList(ctx, c, args[1:])
-	case "unregister":
-		return app.runWorktreeUnregister(ctx, c, args[1:])
-	case "prune":
-		return app.runWorktreePrune(ctx, c, args[1:])
-	default:
-		return fmt.Errorf("unknown worktree subcommand: %s\n", args[0])
-	}
-}
-
 func (app *App) runWorktreeRegister(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 4 {
 		return fmt.Errorf("%s", "Usage: dibs worktree register --repo <repo-id> --absolute-path <path> [--branch <branch>] [--head-commit <sha>] [--remote-name <name>] [--remote-branch <branch>] [--main] [--ephemeral]")

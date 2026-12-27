@@ -8,11 +8,10 @@ import (
 	"path/filepath"
 
 	"github.com/abevz/dibs/internal/client"
-	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/firstuse"
 )
 
-func (app *App) runInitSetup(ctx context.Context, c *client.Client, cfg config.Config, args []string) error {
+func (app *App) runInitSetup(ctx context.Context, c *client.Client, args []string) error {
 	var opts firstuse.Options
 	var target string
 	var dryRun bool
@@ -53,7 +52,7 @@ func (app *App) runInitSetup(ctx context.Context, c *client.Client, cfg config.C
 		fmt.Fprintf(app.stdout, "Project: %s\nRepository: %s\nGit directory: %s\nWorktree: %s (%s)\n", info.Project, info.Repo, info.GitDir, info.Worktree, info.Branch)
 	}
 	if !dryRun {
-		if _, err := firstuse.EnsureDaemon(ctx, cfg, firstuse.FindDaemon()); err != nil {
+		if _, err := firstuse.EnsureDaemon(ctx, app.cfg, firstuse.FindDaemon()); err != nil {
 			return fmt.Errorf("init: %w", err)
 		}
 		if _, _, _, err := firstuse.Register(ctx, c, info, opts.Project != ""); err != nil {

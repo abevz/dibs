@@ -106,8 +106,9 @@ func (app *App) run(args []string) int {
 	if app.printLocalHelp(filtered) {
 		return 0
 	}
+	route := matchCommand(filtered)
 	var lease leaseFile
-	if err := validateCommandInputs(filtered, &lease); err != nil {
+	if err := validateCommandInputs(route, &lease); err != nil {
 		if filtered[0] == "projects" {
 			return app.fail(argumentError(err.Error() + "\nDid you mean: " + helpPath(filtered) + "?"))
 		}
@@ -125,8 +126,8 @@ func (app *App) run(args []string) int {
 	}
 	var err error
 	var h core.Health
-	checkRevision := shouldCheckDaemonRevision(filtered)
-	if commandNeedsDaemon(filtered) {
+	checkRevision := route.checkRevision(filtered)
+	if route.policy == ensureDaemon {
 		h, err = firstuse.EnsureDaemon(ctx, cfg, firstuse.FindDaemon())
 		if err != nil {
 			return app.fail(err)
@@ -139,92 +140,32 @@ func (app *App) run(args []string) int {
 		fmt.Fprintf(app.stderr, "dibs revision %s != daemon revision %s; restart dibsd\n", shortRev(build.Revision), shortRev(h.Revision))
 	}
 
-	var exitCode int
-	switch filtered[0] {
-	case "update":
-		exitCode, err = app.runUpdate(ctx, cfg, filtered[1:])
-	case "health":
-		err = app.runHealth(ctx, c)
-	case "doctor":
-		err = app.runDoctor(ctx, c, cfg, filtered[1:])
-	case "protocol":
-		err = app.runProtocol(filtered[1:])
-	case "init":
-		err = app.runInitSetup(ctx, c, cfg, filtered[1:])
-	case "daemon":
-		if filtered[1] == "start" {
-			_, err = firstuse.EnsureDaemon(ctx, cfg, firstuse.FindDaemon())
-		} else {
-			err = firstuse.StopDaemon(ctx, cfg)
-		}
-	case "project":
-		err = app.runProject(ctx, c, filtered[1:])
-	case "repo":
-		err = app.runRepo(ctx, c, filtered[1:])
-	case "worktree":
-		err = app.runWorktree(ctx, c, filtered[1:])
-	case "artifact-root":
-		err = app.runArtifactRoot(ctx, c, filtered[1:])
-	case "artifact":
-		err = app.runArtifact(ctx, c, filtered[1:])
-	case "export":
-		err = app.runExport(ctx, c, filtered[1:])
-	case "stats":
-		err = app.runStats(ctx, c, filtered[1:])
-	case "watch":
-		err = app.runWatch(ctx, c, filtered[1:])
-	case "hooks":
-		err = app.runHooks(ctx, c, filtered[1:])
-	case "control":
-		exitCode, err = app.runControl(ctx, c, filtered[1:])
-	case "discussion":
-		err = app.runDiscussion(ctx, c, filtered[1:])
-	case "pr":
-		err = app.runPRComments(ctx, github.CLI{}, filtered[2])
-	case "issue":
-		err = app.runIssue(ctx, c, filtered[1:])
-	case "dependency":
-		err = app.runDependency(ctx, c, filtered[1:])
-	case "ls":
-		err = app.runLs(ctx, c, filtered[1:])
-	case "show":
-		err = app.runShow(ctx, c, filtered[1:])
-	case "version":
-		app.printVersion()
-	default:
-		printUsage(app.stderr)
-		return 1
-	}
-	if err != nil {
+	if err := app.dispatch(ctx, c, route); err != nil {
 		return app.fail(err)
 	}
-	return exitCode
+	return 0
 }
 
-func commandNeedsDaemon(args []string) bool {
-	switch args[0] {
-	case "pr", "version", "protocol", "health", "doctor", "daemon", "init", "watch", "update", "control":
-		return false
-	case "hooks":
-		return len(args) > 1 && args[1] == "session-start"
-	default:
-		return true
-	}
+func (app *App) runDaemonStart(ctx context.Context, _ *client.Client, _ []string) error {
+	_, err := firstuse.EnsureDaemon(ctx, app.cfg, firstuse.FindDaemon())
+	return err
 }
 
-func shouldCheckDaemonRevision(args []string) bool {
-	if len(args) > 1 && args[0] == "hooks" && args[1] != "session-start" {
-		return false
-	}
-	if len(args) == 0 || args[0] == "pr" || args[0] == "init" || args[0] == "protocol" || args[0] == "version" || args[0] == "watch" || args[0] == "update" || args[0] == "control" {
-		return false
-	}
-	for _, arg := range args {
-		if arg == "--help" || arg == "-h" {
-			return false
-		}
-	}
-	return true
+func (app *App) runDaemonStop(ctx context.Context, _ *client.Client, _ []string) error {
+	return firstuse.StopDaemon(ctx, app.cfg)
+}
+
+func (app *App) prComments(ctx context.Context, _ *client.Client, args []string) error {
+	return app.runPRComments(ctx, github.CLI{}, args[0])
+}
+
+func (app *App) runVersion(_ context.Context, _ *client.Client, _ []string) error {
+	app.printVersion()
+	return nil
+}
+
+func (app *App) runProtocolCommand(_ context.Context, _ *client.Client, args []string) error {
+	return app.runProtocol(args)
 }
 
 func shortRev(rev string) string {
@@ -394,7 +335,7 @@ func findParentProcess(matches func(string) bool) string {
 
 // ─── Health ──────────────────────────────────────────────────────────────────
 
-func (app *App) runHealth(ctx context.Context, c *client.Client) error {
+func (app *App) runHealth(ctx context.Context, c *client.Client, _ []string) error {
 	health, err := c.Health(ctx)
 	if err != nil {
 		return err
@@ -411,27 +352,6 @@ func (app *App) runHealth(ctx context.Context, c *client.Client) error {
 	fmt.Fprintf(app.stdout, "SocketPath: %s\n", health.SocketPath)
 	fmt.Fprintf(app.stdout, "Time:       %s\n", health.Time.UTC().Format(time.RFC3339))
 	return nil
-}
-
-// runLs is a top-level shortcut for `dibs issue list`.
-func (app *App) runLs(ctx context.Context, c *client.Client, args []string) error {
-	return app.runIssueList(ctx, c, args)
-}
-
-// runShow is a top-level shortcut for `dibs issue get`.
-func (app *App) runShow(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("Usage: dibs show <issue-id-or-short-id> [--full]")
-	}
-	return app.runIssueGet(ctx, c, args)
-}
-
-// runDependency is a top-level shortcut for `dibs issue dependency`. It keeps
-// a misplaced `dibs dependency ...` invocation inside the issue dependency
-// namespace, so usage errors name the canonical `dibs issue dependency` path
-// instead of falling through to the generic global usage block.
-func (app *App) runDependency(ctx context.Context, c *client.Client, args []string) error {
-	return app.runIssueDependency(ctx, c, args)
 }
 
 // printVersion works without a daemon so bug reports can identify the binary.

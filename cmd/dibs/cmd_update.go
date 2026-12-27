@@ -7,17 +7,21 @@ import (
 	"time"
 
 	"github.com/abevz/dibs/internal/build"
-	"github.com/abevz/dibs/internal/config"
+	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/update"
 	"github.com/charmbracelet/x/term"
 )
 
-func (app *App) runUpdate(ctx context.Context, cfg config.Config, args []string) (int, error) {
+func (app *App) runUpdate(ctx context.Context, _ *client.Client, args []string) error {
 	source := update.DefaultSource()
 	command := update.Command{Version: build.Version, Source: source, Cache: update.DefaultCache(), Installer: update.Installer{Bindir: update.DefaultBindir(), Source: source}, Out: app.stdout, Err: app.stderr, In: app.stdin, JSON: app.jsonOutput, Interactive: !app.jsonOutput && term.IsTerminal(app.stdin.Fd()) && isTerminal(app.stderr), Restart: func(ctx context.Context, version string) error {
-		return update.RestartDaemon(ctx, cfg.SocketPath, version)
+		return update.RestartDaemon(ctx, app.cfg.SocketPath, version)
 	}}
-	return command.Run(ctx, args)
+	code, err := command.Run(ctx, args)
+	if err == nil && code != 0 {
+		return exitStatus(code)
+	}
+	return err
 }
 
 func (app *App) updateNotice(footer bool) string {

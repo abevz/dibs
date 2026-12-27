@@ -6,12 +6,11 @@ import (
 	"fmt"
 
 	"github.com/abevz/dibs/internal/client"
-	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/doctor"
 )
 
-func (app *App) runDoctor(ctx context.Context, c *client.Client, cfg config.Config, args []string) error {
-	results := doctor.RunAll(ctx, c, cfg)
+func (app *App) runDoctor(ctx context.Context, c *client.Client, args []string) error {
+	results := doctor.RunAll(ctx, c, app.cfg)
 
 	if app.jsonOutput {
 		enc := json.NewEncoder(app.stdout)

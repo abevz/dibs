@@ -220,10 +220,10 @@ func TestInstallPreservesWrappedSessionStartCommand(t *testing.T) {
 }
 
 func TestSessionStartNeedsDaemon(t *testing.T) {
-	if !commandNeedsDaemon([]string{"hooks", "session-start"}) {
+	if catalog["hooks session-start"].policy != ensureDaemon {
 		t.Fatal("session-start must start the daemon")
 	}
-	if commandNeedsDaemon([]string{"hooks", "install"}) || commandNeedsDaemon([]string{"hooks", "complete"}) {
+	if catalog["hooks install"].policy == ensureDaemon || catalog["hooks complete"].policy == ensureDaemon {
 		t.Fatal("local hook commands must not start the daemon")
 	}
 }

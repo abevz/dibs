@@ -66,7 +66,8 @@ func (app *App) printRecoveryContext(note *core.Note, items []core.Evidence) {
 		fmt.Fprintf(app.stderr, "Evidence: %s %s %s (sha256 %s, diff %s, commit %s, status %s, pruned %s)\n", e.ID, e.Kind, e.Path, e.SHA256, e.DiffHash, e.CommitSHA, e.Status, e.PrunedAt)
 	}
 }
-func (app *App) runEvidenceMaintenance(ctx context.Context, c *client.Client, command string, args []string) error {
+func (app *App) runEvidenceMaintenance(ctx context.Context, c *client.Client, argv []string) error {
+	command, args := argv[0], argv[1:]
 	f := evidenceFlags(args)
 	apply := f["--apply"] == "true"
 	if command == "prune" {

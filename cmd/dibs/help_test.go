@@ -50,12 +50,15 @@ func TestRootAndGroupHelpWithoutDaemon(t *testing.T) {
 			}
 		}
 	}
-	for key := range commandRoutes {
+	for key, spec := range catalog {
+		if spec.run == nil {
+			continue
+		}
 		args := append(strings.Fields(key), "--help")
 		cmd := exec.Command(bin, args...)
 		cmd.Env = append(os.Environ(), "DIBS_SOCKET="+filepath.Join(t.TempDir(), "absent.sock"))
 		output, err := cmd.CombinedOutput()
-		if err != nil || !strings.Contains(string(output), commandDescriptions[key]) ||
+		if err != nil || !strings.Contains(string(output), catalog[key].description) ||
 			!strings.Contains(string(output), "Usage: dibs ") {
 			t.Errorf("dibs %v: err=%v, unexpected local help %q", args, err, output)
 		}
@@ -90,8 +93,11 @@ func TestRootAndGroupHelpWithoutDaemon(t *testing.T) {
 
 func TestCommandCatalogCoversRootGroupAndLeafHelp(t *testing.T) {
 	root := rootHelp()
-	for key := range commandRoutes {
-		description := commandDescriptions[key]
+	for key, spec := range catalog {
+		if spec.run == nil {
+			continue
+		}
+		description := catalog[key].description
 		if description == "" || !strings.Contains(root, description) {
 			t.Errorf("root help lacks description for %q: %q", key, description)
 		}
@@ -103,7 +109,7 @@ func TestCommandCatalogCoversRootGroupAndLeafHelp(t *testing.T) {
 		for end := 1; end < len(parts); end++ {
 			groupPath := strings.Join(parts[:end], " ")
 			childPath := strings.Join(parts[:end+1], " ")
-			childDescription := commandDescriptions[childPath]
+			childDescription := catalog[childPath].description
 			group, ok := groupHelp(parts[:end])
 			if !ok || childDescription == "" || !strings.Contains(group, childDescription) {
 				t.Errorf("group %q lacks description for %q: %q", groupPath, childPath, group)
@@ -111,13 +117,13 @@ func TestCommandCatalogCoversRootGroupAndLeafHelp(t *testing.T) {
 		}
 	}
 	for _, alias := range []string{"dependency", "ls", "show"} {
-		if commandDescriptions[alias] == "" || !strings.Contains(root, commandDescriptions[alias]) {
+		if catalog[alias].description == "" || !strings.Contains(root, catalog[alias].description) {
 			t.Errorf("root help lacks alias %q", alias)
 		}
 	}
 	alias, ok := groupHelp([]string{"dependency"})
-	if !ok || !strings.Contains(alias, commandDescriptions["issue dependency add"]) ||
-		!strings.Contains(alias, commandDescriptions["issue dependency remove"]) {
+	if !ok || !strings.Contains(alias, catalog["issue dependency add"].description) ||
+		!strings.Contains(alias, catalog["issue dependency remove"].description) {
 		t.Errorf("dependency alias help is incomplete: %q", alias)
 	}
 }
@@ -130,7 +136,7 @@ func TestOperatorHelpNamesTokenSource(t *testing.T) {
 		if !ok || !strings.Contains(help, "Authorization: set DIBS_OPERATOR_TOKEN in the environment.") {
 			t.Errorf("%s leaf help omits operator token source: %q", key, help)
 		}
-		if !strings.Contains(root, commandDescriptions[key]) || !strings.Contains(commandDescriptions[key], "DIBS_OPERATOR_TOKEN") {
+		if !strings.Contains(root, catalog[key].description) || !strings.Contains(catalog[key].description, "DIBS_OPERATOR_TOKEN") {
 			t.Errorf("%s root help omits operator token source", key)
 		}
 	}
@@ -141,35 +147,73 @@ func TestOperatorHelpNamesTokenSource(t *testing.T) {
 }
 
 func TestEveryCLILeafHasLocalHelp(t *testing.T) {
-	for key, route := range commandRoutes {
+	for key, route := range catalog {
+		if route.group || route.alias != "" {
+			continue
+		}
 		args := strings.Fields(key)
 		help, ok := leafHelp(args)
-		if !ok || !strings.Contains(help, "Usage: dibs "+key) {
+		if !ok || !strings.HasPrefix(help, "Usage: dibs "+key) || !strings.Contains(help, "\n\n"+route.description+"\n") {
 			t.Errorf("%s has no leaf help: %q", key, help)
 		}
-		for _, flag := range strings.Fields(route.flags) {
-			bare := strings.TrimSuffix(flag, "?")
-			info, defined := helpForFlag(key, bare)
-			if !defined || info.description == "" || (info.value == "" && !strings.HasSuffix(flag, "?")) ||
-				(info.value != "" && strings.HasSuffix(flag, "?")) {
-				t.Errorf("%s has incomplete help metadata for %s: %+v", key, flag, info)
+		seen := make(map[string]bool)
+		for _, flag := range route.flags {
+			if seen[flag.name] || !strings.HasPrefix(flag.name, "--") || flag.description == "" {
+				t.Errorf("%s has invalid flag metadata: %+v", key, flag)
 			}
-			if flag == "--lease-token" {
+			seen[flag.name] = true
+			if flag.name == "--lease-token" {
+				if strings.Contains(help, "--lease-token") {
+					t.Errorf("%s suggests a token in argv", key)
+				}
 				continue
 			}
-			if !strings.Contains(help, strings.TrimSuffix(flag, "?")) {
-				t.Errorf("%s help omits %s", key, flag)
+			label := flag.name
+			if flag.value != "" {
+				label += " <" + flag.value + ">"
+			}
+			if !strings.Contains(help, label) {
+				t.Errorf("%s help omits %s", key, label)
+			}
+			if flag.required && flag.name != "--lease-generation" && !strings.Contains(help, "Required. "+flag.description) {
+				t.Errorf("%s does not mark %s required", key, flag.name)
 			}
 		}
 		if strings.Contains(help, "<value>") || strings.Contains(help, "Required: none") {
 			t.Errorf("%s has generic help: %q", key, help)
 		}
-		for _, flag := range strings.Fields(requiredCommandFlags[key]) {
-			if flag == "--lease-token" {
-				continue
+	}
+}
+
+func TestCatalogDispatch(t *testing.T) {
+	for key, spec := range catalog {
+		args := strings.Fields(key)
+		m := matchCommand(args)
+		target := key
+		if spec.alias != "" {
+			target = spec.alias
+		}
+		if spec.description == "" || m.key != target || len(m.rest) != 0 {
+			t.Errorf("%q resolved to %q with remaining args %v", key, m.key, m.rest)
+		}
+		if spec.alias != "" && (spec.run != nil || spec.group) {
+			t.Errorf("alias %q shadows its target", key)
+		}
+		if m.group {
+			if m.run != nil || len(immediateSubcommands(key)) == 0 {
+				t.Errorf("invalid group %q", key)
 			}
-			if !strings.Contains(help, "Required:") || !strings.Contains(help, flag) {
-				t.Errorf("%s does not mark %s required", key, flag)
+			continue
+		}
+		if m.run == nil || m.policy < noProbe || m.policy > ensureDaemon {
+			t.Errorf("missing dispatch or daemon policy for %q", key)
+		}
+		for _, h := range []string{"-help", "--help", "-h"} {
+			var out, stderr strings.Builder
+			app := testApp()
+			app.stdout, app.stderr = &out, &stderr
+			if code := app.run(append(args, h)); code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), m.description) {
+				t.Errorf("%s %s: exit=%d, stdout=%q stderr=%q", key, h, code, out.String(), stderr.String())
 			}
 		}
 	}
@@ -249,6 +293,14 @@ func TestPaginationBoundsFailBeforeDaemon(t *testing.T) {
 	} {
 		if err := validateCommandArgs(args); err == nil {
 			t.Errorf("accepted out-of-range page: %q", args)
+		}
+	}
+}
+
+func TestCatalogRequiresSeparatePathComponents(t *testing.T) {
+	for _, args := range [][]string{{"daemon stop"}, {"issue", "tag add", "demo-1", "--tag", "test/tag"}} {
+		if err := validateCommandArgs(args); err == nil {
+			t.Errorf("unexpected dispatch for %q", args)
 		}
 	}
 }

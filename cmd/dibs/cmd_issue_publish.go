@@ -14,20 +14,6 @@ import (
 const issuePublishDescription = "Publish close metadata and an optional public summary to GitHub. Internal notes stay local. Requires gh >= 2.48.0."
 const issuePublishUsage = "Usage: dibs issue publish <issue-id> [--public-summary <text>]\n" + issuePublishDescription
 
-// Register the shared publication option for both entry points before CLI
-// validation and help generation.
-func init() {
-	for _, command := range []string{"issue close", "issue publish"} {
-		route := commandRoutes[command]
-		route.flags += " --public-summary"
-		commandRoutes[command] = route
-	}
-	flagHelpText["--public-summary"] = flagHelp{"text", "Text for the public GitHub comment. A summary recorded at close cannot be replaced."}
-	flagHelpText["--publish"] = flagHelp{"", "Publish close metadata and any public summary to GitHub after local close (gh >= 2.48.0)."}
-	commandFlagHelpText["issue close"]["--note"] = flagHelp{"text", "Internal closing note. Never published to GitHub."}
-	commandDescriptions["issue publish"] = issuePublishDescription
-}
-
 type publishError = ghsync.PublishError
 type publishResult = ghsync.PublishResult
 

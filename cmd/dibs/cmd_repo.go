@@ -13,23 +13,6 @@ import (
 
 // ─── Repo ───────────────────────────────────────────────────────────────────
 
-func (app *App) runRepo(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("%s", "Usage: dibs repo <add|list|relocate>")
-	}
-
-	switch args[0] {
-	case "add":
-		return app.runRepoAdd(ctx, c, args[1:])
-	case "list":
-		return app.runRepoList(ctx, c, args[1:])
-	case "relocate":
-		return app.runRepoRelocate(ctx, c, args[1:])
-	default:
-		return fmt.Errorf("unknown repo subcommand: %s\n", args[0])
-	}
-}
-
 func (app *App) runRepoRelocate(ctx context.Context, c *client.Client, args []string) error {
 	var repoID, newPath, operationID string
 	for i := 0; i < len(args); i += 2 {

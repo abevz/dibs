@@ -21,40 +21,38 @@ import (
 
 const controlLookupTimeout = 500 * time.Millisecond
 
-func (app *App) runControl(ctx context.Context, c *client.Client, args []string) (int, error) {
-	switch args[0] {
-	case "pause", "stop", "resume":
-		return 0, app.runControlChange(ctx, c, args)
-	case "hook":
-		return app.runControlHook(ctx, c, len(args) == 2 && args[1] == "--serial"), nil
-	case "status", "enroll":
-		cwd, err := os.Getwd()
-		if err != nil {
-			return 0, err
-		}
-		req, err := controlRequest(ctx, cwd)
-		if err != nil {
-			return 0, err
-		}
-		if args[0] == "status" {
-			out, err := c.ControlStatus(ctx, req)
-			if err != nil {
-				return 0, err
-			}
-			return 0, json.NewEncoder(app.stdout).Encode(out)
-		}
-		gate, err := app.localControlGate(c)
-		if err != nil {
-			return 0, err
-		}
-		out, err := enrollControl(ctx, c, gate, req)
-		if err != nil {
-			return 0, err
-		}
-		return 0, json.NewEncoder(app.stdout).Encode(out)
-	default:
-		return 0, fmt.Errorf("unknown control command")
+func (app *App) controlHook(ctx context.Context, c *client.Client, args []string) error {
+	if code := app.runControlHook(ctx, c, len(args) == 1 && args[0] == "--serial"); code != 0 {
+		return exitStatus(code)
 	}
+	return nil
+}
+
+func (app *App) runControlStatus(ctx context.Context, c *client.Client, args []string) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	req, err := controlRequest(ctx, cwd)
+	if err != nil {
+		return err
+	}
+	if args[0] == "status" {
+		out, err := c.ControlStatus(ctx, req)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(app.stdout).Encode(out)
+	}
+	gate, err := app.localControlGate(c)
+	if err != nil {
+		return err
+	}
+	out, err := enrollControl(ctx, c, gate, req)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(app.stdout).Encode(out)
 }
 
 func (app *App) runControlChange(ctx context.Context, c *client.Client, args []string) error {

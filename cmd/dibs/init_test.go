@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/integration"
 )
 
@@ -258,7 +257,7 @@ func TestInitSetupDryRunReportsMigration(t *testing.T) {
 		app := testApp()
 		app.jsonOutput = jsonMode
 		app.stdout = &buf
-		if err := app.runInitSetup(context.Background(), nil, config.Config{}, []string{"--path", p, "--dry-run", "--project", "afc", "--repo", "af-coordinator"}); err != nil {
+		if err := app.runInitSetup(context.Background(), nil, []string{"--path", p, "--dry-run", "--project", "afc", "--repo", "af-coordinator"}); err != nil {
 			t.Fatal(err)
 		}
 		out := buf.Bytes()

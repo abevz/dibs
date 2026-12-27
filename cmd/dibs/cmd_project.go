@@ -11,21 +11,6 @@ import (
 
 // ─── Project ────────────────────────────────────────────────────────────────
 
-func (app *App) runProject(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("%s", "Usage: dibs project <add|list>")
-	}
-
-	switch args[0] {
-	case "add":
-		return app.runProjectAdd(ctx, c, args[1:])
-	case "list":
-		return app.runProjectList(ctx, c)
-	default:
-		return fmt.Errorf("unknown project subcommand: %s\n", args[0])
-	}
-}
-
 func (app *App) runProjectAdd(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 {
 		return fmt.Errorf("%s", "Usage: dibs project add --key <key> --name <name> [--description <desc>]")
@@ -64,7 +49,7 @@ func (app *App) runProjectAdd(ctx context.Context, c *client.Client, args []stri
 	return nil
 }
 
-func (app *App) runProjectList(ctx context.Context, c *client.Client) error {
+func (app *App) runProjectList(ctx context.Context, c *client.Client, _ []string) error {
 	projects, err := c.ListProjects(ctx)
 	if err != nil {
 		return err

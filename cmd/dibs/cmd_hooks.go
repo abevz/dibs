@@ -16,53 +16,34 @@ import (
 	"github.com/abevz/dibs/internal/untrusted"
 )
 
-const hooksUsage = "Usage: dibs hooks <install|session-start|complete|handoff|activity|activity-hook|renew>\nRun an agent with: dibs issue run <issue-id> --require-complete -- <agent command>"
-
-func init() {
-	commandDescriptions["hooks renew"] = "Renew due leases in this session on activity."
-	commandDescriptions["hooks handoff"] = "Request handoff on successful child exit."
+func (app *App) hookActivity(ctx context.Context, c *client.Client, args []string) error {
+	if err := app.runHooksActivity(ctx, c, args); err != nil {
+		return err
+	}
+	if args[0] != "clear" {
+		app.renewHookActivity(ctx, c, args[1:])
+	}
+	return nil
 }
 
-func (app *App) runHooks(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) == 0 {
-		return usageErr(hooksUsage, "")
+func (app *App) hookRenew(ctx context.Context, c *client.Client, args []string) error {
+	var issue string
+	if len(args) > 0 {
+		if len(args) != 2 || args[0] != "--issue" || strings.TrimSpace(args[1]) == "" {
+			return argumentError("expected hooks renew [--issue <id>]")
+		}
+		issue = args[1]
 	}
-	switch args[0] {
-	case "install":
-		return app.installHook(args[1:])
-	case "session-start":
-		return app.hookSessionStart(ctx, c, args[1:])
-	case "complete":
-		return app.hookComplete(ctx, c, args[1:])
-	case "handoff":
-		return app.hookHandoff(ctx, c, args[1:])
-	case "activity":
-		if err := app.runHooksActivity(ctx, c, args[1:]); err != nil {
-			return err
-		}
-		if args[1] != "clear" {
-			app.renewHookActivity(ctx, c, args[2:])
-		}
-		return nil
-	case "renew":
-		var issue string
-		if len(args) > 1 {
-			if len(args) != 3 || args[1] != "--issue" || strings.TrimSpace(args[2]) == "" {
-				return argumentError("expected hooks renew [--issue <id>]")
-			}
-			issue = args[2]
-		}
-		app.renewActivity(ctx, c, issue, 0)
-		return nil
-	case "activity-hook":
-		if err := app.runActivityHook(ctx, c, app.stdin); err != nil {
-			return err
-		}
-		app.renewHookActivity(ctx, c, nil)
-		return nil
-	default:
-		return usageErr(hooksUsage, "unknown hooks subcommand")
+	app.renewActivity(ctx, c, issue, 0)
+	return nil
+}
+
+func (app *App) hookActivityInput(ctx context.Context, c *client.Client, _ []string) error {
+	if err := app.runActivityHook(ctx, c, app.stdin); err != nil {
+		return err
 	}
+	app.renewHookActivity(ctx, c, nil)
+	return nil
 }
 
 func (app *App) hookComplete(ctx context.Context, c *client.Client, args []string) error {
@@ -213,7 +194,7 @@ func oneLineIssueTitle(title string) string {
 	}, title))
 }
 
-func (app *App) installHook(args []string) error {
+func (app *App) installHook(_ context.Context, _ *client.Client, args []string) error {
 	agent, path := "", ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
