@@ -190,27 +190,23 @@ func RunDaemon(ctx context.Context, logger *slog.Logger, cfg config.Config, st s
 			}
 			interval = d
 		}
-		sweepCtx, cancel := context.WithCancel(ctx)
-		done := make(chan struct{})
-		defer func() {
-			cancel()
-			<-done
-		}()
-		go func() {
-			defer close(done)
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-sweepCtx.Done():
-					return
-				case <-ticker.C:
-					if _, err := sweeper.RetireExpiredLeases(sweepCtx, time.Now().UTC()); err != nil && sweepCtx.Err() == nil {
-						logger.Warn("lease expiry sweep failed", "error", err)
-					}
-				}
+		defer startSweep(ctx, logger, interval, "lease expiry sweep failed", sweeper.RetireExpiredLeases)()
+	}
+
+	if reaper, ok := st.(interface {
+		ReapOperations(context.Context, time.Time, int) (int, error)
+	}); ok {
+		interval := time.Hour
+		if raw := os.Getenv("DIBS_OPERATIONS_REAP_INTERVAL"); raw != "" {
+			d, err := time.ParseDuration(raw)
+			if err != nil || d <= 0 {
+				return fmt.Errorf("DIBS_OPERATIONS_REAP_INTERVAL must be a positive duration")
 			}
-		}()
+			interval = d
+		}
+		defer startSweep(ctx, logger, interval, "operation expiry sweep failed", func(ctx context.Context, now time.Time) (int, error) {
+			return reaper.ReapOperations(ctx, now, 200)
+		})()
 	}
 
 	errCh := make(chan error, 1)
@@ -239,6 +235,32 @@ func RunDaemon(ctx context.Context, logger *slog.Logger, cfg config.Config, st s
 		}
 
 		return nil
+	}
+}
+
+// startSweep runs at most one sweep at a time. Stop joins the worker before
+// the daemon returns, including when serving fails before context cancellation.
+func startSweep(ctx context.Context, logger *slog.Logger, interval time.Duration, failure string, sweep func(context.Context, time.Time) (int, error)) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if _, err := sweep(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+					logger.Warn(failure, "error", err)
+				}
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
 	}
 }
 

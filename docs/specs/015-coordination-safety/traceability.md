@@ -14,6 +14,7 @@ evidence and remaining trust boundaries are recorded in `review.md`.
 | R-07 dependency/ready consistency | `afc-107`, `afc-110` | Dependencies / ready queue | **verified** — PRs #54/#64; serialized edge/cycle traversal and computed ready view over independent handles |
 | R-08 lease time semantics | `afc-104`, `afc-114` | Lease/TTL; restart failure cases | **verified** — PRs #53/#75; daemon-time CAS, persisted expiry, stale generation fenced after restart |
 | R-09 idempotent mutations | `afc-111`–`afc-113`, `afc-140` | Idempotency; Race 6 | **verified** — PRs #65/#72/#73/#74; ledger, create/claim/lifecycle replay, MCP ID forwarding, conflict and response-loss regressions |
+| R-09 outcome expiry | `afc-227` | Design §9, M-012 | Focused tests pass for migration, live claims, bounded scrubbing and delayed create replay. See the follow-up in `review.md`. |
 | R-10 crash/recovery | `afc-114` | Crash/Recovery Analysis; SQLite correctness | **verified** — PR #75; process kill, WAL backup/restore, migration/integrity failure, restore-runbook proof |
 | R-11 protocol and agent decisions | `afc-109`, `afc-116` | Protocol/API; Agent UX | **verified** — PRs #58/#77; child termination, historical replay/new-ID proof, short-TTL deadline, token-safe CLI, protocol/schema tests |
 | R-12 audit/observability | `afc-115` | Auditability; Observability | **verified** — PR #76; durable rejected-attempt counts, renewal summaries, second-connection proof, health/stats/log fields, token exclusion |
