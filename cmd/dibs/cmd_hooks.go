@@ -16,56 +16,37 @@ import (
 	"github.com/abevz/dibs/internal/untrusted"
 )
 
-const hooksUsage = "Usage: dibs hooks <install|session-start|complete|handoff|activity|activity-hook|renew>\nRun an agent with: dibs issue run <issue-id> --require-complete -- <agent command>"
-
-func init() {
-	commandDescriptions["hooks renew"] = "Renew due leases in this session on activity."
-	commandDescriptions["hooks handoff"] = "Request handoff on successful child exit."
+func (app *App) hookActivity(ctx context.Context, c *client.Client, args []string) error {
+	if err := app.runHooksActivity(ctx, c, args); err != nil {
+		return err
+	}
+	if args[0] != "clear" {
+		app.renewHookActivity(ctx, c, args[1:])
+	}
+	return nil
 }
 
-func runHooks(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) == 0 {
-		return usageErr(hooksUsage, "")
+func (app *App) hookRenew(ctx context.Context, c *client.Client, args []string) error {
+	var issue string
+	if len(args) > 0 {
+		if len(args) != 2 || args[0] != "--issue" || strings.TrimSpace(args[1]) == "" {
+			return argumentError("expected hooks renew [--issue <id>]")
+		}
+		issue = args[1]
 	}
-	switch args[0] {
-	case "install":
-		return installHook(args[1:])
-	case "session-start":
-		return hookSessionStart(ctx, c, args[1:])
-	case "complete":
-		return hookComplete(ctx, c, args[1:])
-	case "handoff":
-		return hookHandoff(ctx, c, args[1:])
-	case "activity":
-		if err := runHooksActivity(ctx, c, args[1:]); err != nil {
-			return err
-		}
-		if args[1] != "clear" {
-			renewHookActivity(ctx, c, args[2:])
-		}
-		return nil
-	case "renew":
-		var issue string
-		if len(args) > 1 {
-			if len(args) != 3 || args[1] != "--issue" || strings.TrimSpace(args[2]) == "" {
-				return argumentError("expected hooks renew [--issue <id>]")
-			}
-			issue = args[2]
-		}
-		renewActivity(ctx, c, issue, 0)
-		return nil
-	case "activity-hook":
-		if err := runActivityHook(ctx, c, os.Stdin); err != nil {
-			return err
-		}
-		renewHookActivity(ctx, c, nil)
-		return nil
-	default:
-		return usageErr(hooksUsage, "unknown hooks subcommand")
-	}
+	app.renewActivity(ctx, c, issue, 0)
+	return nil
 }
 
-func hookComplete(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) hookActivityInput(ctx context.Context, c *client.Client, _ []string) error {
+	if err := app.runActivityHook(ctx, c, app.stdin); err != nil {
+		return err
+	}
+	app.renewHookActivity(ctx, c, nil)
+	return nil
+}
+
+func (app *App) hookComplete(ctx context.Context, c *client.Client, args []string) error {
 	usage := "Usage: dibs hooks complete [--pr-url <url>] [--commit-sha <sha>] [--branch <name>] [--note <text>]"
 	var marker completionMarker
 	if len(args)%2 != 0 {
@@ -93,14 +74,14 @@ func hookComplete(ctx context.Context, c *client.Client, args []string) error {
 		}
 		content = append(data, '\n')
 	}
-	if err := writeRunMarker(ctx, c, "complete", os.Getenv("DIBS_COMPLETION_FILE"), content); err != nil {
+	if err := app.writeRunMarker(ctx, c, "complete", os.Getenv("DIBS_COMPLETION_FILE"), content); err != nil {
 		return err
 	}
-	fmt.Println("Completion recorded; the issue closes when the agent command exits successfully.")
+	fmt.Fprintln(app.stdout, "Completion recorded; the issue closes when the agent command exits successfully.")
 	return nil
 }
 
-func hookHandoff(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) hookHandoff(ctx context.Context, c *client.Client, args []string) error {
 	const usage = "Usage: dibs hooks handoff --note '<next steps>'"
 	if len(args) != 2 || args[0] != "--note" {
 		return usageErr(usage, "one --note is required")
@@ -112,14 +93,14 @@ func hookHandoff(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := writeRunMarker(ctx, c, "handoff", os.Getenv("DIBS_HANDOFF_FILE"), content); err != nil {
+	if err := app.writeRunMarker(ctx, c, "handoff", os.Getenv("DIBS_HANDOFF_FILE"), content); err != nil {
 		return err
 	}
-	fmt.Println("Handoff requested for successful child exit.")
+	fmt.Fprintln(app.stdout, "Handoff requested for successful child exit.")
 	return nil
 }
 
-func writeRunMarker(ctx context.Context, c *client.Client, action, path string, content []byte) error {
+func (app *App) writeRunMarker(ctx context.Context, c *client.Client, action, path string, content []byte) error {
 	if path == "" || os.Getenv("DIBS_LEASE_TOKEN") == "" || os.Getenv("DIBS_ISSUE_ID") == "" {
 		return fmt.Errorf("hooks %s requires an active dibs issue run child", action)
 	}
@@ -127,7 +108,7 @@ func writeRunMarker(ctx context.Context, c *client.Client, action, path string, 
 	if err != nil || generation <= 0 {
 		return fmt.Errorf("hooks %s requires a positive DIBS_LEASE_GENERATION", action)
 	}
-	if err := checkCompletionSafePoint(ctx, c, os.Getenv("DIBS_ISSUE_ID"), generation); err != nil {
+	if err := app.checkCompletionSafePoint(ctx, c, os.Getenv("DIBS_ISSUE_ID"), generation); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -141,7 +122,7 @@ func writeRunMarker(ctx context.Context, c *client.Client, action, path string, 
 	return f.Close()
 }
 
-func hookSessionStart(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) hookSessionStart(ctx context.Context, c *client.Client, args []string) error {
 	agent, project := "", ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -169,7 +150,7 @@ func hookSessionStart(ctx context.Context, c *client.Client, args []string) erro
 		return err
 	}
 	out := map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": sessionStartContext(issues, bin)}}
-	return json.NewEncoder(os.Stdout).Encode(out)
+	return json.NewEncoder(app.stdout).Encode(out)
 }
 
 func sessionStartContext(issues []core.Issue, bin string) string {
@@ -213,7 +194,7 @@ func oneLineIssueTitle(title string) string {
 	}, title))
 }
 
-func installHook(args []string) error {
+func (app *App) installHook(_ context.Context, _ *client.Client, args []string) error {
 	agent, path := "", ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -246,7 +227,7 @@ func installHook(args []string) error {
 	if err := writeSessionStartHook(path, agent); err != nil {
 		return err
 	}
-	fmt.Printf("Installed %s SessionStart hook in %s\n", agent, path)
+	fmt.Fprintf(app.stdout, "Installed %s SessionStart hook in %s\n", agent, path)
 	return nil
 }
 
@@ -372,7 +353,7 @@ func isStandaloneDibsHookCommand(command, agent string) bool {
 	return filepath.IsAbs(strings.ReplaceAll(inside, "'\\''", "'"))
 }
 
-func renewHookActivity(ctx context.Context, c *client.Client, args []string) {
+func (app *App) renewHookActivity(ctx context.Context, c *client.Client, args []string) {
 	issue, generation := os.Getenv("DIBS_ISSUE_ID"), os.Getenv("DIBS_LEASE_GENERATION")
 	for i := 0; i+1 < len(args); i += 2 {
 		switch args[i] {
@@ -390,5 +371,5 @@ func renewHookActivity(ctx context.Context, c *client.Client, args []string) {
 		}
 		fence = n
 	}
-	renewActivity(ctx, c, issue, fence)
+	app.renewActivity(ctx, c, issue, fence)
 }

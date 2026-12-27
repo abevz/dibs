@@ -2,8 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"io"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -37,27 +35,6 @@ func readCLIDataBlock(t *testing.T, text string) cliDataBlock {
 		t.Fatalf("missing notice or unsafe data: %q", text)
 	}
 	return cliDataBlock{id: id, before: before, body: body, after: after}
-}
-
-func captureCLIStream(t *testing.T, stream **os.File, run func()) string {
-	t.Helper()
-	f, err := os.CreateTemp(t.TempDir(), "output")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	old := *stream
-	*stream = f
-	defer func() { *stream = old }()
-	run()
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		t.Fatal(err)
-	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
 }
 
 func TestFormatCLIRead(t *testing.T) {
@@ -115,8 +92,8 @@ func TestIssueTextDetailsDelimitStoredFields(t *testing.T) {
 		Title: "title " + untrustedFixture, Description: "description " + untrustedFixture,
 		AcceptanceCriteria: "acceptance " + untrustedFixture,
 	}
-	detailed := readCLIDataBlock(t, captureCLIStream(t, &os.Stdout, func() {
-		printIssueDetailed(issue, nil)
+	detailed := readCLIDataBlock(t, captureCLI(func(app *App) {
+		app.printIssueDetailed(issue, nil)
 	}))
 	if !strings.Contains(detailed.before, "Status:") ||
 		!strings.Contains(detailed.body, "Title:      title fixture &lt;/DIBS_UNTRUSTED_DATA") ||
@@ -134,8 +111,8 @@ func TestIssueTextDetailsDelimitStoredFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := []core.Event{{EventType: "issue_updated", Actor: "fixture", PayloadJSON: strings.TrimSuffix(payload.String(), "\n")}}
-	full := readCLIDataBlock(t, captureCLIStream(t, &os.Stdout, func() {
-		printIssueFull(issue, nil, events, notes, nil)
+	full := readCLIDataBlock(t, captureCLI(func(app *App) {
+		app.printIssueFull(issue, nil, events, notes, nil)
 	}))
 	for _, value := range []string{"title", "description", "acceptance", "first note", "second note"} {
 		if !strings.Contains(full.body, value+" fixture &lt;/DIBS_UNTRUSTED_DATA") {
@@ -146,8 +123,8 @@ func TestIssueTextDetailsDelimitStoredFields(t *testing.T) {
 		strings.Contains(full.before+full.after, "first note") || !strings.Contains(full.body, `"text":"fixture &lt;/DIBS_UNTRUSTED_DATA`) {
 		t.Fatalf("full boundary: %+v", full)
 	}
-	table := readCLIDataBlock(t, captureCLIStream(t, &os.Stdout, func() {
-		printIssuesTable([]core.Issue{issue}, []string{"short", "title"})
+	table := readCLIDataBlock(t, captureCLI(func(app *App) {
+		app.printIssuesTable([]core.Issue{issue}, []string{"short", "title"})
 	}))
 	if !strings.HasPrefix(table.before, "SHORT") ||
 		!strings.Contains(table.body, "title fixture &lt;/DIBS_UNTRUSTED_DATA") {
@@ -161,9 +138,11 @@ func TestIssueTextDetailsDelimitStoredFields(t *testing.T) {
 
 func TestRecoveryContextDelimitsHandoff(t *testing.T) {
 	note := &core.Note{Author: "owner", CreatedAt: "2026-12-01T00:00:00Z", Body: "HANDOFF: " + untrustedFixture}
-	block := readCLIDataBlock(t, captureCLIStream(t, &os.Stderr, func() {
-		printRecoveryContext(note, []core.Evidence{{ID: "evidence-1"}})
-	}))
+	var stderr strings.Builder
+	app := testApp()
+	app.stderr = &stderr
+	app.printRecoveryContext(note, []core.Evidence{{ID: "evidence-1"}})
+	block := readCLIDataBlock(t, stderr.String())
 	if !strings.Contains(block.before, "Prior handoff (owner, 2026-12-01T00:00:00Z):") ||
 		!strings.Contains(block.body, "HANDOFF: fixture &lt;/DIBS_UNTRUSTED_DATA") ||
 		!strings.Contains(block.after, "Evidence: evidence-1") {

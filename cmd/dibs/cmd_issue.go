@@ -73,84 +73,11 @@ func resolveExpectedVersion(ctx context.Context, c *client.Client, usage, issueI
 	return nil
 }
 
-func runIssue(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return usageErr(issueUsage, "")
-	}
-	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Println(issueUsage)
-		return nil
-	}
-
-	switch args[0] {
-	case "create":
-		return runIssueCreate(ctx, c, args[1:])
-	case "create-form":
-		return runIssueCreateForm(ctx, c, args[1:])
-	case "import":
-		return runIssueImport(ctx, c, args[1:])
-	case "publish":
-		return runIssuePublish(ctx, c, args[1:])
-	case "get":
-		return runIssueGet(ctx, c, args[1:])
-	case "list":
-		return runIssueList(ctx, c, args[1:])
-	case "waiting":
-		return runIssueWaiting(ctx, c, args[1:])
-	case "ready":
-		return runIssueReady(ctx, c, args[1:])
-	case "adopt":
-		return runIssueAdopt(ctx, c, args[1:])
-	case "claim":
-		return runIssueClaim(ctx, c, args[1:])
-	case "heartbeat":
-		return runIssueHeartbeat(ctx, c, args[1:])
-	case "release":
-		return runIssueRelease(ctx, c, args[1:])
-	case "handoff":
-		return runIssueHandoff(ctx, c, args[1:])
-	case "run":
-		return runIssueRun(ctx, c, args[1:])
-	case "edit":
-		return runIssueUpdate(ctx, c, args[1:])
-	case "update":
-		return runIssueUpdate(ctx, c, args[1:])
-	case "close":
-		return runIssueClose(ctx, c, args[1:])
-	case "operator-close":
-		return runIssueOperatorClose(ctx, c, args[1:])
-	case "operator-reopen":
-		return runIssueOperatorReopen(ctx, c, args[1:])
-	case "operator-release":
-		return runIssueOperatorRelease(ctx, c, args[1:])
-	case "operator-reset-attempts":
-		return runIssueOperatorResetAttempts(ctx, c, args[1:])
-	case "cancel":
-		return runIssueCancel(ctx, c, args[1:])
-	case "link":
-		return runIssueLink(ctx, c, args[1:])
-	case "unlink":
-		return runIssueUnlink(ctx, c, args[1:])
-	case "dependency":
-		return runIssueDependency(ctx, c, args[1:])
-	case "correct":
-		return runIssueCorrect(ctx, c, args[1:])
-	case "note":
-		return runIssueNote(ctx, c, args[1:])
-	case "tag":
-		return runIssueTag(ctx, c, args[1:])
-	case "events":
-		return runIssueEvents(ctx, c, args[1:])
-	default:
-		return usageErr(issueUsage, fmt.Sprintf("unknown issue subcommand: %s", args[0]))
-	}
-}
-
 const issueCreateUsage = "Usage: dibs issue create --project <key> --scope-kind <project|repository|worktree> --title <title> [--type <task|bug|feature|epic|chore>] [--repo <repo>] [--worktree <worktree>] [--external-key <key>] [--description <desc>] [--acceptance <criteria>] [--priority <n>] [--tag <namespace/value>]... [--allow-duplicate] [--operation-id <id> | --retry-last]"
 
-func runIssueCreate(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueCreate(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueCreateUsage)
+		fmt.Fprintln(app.stdout, issueCreateUsage)
 		return nil
 	}
 	if len(args) < 4 {
@@ -229,7 +156,7 @@ func runIssueCreate(ctx context.Context, c *client.Client, args []string) error 
 		}
 	}
 
-	actor, err := resolveActor("")
+	actor, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(issueCreateUsage, err.Error())
 	}
@@ -275,7 +202,7 @@ func runIssueCreate(ctx context.Context, c *client.Client, args []string) error 
 		if err == nil {
 			for _, iss := range existing {
 				if iss.Title == req.Title {
-					fmt.Fprintf(os.Stderr, "Warning: an %s issue with the same title already exists: %s (%s)\n", iss.Status, iss.ShortID, iss.ID)
+					fmt.Fprintf(app.stderr, "Warning: an %s issue with the same title already exists: %s (%s)\n", iss.Status, iss.ShortID, iss.ID)
 					break
 				}
 			}
@@ -288,23 +215,23 @@ func runIssueCreate(ctx context.Context, c *client.Client, args []string) error 
 			if journaled {
 				restoreJournaledOperationID(journalPath, previousOperationID)
 			}
-			fail(err)
+			return err
 		}
 		guidance := fmt.Sprintf("create outcome is unconfirmed; journaled at: %s; retry safely: dibs issue create [same arguments] --retry-last", journalPath)
 		var clientErr *client.ClientError
 		if errors.As(err, &clientErr) {
-			fail(&client.ClientError{Code: clientErr.Code, Message: clientErr.Message + "; " + guidance})
+			return &client.ClientError{Code: clientErr.Code, Message: clientErr.Message + "; " + guidance}
 		}
-		if jsonOutput {
-			fail(fmt.Errorf("%s: %w", guidance, err))
+		if app.jsonOutput {
+			return fmt.Errorf("%s: %w", guidance, err)
 		}
-		fmt.Fprintln(os.Stderr, guidance)
-		fail(err)
+		fmt.Fprintln(app.stderr, guidance)
+		return err
 	}
-	if jsonOutput {
-		return json.NewEncoder(os.Stdout).Encode(issue)
+	if app.jsonOutput {
+		return json.NewEncoder(app.stdout).Encode(issue)
 	}
-	printIssue(issue)
+	app.printIssue(issue)
 	return nil
 }
 
@@ -325,9 +252,9 @@ func createFailureDefinitelyRejected(err error) bool {
 
 const issueGetUsage = "Usage: dibs issue get <issue-id-or-short-id> [--full]"
 
-func runIssueGet(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueGet(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueGetUsage)
+		fmt.Fprintln(app.stdout, issueGetUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -351,7 +278,7 @@ func runIssueGet(ctx context.Context, c *client.Client, args []string) error {
 
 	issue, lease, err := c.GetIssue(ctx, issueID)
 	if err != nil {
-		fail(err)
+		return err
 	}
 
 	var events []core.Event
@@ -361,21 +288,21 @@ func runIssueGet(ctx context.Context, c *client.Client, args []string) error {
 	if fullView {
 		events, err = c.ListEvents(ctx, issueID)
 		if err != nil {
-			fail(err)
+			return err
 		}
 
 		notes, err = c.ListNotes(ctx, issueID)
 		if err != nil {
-			fail(err)
+			return err
 		}
 
 		links, err = c.ListIssueLinks(ctx, issueID)
 		if err != nil {
-			fail(err)
+			return err
 		}
 	}
 
-	if jsonOutput {
+	if app.jsonOutput {
 		resp := map[string]any{
 			"issue": issue,
 		}
@@ -387,16 +314,16 @@ func runIssueGet(ctx context.Context, c *client.Client, args []string) error {
 		if lease != nil {
 			resp["lease"] = lease
 		}
-		json.NewEncoder(os.Stdout).Encode(resp)
+		json.NewEncoder(app.stdout).Encode(resp)
 		return nil
 	}
 
 	if fullView {
-		printIssueFull(issue, lease, events, notes, links)
-		printRecoveryContext(nil, issue.Evidence)
+		app.printIssueFull(issue, lease, events, notes, links)
+		app.printRecoveryContext(nil, issue.Evidence)
 	} else {
-		printIssueDetailed(issue, lease)
-		printRecoveryContext(issue.LastHandoff, issue.Evidence)
+		app.printIssueDetailed(issue, lease)
+		app.printRecoveryContext(issue.LastHandoff, issue.Evidence)
 	}
 	return nil
 }
@@ -421,29 +348,29 @@ Filters:
                                   assignee,claimed,blocked_by,deps,tags)
 `
 
-func runIssueList(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueList(ctx context.Context, c *client.Client, args []string) error {
 	params, columns, help, err := parseIssueListArgs(args)
 	if err != nil {
 		return err
 	}
 	if help {
-		fmt.Fprint(os.Stdout, issueListUsage)
+		fmt.Fprint(app.stdout, issueListUsage)
 		return nil
 	}
 
 	issues, err := c.ListIssuesWithFilters(ctx, params)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(issues)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(issues)
 		return nil
 	}
 	if len(issues) == 0 {
-		fmt.Println("No issues found.")
+		fmt.Fprintln(app.stdout, "No issues found.")
 		return nil
 	}
-	printIssuesTable(issues, columns)
+	app.printIssuesTable(issues, columns)
 	return nil
 }
 
@@ -558,9 +485,9 @@ func compactReady(issues []core.Issue) []readyIssue {
 
 const issueReadyUsage = "Usage: dibs issue ready [--project <key>] [--repo <repo>] [--tag <namespace/value[,..]>]... [--columns <key[,key...]>] [--json [--full]]"
 
-func runIssueReady(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueReady(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueReadyUsage)
+		fmt.Fprintln(app.stdout, issueReadyUsage)
 		return nil
 	}
 	full := false
@@ -596,19 +523,19 @@ func runIssueReady(ctx context.Context, c *client.Client, args []string) error {
 
 	issues, err := c.ListReadyIssues(ctx, project, repo, tags)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
+	if app.jsonOutput {
 		if full {
-			return json.NewEncoder(os.Stdout).Encode(issues)
+			return json.NewEncoder(app.stdout).Encode(issues)
 		}
-		return json.NewEncoder(os.Stdout).Encode(compactReady(issues))
+		return json.NewEncoder(app.stdout).Encode(compactReady(issues))
 	}
 	if len(issues) == 0 {
-		fmt.Println("No ready issues found.")
+		fmt.Fprintln(app.stdout, "No ready issues found.")
 		return nil
 	}
-	printIssuesTable(issues, columns)
+	app.printIssuesTable(issues, columns)
 	return nil
 }
 
@@ -656,9 +583,9 @@ func journalManualClaim(target string, req core.ClaimRequest) (string, string, e
 	return path, strings.TrimSpace(string(previous)), writeJournalFile(path, string(data))
 }
 
-func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueClaimUsage)
+		fmt.Fprintln(app.stdout, issueClaimUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -742,7 +669,7 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 	var original core.ClaimRequest
 	if tokenPath == "" {
 		var err error
-		session, err = beginSession(ctx, c, issueID)
+		session, err = app.beginSession(ctx, c, issueID)
 		if err != nil {
 			return err
 		}
@@ -806,7 +733,7 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 		holder, ttl, sessionID, invocationMode = original.Holder, original.TTLSeconds, original.SessionID, original.InvocationMode
 	} else {
 		var err error
-		holder, err = resolveActor(holder)
+		holder, err = app.resolveActor(holder)
 		if err != nil {
 			return usageErr(issueClaimUsage, err.Error())
 		}
@@ -866,20 +793,20 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 				if journaled {
 					restoreJournaledOperationID(journalPath, previousOperationID)
 				}
-				fail(err)
+				return err
 			}
 
 			// No answer arrived. This is the ambiguous case the operation ID
 			// exists for: the claim may already have committed. Point at the
 			// durable copy rather than letting the caller assume nothing happened.
-			fmt.Fprintf(os.Stderr, "\nclaim outcome is unconfirmed; it may already have committed.\n")
-			fmt.Fprintf(os.Stderr, "journaled at: %s\n", journalPath)
-			fmt.Fprintf(os.Stderr, "retry safely: dibs issue claim %s --retry-last\n", issueID)
-			fail(err)
+			fmt.Fprintf(app.stderr, "\nclaim outcome is unconfirmed; it may already have committed.\n")
+			fmt.Fprintf(app.stderr, "journaled at: %s\n", journalPath)
+			fmt.Fprintf(app.stderr, "retry safely: dibs issue claim %s --retry-last\n", issueID)
+			return err
 		}
 	}
 	if resp.Warning != "" {
-		fmt.Fprintln(os.Stderr, "WARNING:", resp.Warning)
+		fmt.Fprintln(app.stderr, "WARNING:", resp.Warning)
 	}
 	if tokenPath != "" {
 		// The daemon resolves aliases but returns neither ID. Bind to the exact
@@ -898,27 +825,22 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 			return fmt.Errorf("cannot publish --token-file: %w; compensating release succeeded", err)
 		}
 	}
-	if jsonOutput {
+	if app.jsonOutput {
 		// Shadow the secret so the public response omits it entirely.
-		return json.NewEncoder(os.Stdout).Encode(struct {
+		return json.NewEncoder(app.stdout).Encode(struct {
 			core.ClaimResponse
 			LeaseToken string `json:"lease_token,omitempty"`
 		}{ClaimResponse: resp})
 	}
-	printRecoveryContext(resp.LastHandoff, resp.Evidence)
-	fmt.Printf("Attempt ID:  %s\n", resp.AttemptID)
-	fmt.Printf("Generation:  %d\n", resp.LeaseGeneration)
-	fmt.Printf("Expires At:  %s\n", resp.ExpiresAt)
-	fmt.Printf("Version:     %d\n", resp.Version)
+	app.printRecoveryContext(resp.LastHandoff, resp.Evidence)
+	fmt.Fprintf(app.stdout, "Attempt ID:  %s\n", resp.AttemptID)
+	fmt.Fprintf(app.stdout, "Generation:  %d\n", resp.LeaseGeneration)
+	fmt.Fprintf(app.stdout, "Expires At:  %s\n", resp.ExpiresAt)
+	fmt.Fprintf(app.stdout, "Version:     %d\n", resp.Version)
 	return nil
 }
 
-func runIssueAdopt(ctx context.Context, c *client.Client, args []string) error {
-	if hasHelpFlag(args) || len(args) == 0 {
-		help, _ := leafHelp([]string{"issue", "adopt"})
-		fmt.Print(help)
-		return nil
-	}
+func (app *App) runIssueAdopt(ctx context.Context, c *client.Client, args []string) error {
 	var from, reason string
 	for i := 1; i+1 < len(args); i += 2 {
 		switch args[i] {
@@ -928,11 +850,11 @@ func runIssueAdopt(ctx context.Context, c *client.Client, args []string) error {
 			reason = args[i+1]
 		}
 	}
-	actor, err := resolveActor("")
+	actor, err := app.resolveActor("")
 	if err != nil {
 		return err
 	}
-	session, err := beginSession(ctx, c, args[0])
+	session, err := app.beginSession(ctx, c, args[0])
 	if err != nil {
 		return err
 	}
@@ -941,10 +863,10 @@ func runIssueAdopt(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	if jsonOutput {
-		return json.NewEncoder(os.Stdout).Encode(map[string]string{"from_session": from, "to_session": session.Store.SessionKey, "issue_id": session.Issue.ID})
+	if app.jsonOutput {
+		return json.NewEncoder(app.stdout).Encode(map[string]string{"from_session": from, "to_session": session.Store.SessionKey, "issue_id": session.Issue.ID})
 	}
-	fmt.Printf("Adopted %s from %s into %s.\n", session.Issue.ShortID, from, session.Store.SessionKey)
+	fmt.Fprintf(app.stdout, "Adopted %s from %s into %s.\n", session.Issue.ShortID, from, session.Store.SessionKey)
 	return nil
 }
 
@@ -978,9 +900,9 @@ func claimCallerPID() int {
 
 const issueHeartbeatUsage = "Usage: dibs issue heartbeat <issue-id> [--lease-generation <generation>] [--ttl <seconds>] [--operation-id <id>] [--lease-token <token>]\n" + lifecycleHint
 
-func runIssueHeartbeat(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueHeartbeat(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueHeartbeatUsage)
+		fmt.Fprintln(app.stdout, issueHeartbeatUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -1018,7 +940,7 @@ func runIssueHeartbeat(ctx context.Context, c *client.Client, args []string) err
 		}
 	}
 
-	session, err := issueCredentials(ctx, c, issueID, "heartbeat", &leaseToken, &leaseGeneration)
+	session, err := app.issueCredentials(ctx, c, issueID, "heartbeat", &leaseToken, &leaseGeneration)
 	if err != nil {
 		return fmt.Errorf("%s\n%w", issueHeartbeatUsage, err)
 	}
@@ -1051,7 +973,7 @@ func runIssueHeartbeat(ctx context.Context, c *client.Client, args []string) err
 	// An enrolled, ID-less manual heartbeat is necessarily fresh. An explicit
 	// operation ID may be a historical replay, so leave the live cache alone.
 	if operationID == "" && result.HeartbeatCount != nil {
-		gate, err := localControlGate(c)
+		gate, err := app.localControlGate(c)
 		if err != nil {
 			return err
 		}
@@ -1064,22 +986,22 @@ func runIssueHeartbeat(ctx context.Context, c *client.Client, args []string) err
 			return fmt.Errorf("heartbeat committed but could not persist control state: %w", err)
 		}
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(result)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(result)
 		return nil
 	}
-	fmt.Printf("Expires At: %s\n", result.ExpiresAt)
+	fmt.Fprintf(app.stdout, "Expires At: %s\n", result.ExpiresAt)
 	if reason := core.ControlReason(result.Reason); result.Ref != nil && reason != "" && core.ControlSeverity(result.Control) > 0 {
-		fmt.Printf("Control: %s (%s)\n", result.Control, reason)
+		fmt.Fprintf(app.stdout, "Control: %s (%s)\n", result.Control, reason)
 	}
 	return nil
 }
 
 const issueReleaseUsage = "Usage: dibs issue release <issue-id> [--lease-generation <generation>] [--expected-version latest] [--operation-id <id>] [--lease-token <token>]\n" + lifecycleHint
 
-func runIssueRelease(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueRelease(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueReleaseUsage)
+		fmt.Fprintln(app.stdout, issueReleaseUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -1116,7 +1038,7 @@ func runIssueRelease(ctx context.Context, c *client.Client, args []string) error
 		}
 	}
 
-	session, err := issueCredentials(ctx, c, issueID, "release", &leaseToken, &leaseGeneration)
+	session, err := app.issueCredentials(ctx, c, issueID, "release", &leaseToken, &leaseGeneration)
 	if err != nil {
 		return fmt.Errorf("%s\n%w", issueReleaseUsage, err)
 	}
@@ -1132,18 +1054,18 @@ func runIssueRelease(ctx context.Context, c *client.Client, args []string) error
 	if err = session.Finish(c.ReleaseLeaseWithOperation(ctx, issueID, req)); err != nil {
 		return err
 	}
-	if jsonOutput {
-		fmt.Println(`{"status":"ok"}`)
+	if app.jsonOutput {
+		fmt.Fprintln(app.stdout, `{"status":"ok"}`)
 		return nil
 	}
-	fmt.Println("Lease released.")
+	fmt.Fprintln(app.stdout, "Lease released.")
 	return nil
 }
 
-func runIssueWaiting(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueWaiting(ctx context.Context, c *client.Client, args []string) error {
 	const usage = "Usage: dibs issue waiting [--project <key>] [--json]"
 	if hasHelpFlag(args) {
-		fmt.Println(usage)
+		fmt.Fprintln(app.stdout, usage)
 		return nil
 	}
 	project := ""
@@ -1156,8 +1078,8 @@ func runIssueWaiting(ctx context.Context, c *client.Client, args []string) error
 	if err != nil {
 		return err
 	}
-	if jsonOutput {
-		return json.NewEncoder(os.Stdout).Encode(issues)
+	if app.jsonOutput {
+		return json.NewEncoder(app.stdout).Encode(issues)
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "WAITING FOR OWNER (%d)", len(issues))
@@ -1170,7 +1092,7 @@ func runIssueWaiting(ctx context.Context, c *client.Client, args []string) error
 			}
 		}
 	}
-	printCLIRead(out.String())
+	app.printCLIRead(out.String())
 	return nil
 }
 
@@ -1202,9 +1124,9 @@ func handoffGitContext(ctx context.Context) *core.HandoffGitContext {
 
 const issueHandoffUsage = "Usage: dibs issue handoff <issue-id> [--lease-generation <generation>] --note \"HANDOFF: next steps\" [--reason progress|review|need_owner|blocked|failed] [--invocation-mode interactive|scheduled|unknown] [--expected-version latest] [--operation-id <id>] [--lease-token <token>]\n" + lifecycleHint
 
-func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueHandoff(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueHandoffUsage)
+		fmt.Fprintln(app.stdout, issueHandoffUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -1260,7 +1182,7 @@ func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error
 			return usageErr(issueHandoffUsage, fmt.Sprintf("unknown flag: %s", args[i]))
 		}
 	}
-	session, err := issueCredentials(ctx, c, issueID, "handoff", &leaseToken, &leaseGeneration)
+	session, err := app.issueCredentials(ctx, c, issueID, "handoff", &leaseToken, &leaseGeneration)
 	if err != nil {
 		return fmt.Errorf("%s\n%w", issueHandoffUsage, err)
 	}
@@ -1301,20 +1223,20 @@ func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error
 	if err = session.Finish(err); err != nil {
 		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(resp)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(resp)
 		return nil
 	}
-	printRecoveryContext(nil, resp.Evidence)
-	fmt.Printf("Handoff note recorded: %s\nLease released.\n", resp.Note.ID)
+	app.printRecoveryContext(nil, resp.Evidence)
+	fmt.Fprintf(app.stdout, "Handoff note recorded: %s\nLease released.\n", resp.Note.ID)
 	return nil
 }
 
 const issueUpdateUsage = "Usage: dibs issue update <issue-id> [--title ...] [--type <task|bug|feature|epic|chore>] [--external-key ...] [--description ...] [--acceptance ...] [--priority N] [--assignee ...] [--status ...] [--expected-version N|latest] [--force] [--lease-generation <generation>] [--release] [--operation-id <id>] [--lease-token <token>]\n  --operation-id requires a numeric --expected-version for exact replay\n  Agents never pass a lease token in argv; use issue run or DIBS_LEASE_TOKEN_FILE."
 
-func runIssueUpdate(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueUpdate(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueUpdateUsage)
+		fmt.Fprintln(app.stdout, issueUpdateUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -1406,12 +1328,12 @@ func runIssueUpdate(ctx context.Context, c *client.Client, args []string) error 
 	if req.OperationID != "" && req.ExpectedVersion < 0 {
 		return usageErr(issueUpdateUsage, "--operation-id requires an explicit numeric --expected-version")
 	}
-	actor, err := resolveActor("")
+	actor, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(issueUpdateUsage, err.Error())
 	}
 	req.Actor = actor
-	session, err := issueCredentials(ctx, c, issueID, "update", &req.LeaseToken, &req.LeaseGeneration)
+	session, err := app.issueCredentials(ctx, c, issueID, "update", &req.LeaseToken, &req.LeaseGeneration)
 	if err != nil {
 		return err
 	}
@@ -1442,19 +1364,19 @@ func runIssueUpdate(ctx context.Context, c *client.Client, args []string) error 
 	if err != nil {
 		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(issue)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(issue)
 		return nil
 	}
-	printIssue(issue)
+	app.printIssue(issue)
 	return nil
 }
 
 const issueCloseUsage = "Usage: dibs issue close <issue-id> --resolution done|cancelled [--expected-version N|latest] [--lease-generation <generation>] [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note \"what was done\"] [--invocation-mode interactive|scheduled|unknown] [--operation-id <id>] [--publish] [--lease-token <token>]\n" + lifecycleHint
 
-func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueCloseUsage)
+		fmt.Fprintln(app.stdout, issueCloseUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -1544,7 +1466,7 @@ func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 	if req.Resolution == "" {
 		return usageErr(issueCloseUsage, "--resolution is required (done or cancelled)")
 	}
-	session, err := issueCredentials(ctx, c, issueID, "close", &req.LeaseToken, &req.LeaseGeneration)
+	session, err := app.issueCredentials(ctx, c, issueID, "close", &req.LeaseToken, &req.LeaseGeneration)
 	if err != nil {
 		return fmt.Errorf("%s\n%w", issueCloseUsage, err)
 	}
@@ -1553,7 +1475,7 @@ func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 		return usageErr(issueCloseUsage, "--lease-generation is required (from `issue claim`)")
 	}
 
-	actor, err := resolveActor("")
+	actor, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(issueCloseUsage, err.Error())
 	}
@@ -1571,7 +1493,7 @@ func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 			return err
 		}
 	}
-	if err := checkCompletionSafePoint(ctx, c, issueID, req.LeaseGeneration); err != nil {
+	if err := app.checkCompletionSafePoint(ctx, c, issueID, req.LeaseGeneration); err != nil {
 		return err
 	}
 	if req.ExpectedVersion == 0 {
@@ -1597,48 +1519,48 @@ func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 		outcome := publishAfterCloseResult(ctx, c, issueID, req, result)
 		publication = &outcome
 	}
-	if jsonOutput {
+	if app.jsonOutput {
 		var encodeErr error
 		if publication != nil {
-			encodeErr = json.NewEncoder(os.Stdout).Encode(struct {
+			encodeErr = json.NewEncoder(app.stdout).Encode(struct {
 				core.CloseIssueResult
 				Publish *publishResult `json:"publish"`
 			}{result, publication})
 		} else {
-			encodeErr = json.NewEncoder(os.Stdout).Encode(result)
+			encodeErr = json.NewEncoder(app.stdout).Encode(result)
 		}
 		if encodeErr != nil {
 			return encodeErr
 		}
 		if publication != nil && !publication.OK {
-			printPublishResult(*publication, issueID)
+			app.printPublishResult(*publication, issueID)
 		}
 		return nil
 	}
-	fmt.Println("Issue closed.")
+	fmt.Fprintln(app.stdout, "Issue closed.")
 	if result.Branch != "" {
-		fmt.Printf("Branch:      %s\n", result.Branch)
+		fmt.Fprintf(app.stdout, "Branch:      %s\n", result.Branch)
 	}
 	if result.PRURL != "" {
-		fmt.Printf("PR URL:      %s\n", result.PRURL)
+		fmt.Fprintf(app.stdout, "PR URL:      %s\n", result.PRURL)
 	}
 	if result.CommitSHA != "" {
-		fmt.Printf("Commit SHA:  %s\n", result.CommitSHA)
+		fmt.Fprintf(app.stdout, "Commit SHA:  %s\n", result.CommitSHA)
 	}
 	if result.ExternalKey != "" {
-		fmt.Printf("External:    %s\n", result.ExternalKey)
+		fmt.Fprintf(app.stdout, "External:    %s\n", result.ExternalKey)
 	}
 	if publication != nil {
-		printPublishResult(*publication, issueID)
+		app.printPublishResult(*publication, issueID)
 	}
 	return nil
 }
 
 const issueOperatorCloseUsage = "Usage: dibs issue operator-close <issue-id> --resolution done|cancelled [--expected-version N|latest] [--force] --reason \"why operator closure is needed\" [--branch \u003cname\u003e] [--pr-url \u003curl\u003e] [--commit-sha \u003csha\u003e] [--note \"what was done\"]\n" + lifecycleHint
 
-func runIssueOperatorClose(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueOperatorClose(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueOperatorCloseUsage)
+		fmt.Fprintln(app.stdout, issueOperatorCloseUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -1707,7 +1629,7 @@ func runIssueOperatorClose(ctx context.Context, c *client.Client, args []string)
 	if strings.TrimSpace(req.Reason) == "" {
 		return usageErr(issueOperatorCloseUsage, "--reason is required")
 	}
-	actor, err := resolveActor("")
+	actor, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(issueOperatorCloseUsage, err.Error())
 	}
@@ -1721,33 +1643,33 @@ func runIssueOperatorClose(ctx context.Context, c *client.Client, args []string)
 
 	result, err := c.OperatorCloseIssue(ctx, issueID, req)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(result)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(result)
 		return nil
 	}
-	fmt.Println("Issue closed by operator.")
+	fmt.Fprintln(app.stdout, "Issue closed by operator.")
 	if result.Branch != "" {
-		fmt.Printf("Branch:      %s\n", result.Branch)
+		fmt.Fprintf(app.stdout, "Branch:      %s\n", result.Branch)
 	}
 	if result.PRURL != "" {
-		fmt.Printf("PR URL:      %s\n", result.PRURL)
+		fmt.Fprintf(app.stdout, "PR URL:      %s\n", result.PRURL)
 	}
 	if result.CommitSHA != "" {
-		fmt.Printf("Commit SHA:  %s\n", result.CommitSHA)
+		fmt.Fprintf(app.stdout, "Commit SHA:  %s\n", result.CommitSHA)
 	}
 	if result.ExternalKey != "" {
-		fmt.Printf("External:    %s\n", result.ExternalKey)
+		fmt.Fprintf(app.stdout, "External:    %s\n", result.ExternalKey)
 	}
 	return nil
 }
 
 const issueOperatorReopenUsage = "Usage: dibs issue operator-reopen <issue-id> [--expected-version N|latest] [--force] --reason \"why work is reopening\"\n" + lifecycleHint
 
-func runIssueOperatorReopen(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueOperatorReopen(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueOperatorReopenUsage)
+		fmt.Fprintln(app.stdout, issueOperatorReopenUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -1788,7 +1710,7 @@ func runIssueOperatorReopen(ctx context.Context, c *client.Client, args []string
 	if req.ExpectedVersion <= 0 {
 		return usageErr(issueOperatorReopenUsage, "--expected-version is required")
 	}
-	actor, err := resolveActor("")
+	actor, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(issueOperatorReopenUsage, err.Error())
 	}
@@ -1802,22 +1724,22 @@ func runIssueOperatorReopen(ctx context.Context, c *client.Client, args []string
 
 	issue, err := c.OperatorReopenIssue(ctx, issueID, req)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(issue)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(issue)
 		return nil
 	}
-	fmt.Println("Issue reopened by operator.")
+	fmt.Fprintln(app.stdout, "Issue reopened by operator.")
 	return nil
 }
 
 const issueOperatorReleaseUsage = "Usage: dibs issue operator-release <issue-id> [--expected-version N|latest] [--force] --reason \"why the lease is being force-cleared\"\n" +
 	"Recovers a stuck in_progress claim whose lease token was lost before its TTL expired: clears the lease and returns the issue to open, without closing it.\n" + lifecycleHint
 
-func runIssueOperatorRelease(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueOperatorRelease(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueOperatorReleaseUsage)
+		fmt.Fprintln(app.stdout, issueOperatorReleaseUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -1858,7 +1780,7 @@ func runIssueOperatorRelease(ctx context.Context, c *client.Client, args []strin
 	if req.ExpectedVersion <= 0 {
 		return usageErr(issueOperatorReleaseUsage, "--expected-version is required")
 	}
-	actor, err := resolveActor("")
+	actor, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(issueOperatorReleaseUsage, err.Error())
 	}
@@ -1872,21 +1794,21 @@ func runIssueOperatorRelease(ctx context.Context, c *client.Client, args []strin
 
 	issue, err := c.OperatorReleaseIssue(ctx, issueID, req)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(issue)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(issue)
 		return nil
 	}
-	fmt.Println("Issue lease force-released by operator; issue is open again.")
+	fmt.Fprintln(app.stdout, "Issue lease force-released by operator; issue is open again.")
 	return nil
 }
 
 const issueOperatorResetAttemptsUsage = "Usage: dibs issue operator-reset-attempts <issue-id> [--expected-version N|latest] [--force] --reason <text> [--operation-id <id>]"
 
-func runIssueOperatorResetAttempts(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueOperatorResetAttempts(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueOperatorResetAttemptsUsage)
+		fmt.Fprintln(app.stdout, issueOperatorResetAttemptsUsage)
 		return nil
 	}
 	if len(args) == 0 {
@@ -1936,7 +1858,7 @@ func runIssueOperatorResetAttempts(ctx context.Context, c *client.Client, args [
 	if token == "" {
 		return argumentError("DIBS_OPERATOR_TOKEN is required in the operator environment")
 	}
-	actor, err := resolveActor("")
+	actor, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(issueOperatorResetAttemptsUsage, err.Error())
 	}
@@ -1948,18 +1870,18 @@ func runIssueOperatorResetAttempts(ctx context.Context, c *client.Client, args [
 	if err != nil {
 		return err
 	}
-	if jsonOutput {
-		return json.NewEncoder(os.Stdout).Encode(issue)
+	if app.jsonOutput {
+		return json.NewEncoder(app.stdout).Encode(issue)
 	}
-	fmt.Printf("Reset automatic dispatch attempts for %s (status %s).\n", issue.ShortID, issue.Status)
+	fmt.Fprintf(app.stdout, "Reset automatic dispatch attempts for %s (status %s).\n", issue.ShortID, issue.Status)
 	return nil
 }
 
 const issueCancelUsage = "Usage: dibs issue cancel <issue-id> [--note \"why cancelled\"]\n" + lifecycleHint
 
-func runIssueCancel(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueCancel(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueCancelUsage)
+		fmt.Fprintln(app.stdout, issueCancelUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -1994,7 +1916,7 @@ func runIssueCancel(ctx context.Context, c *client.Client, args []string) error 
 		return usageErr(issueCancelUsage, "failed to resolve issue version")
 	}
 
-	act, err := resolveActor("")
+	act, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(issueCancelUsage, err.Error())
 	}
@@ -2008,24 +1930,24 @@ func runIssueCancel(ctx context.Context, c *client.Client, args []string) error 
 
 	result, err := c.OperatorCloseIssue(ctx, issueID, req)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(result)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(result)
 		return nil
 	}
-	fmt.Println("Issue cancelled by operator.")
+	fmt.Fprintln(app.stdout, "Issue cancelled by operator.")
 	if result.ExternalKey != "" {
-		fmt.Printf("External:    %s\n", result.ExternalKey)
+		fmt.Fprintf(app.stdout, "External:    %s\n", result.ExternalKey)
 	}
 	return nil
 }
 
 const issueLinkUsage = "Usage: dibs issue link <issue-id> [--artifact <id-or-path> | --path <relative-path>] [--repo <name>] [--kind spec] [--relation implements]"
 
-func runIssueLink(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueLink(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueLinkUsage)
+		fmt.Fprintln(app.stdout, issueLinkUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -2100,21 +2022,21 @@ func runIssueLink(ctx context.Context, c *client.Client, args []string) error {
 	}
 
 	if err := c.LinkArtifact(ctx, issueID, req); err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		fmt.Println(`{"status":"ok"}`)
+	if app.jsonOutput {
+		fmt.Fprintln(app.stdout, `{"status":"ok"}`)
 		return nil
 	}
-	fmt.Println("Artifact linked.")
+	fmt.Fprintln(app.stdout, "Artifact linked.")
 	return nil
 }
 
 const issueUnlinkUsage = "Usage: dibs issue unlink <issue-id> (--path <relative-path> | --artifact <id-or-path>) [--relation implements]"
 
-func runIssueUnlink(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueUnlink(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueUnlinkUsage)
+		fmt.Fprintln(app.stdout, issueUnlinkUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -2154,43 +2076,24 @@ func runIssueUnlink(ctx context.Context, c *client.Client, args []string) error 
 		return usageErr(issueUnlinkUsage, "--path or --artifact is required")
 	}
 
-	act, err := resolveActor("")
+	act, err := app.resolveActor("")
 	if err != nil {
 		return err
 	}
 	req.Actor = act
 
 	if err := c.UnlinkArtifact(ctx, issueID, req); err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		fmt.Println(`{"status":"ok"}`)
+	if app.jsonOutput {
+		fmt.Fprintln(app.stdout, `{"status":"ok"}`)
 		return nil
 	}
-	fmt.Println("Artifact unlinked.")
+	fmt.Fprintln(app.stdout, "Artifact unlinked.")
 	return nil
 }
 
 const issueDependencyUsage = "Usage: dibs issue dependency <add|remove> <issue-id> --depends-on <other-issue> [--kind blocks|parent|related|discovered-from]"
-
-func runIssueDependency(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return usageErr(issueDependencyUsage, "")
-	}
-	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Println(issueDependencyUsage)
-		return nil
-	}
-
-	switch args[0] {
-	case "add":
-		return runIssueDependencyAdd(ctx, c, args[1:])
-	case "remove":
-		return runIssueDependencyRemove(ctx, c, args[1:])
-	default:
-		return usageErr(issueDependencyUsage, fmt.Sprintf("unknown dependency subcommand: %s", args[0]))
-	}
-}
 
 const dependencyAddUsage = "Usage: dibs issue dependency add <issue-id> (--blocked-by <id> | --blocks <id> | --depends-on <id> [--kind blocks|parent|related|discovered-from])"
 
@@ -2273,9 +2176,9 @@ func resolveDependencyEdge(issueID string, args []string) (dependencyEdge, error
 	return edge, nil
 }
 
-func runIssueDependencyAdd(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueDependencyAdd(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(dependencyAddUsage)
+		fmt.Fprintln(app.stdout, dependencyAddUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -2286,7 +2189,7 @@ func runIssueDependencyAdd(ctx context.Context, c *client.Client, args []string)
 	if err != nil {
 		return usageErr(dependencyAddUsage, err.Error())
 	}
-	act, err := resolveActor("")
+	act, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(dependencyAddUsage, err.Error())
 	}
@@ -2295,22 +2198,22 @@ func runIssueDependencyAdd(ctx context.Context, c *client.Client, args []string)
 		Kind:      edge.kind,
 		Actor:     act,
 	}); err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		fmt.Println(`{"status":"ok"}`)
+	if app.jsonOutput {
+		fmt.Fprintln(app.stdout, `{"status":"ok"}`)
 		return nil
 	}
-	fmt.Println("Dependency added.")
-	fmt.Println(edge.message)
+	fmt.Fprintln(app.stdout, "Dependency added.")
+	fmt.Fprintln(app.stdout, edge.message)
 	return nil
 }
 
 const dependencyRemoveUsage = "Usage: dibs issue dependency remove <issue-id> (--blocked-by <id> | --blocks <id> | --depends-on <id> [--kind blocks])"
 
-func runIssueDependencyRemove(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueDependencyRemove(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(dependencyRemoveUsage)
+		fmt.Fprintln(app.stdout, dependencyRemoveUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -2373,7 +2276,7 @@ func runIssueDependencyRemove(ctx context.Context, c *client.Client, args []stri
 		target, dependsOn, kind = blocks, issueID, "blocks"
 	}
 
-	act, err := resolveActor("")
+	act, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(dependencyRemoveUsage, err.Error())
 	}
@@ -2383,13 +2286,13 @@ func runIssueDependencyRemove(ctx context.Context, c *client.Client, args []stri
 		Kind:      kind,
 		Actor:     act,
 	}); err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		fmt.Println(`{"status":"ok"}`)
+	if app.jsonOutput {
+		fmt.Fprintln(app.stdout, `{"status":"ok"}`)
 		return nil
 	}
-	fmt.Println("Dependency removed.")
+	fmt.Fprintln(app.stdout, "Dependency removed.")
 	return nil
 }
 
@@ -2397,30 +2300,11 @@ func runIssueDependencyRemove(ctx context.Context, c *client.Client, args []stri
 
 const issueNoteUsage = "Usage: dibs issue note <add|list> <issue-id> [--author <name> --body <text>]"
 
-func runIssueNote(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return usageErr(issueNoteUsage, "")
-	}
-	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Println(issueNoteUsage)
-		return nil
-	}
-
-	switch args[0] {
-	case "add":
-		return runIssueNoteAdd(ctx, c, args[1:])
-	case "list":
-		return runIssueNoteList(ctx, c, args[1:])
-	default:
-		return usageErr(issueNoteUsage, fmt.Sprintf("unknown note subcommand: %s", args[0]))
-	}
-}
-
 const issueNoteAddUsage = "Usage: dibs issue note add <issue-id> [--author <name>|--actor <name>] --body <text> [--invocation-mode interactive|scheduled|unknown]"
 
-func runIssueNoteAdd(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueNoteAdd(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueNoteAddUsage)
+		fmt.Fprintln(app.stdout, issueNoteAddUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -2453,7 +2337,7 @@ func runIssueNoteAdd(ctx context.Context, c *client.Client, args []string) error
 	}
 
 	var err error
-	author, err = resolveActor(author)
+	author, err = app.resolveActor(author)
 	if err != nil {
 		return usageErr(issueNoteAddUsage, err.Error())
 	}
@@ -2471,25 +2355,25 @@ func runIssueNoteAdd(ctx context.Context, c *client.Client, args []string) error
 
 	note, err := c.CreateNoteWithMode(ctx, issueID, author, body, invocationMode)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	renewActivity(ctx, c, note.IssueID, 0)
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(note)
+	app.renewActivity(ctx, c, note.IssueID, 0)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(note)
 		return nil
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "Issue ID:   %s\n", note.IssueID)
 	writeIssueNotes(&text, []core.Note{note})
-	fmt.Println(untrusted.Wrap(text.String()))
+	fmt.Fprintln(app.stdout, untrusted.Wrap(text.String()))
 	return nil
 }
 
 const issueNoteListUsage = "Usage: dibs issue note list <issue-id>"
 
-func runIssueNoteList(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueNoteList(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueNoteListUsage)
+		fmt.Fprintln(app.stdout, issueNoteListUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -2500,19 +2384,19 @@ func runIssueNoteList(ctx context.Context, c *client.Client, args []string) erro
 
 	notes, err := c.ListNotes(ctx, issueID)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(notes)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(notes)
 		return nil
 	}
 	if len(notes) == 0 {
-		fmt.Println("No notes found.")
+		fmt.Fprintln(app.stdout, "No notes found.")
 		return nil
 	}
 	var text strings.Builder
 	writeIssueNotes(&text, notes)
-	printCLIRead(text.String())
+	app.printCLIRead(text.String())
 	return nil
 }
 
@@ -2530,32 +2414,11 @@ func writeIssueNotes(out *strings.Builder, notes []core.Note) {
 
 const issueTagUsage = "Usage: dibs issue tag <add|remove|list>"
 
-func runIssueTag(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return usageErr(issueTagUsage, "")
-	}
-	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Println(issueTagUsage)
-		return nil
-	}
-
-	switch args[0] {
-	case "add":
-		return runIssueTagAdd(ctx, c, args[1:])
-	case "remove":
-		return runIssueTagRemove(ctx, c, args[1:])
-	case "list":
-		return runIssueTagList(ctx, c, args[1:])
-	default:
-		return usageErr(issueTagUsage, fmt.Sprintf("unknown tag subcommand: %s", args[0]))
-	}
-}
-
 const issueTagAddUsage = "Usage: dibs issue tag add <issue-id> --tag <namespace/value>"
 
-func runIssueTagAdd(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueTagAdd(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueTagAddUsage)
+		fmt.Fprintln(app.stdout, issueTagAddUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -2574,27 +2437,27 @@ func runIssueTagAdd(ctx context.Context, c *client.Client, args []string) error 
 		return usageErr(issueTagAddUsage, "--tag is required")
 	}
 
-	actor, err := resolveActor("")
+	actor, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(issueTagAddUsage, err.Error())
 	}
 
 	if err := c.AddTag(ctx, issueID, core.AddTagRequest{Tag: tag, Actor: actor}); err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		fmt.Println(`{"status":"ok"}`)
+	if app.jsonOutput {
+		fmt.Fprintln(app.stdout, `{"status":"ok"}`)
 		return nil
 	}
-	fmt.Printf("Tag added: %s\n", tag)
+	fmt.Fprintf(app.stdout, "Tag added: %s\n", tag)
 	return nil
 }
 
 const issueTagRemoveUsage = "Usage: dibs issue tag remove <issue-id> --tag <namespace/value>"
 
-func runIssueTagRemove(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueTagRemove(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueTagRemoveUsage)
+		fmt.Fprintln(app.stdout, issueTagRemoveUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -2613,27 +2476,27 @@ func runIssueTagRemove(ctx context.Context, c *client.Client, args []string) err
 		return usageErr(issueTagRemoveUsage, "--tag is required")
 	}
 
-	actor, err := resolveActor("")
+	actor, err := app.resolveActor("")
 	if err != nil {
 		return usageErr(issueTagRemoveUsage, err.Error())
 	}
 
 	if err := c.RemoveTag(ctx, issueID, tag, actor); err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		fmt.Println(`{"status":"ok"}`)
+	if app.jsonOutput {
+		fmt.Fprintln(app.stdout, `{"status":"ok"}`)
 		return nil
 	}
-	fmt.Printf("Tag removed: %s\n", tag)
+	fmt.Fprintf(app.stdout, "Tag removed: %s\n", tag)
 	return nil
 }
 
 const issueTagListUsage = "Usage: dibs issue tag list <issue-id>"
 
-func runIssueTagList(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueTagList(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueTagListUsage)
+		fmt.Fprintln(app.stdout, issueTagListUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -2643,18 +2506,18 @@ func runIssueTagList(ctx context.Context, c *client.Client, args []string) error
 	issueID := args[0]
 	issue, _, err := c.GetIssue(ctx, issueID)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(issue.Tags)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(issue.Tags)
 		return nil
 	}
 	if len(issue.Tags) == 0 {
-		fmt.Println("No tags.")
+		fmt.Fprintln(app.stdout, "No tags.")
 		return nil
 	}
 	for _, tag := range issue.Tags {
-		fmt.Println(tag)
+		fmt.Fprintln(app.stdout, tag)
 	}
 	return nil
 }
@@ -2663,26 +2526,9 @@ func runIssueTagList(ctx context.Context, c *client.Client, args []string) error
 
 const issueEventsUsage = "Usage: dibs issue events list <issue-id>"
 
-func runIssueEvents(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return usageErr(issueEventsUsage, "")
-	}
-	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Println(issueEventsUsage)
-		return nil
-	}
-
-	switch args[0] {
-	case "list":
-		return runIssueEventsList(ctx, c, args[1:])
-	default:
-		return usageErr(issueEventsUsage, fmt.Sprintf("unknown events subcommand: %s", args[0]))
-	}
-}
-
-func runIssueEventsList(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueEventsList(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueEventsUsage)
+		fmt.Fprintln(app.stdout, issueEventsUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -2693,14 +2539,14 @@ func runIssueEventsList(ctx context.Context, c *client.Client, args []string) er
 
 	events, err := c.ListEvents(ctx, issueID)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(events)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(events)
 		return nil
 	}
 	if len(events) == 0 {
-		fmt.Println("No events found.")
+		fmt.Fprintln(app.stdout, "No events found.")
 		return nil
 	}
 	var text strings.Builder
@@ -2710,6 +2556,6 @@ func runIssueEventsList(ctx context.Context, c *client.Client, args []string) er
 		writeSupersedingCorrections(&text, e.SupersededBy)
 		text.WriteByte('\n')
 	}
-	printCLIRead(text.String())
+	app.printCLIRead(text.String())
 	return nil
 }

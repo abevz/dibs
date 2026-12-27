@@ -7,8 +7,8 @@ type flagHelp struct {
 	description string
 }
 
-// flagHelpText is the shared vocabulary for the flags in commandRoutes.
-// Command-specific meanings belong in commandFlagHelpText below.
+// flagHelpText is the shared vocabulary for the flags in the catalog.
+// Command-specific meanings belong on the corresponding catalog entry.
 var flagHelpText = map[string]flagHelp{
 	"--brief":             {"file|-", "Read the brief from a file or stdin (-)."},
 	"--brief-text":        {"text", "Use the supplied text as the brief."},
@@ -89,7 +89,8 @@ var flagHelpText = map[string]flagHelp{
 	"--primary":           {"", "Mark this as the primary artifact root."},
 	"--require-complete":  {"", "Close only after dibs hooks complete; otherwise retain the lease until TTL."},
 	"--priority":          {"number", "Issue priority; lower numbers run first (default: 3)."},
-	"--publish":           {"", "Publish the closed result, closing note, and branch publicly to GitHub after local close (gh >= 2.48.0)."},
+	"--public-summary":    {"text", "Text for the public GitHub comment. A summary recorded at close cannot be replaced."},
+	"--publish":           {"", "Publish close metadata and any public summary to GitHub after local close (gh >= 2.48.0)."},
 	"--project":           {"key-or-id", "Project key or UUID."},
 	"--reason":            {"text", "Reason for an operator override; recorded in the audit trail."},
 	"--relation":          {"name", "Issue-to-artifact relation (for example, implements)."},
@@ -118,89 +119,6 @@ var flagHelpText = map[string]flagHelp{
 	"--worktree":          {"id", "Registered worktree ID."},
 }
 
-var commandFlagHelpText = map[string]map[string]flagHelp{
-	"discussion create": {
-		"--project": {"key", "Target project; omitted uses the registered current Git repository."},
-	},
-	"discussion read": {
-		"--round": {"1..3|all|synthesis", "Select one round or the synthesis; defaults to all."},
-	},
-	"hooks activity start": {
-		"--kind":  {"background_command|subagent", "Kind of running work."},
-		"--issue": {"issue-id", "Issue ID or short ID. Defaults to DIBS_ISSUE_ID."},
-	},
-	"hooks activity clear": {
-		"--reason": {"text", "Why activity records need explicit reconciliation."},
-	},
-	"issue correct": {
-		"--reason": {"text", "Why the audit entry is being corrected."},
-		"--body":   {"text", "Corrected audit text."},
-	},
-	"control pause": {"--reason": {"code", "One of operator_requested, operator_review, maintenance."}},
-	"control stop":  {"--reason": {"code", "One of operator_requested, operator_review, maintenance."}},
-	"init": {
-		"--path":           {"path", "AGENTS.md path to create or update (default: ./AGENTS.md)."},
-		"--project":        {"key", "Use this project key when Git context is ambiguous."},
-		"--repo":           {"name", "Use this repository name when Git context is ambiguous."},
-		"--default-branch": {"name", "Confirm the repository default branch when it cannot be inferred."},
-	},
-	"project add": {
-		"--description": {"text", "Optional explanation of what the project tracks."},
-	},
-	"artifact-root add": {
-		"--kind": {"kind", "Artifact-root kind (default: sdd); for example sdd or doc."},
-	},
-	"issue link": {
-		"--path": {"relative-path", "Artifact path relative to the repository; creates it if needed."},
-		"--kind": {"kind", "Kind used when --path creates an artifact (default: spec)."},
-	},
-	"issue unlink": {
-		"--path": {"relative-path", "Artifact path relative to the repository."},
-	},
-	"issue dependency add": {
-		"--kind": {"blocks|parent|related|discovered-from", "Relationship used with --depends-on; omission records a generic dependency."},
-	},
-	"issue dependency remove": {
-		"--kind": {"blocks", "Relationship used with --depends-on."},
-	},
-	"artifact register": {
-		"--status": {"text", "Free-form document metadata; issue review evidence accepts PASS or FAIL only."},
-	},
-	"issue release": {
-		"--expected-version": {"latest", "Use current issue state (the default). Requires the active lease."},
-	},
-	"issue handoff": {
-		"--expected-version": {"latest", "Use current issue state (the default). Requires the active lease."},
-		"--note":             {"text", "Nonempty note for the next worker. The server adds HANDOFF: if absent."},
-	},
-	"issue close": {
-		"--expected-version": {"number|latest", "Require a specific version, or use the current version inside the lease-fenced close."},
-	},
-	"issue import": {
-		"--project":    {"key", "Target project; omitted uses the registered current Git repository."},
-		"--repo":       {"name", "Registered target repository within the project."},
-		"--scope-kind": {"project|repository", "Scope of the imported issue."},
-	},
-	"issue list": {
-		"--tag": {"namespace/value[,..]", "Return issues carrying every listed tag; repeat for more filters."},
-	},
-	"protocol": {
-		"--full": {"", "Print the complete protocol."},
-	},
-	"issue ready": {
-		"--full": {"", "With --json, return complete issues instead of summaries."},
-		"--tag":  {"namespace/value[,..]", "Return ready issues carrying every listed tag; repeat for more filters."},
-	},
-}
-
-func helpForFlag(command, flag string) (flagHelp, bool) {
-	if specific, ok := commandFlagHelpText[command][flag]; ok {
-		return specific, true
-	}
-	info, ok := flagHelpText[flag]
-	return info, ok
-}
-
 // helpPath returns the most specific known help target for a malformed call.
 func helpPath(args []string) string {
 	if len(args) == 0 {
@@ -211,12 +129,8 @@ func helpPath(args []string) string {
 	}
 	for end := len(args); end > 0; end-- {
 		prefix := args[:end]
-		key := strings.Join(prefix, " ")
-		if _, ok := commandRoutes[key]; ok || key == "ls" || key == "show" ||
-			(len(prefix) == 2 && prefix[0] == "dependency" && (prefix[1] == "add" || prefix[1] == "remove")) {
-			return "dibs " + strings.Join(prefix, " ") + " --help"
-		}
-		if _, ok := groupHelp(prefix); ok {
+		m := matchCommand(prefix)
+		if len(m.rest) == 0 && (m.run != nil || m.group) {
 			return "dibs " + strings.Join(prefix, " ") + " --help"
 		}
 	}

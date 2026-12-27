@@ -1,0 +1,7 @@
+[Unit]
+Description=dibs daily backup
+Documentation=https://github.com/abevz/dibs
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/dibs-backup.sh

@@ -65,7 +65,7 @@ func TestIssueRunFlagParsingErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			args := append([]string{"run"}, tt.args...)
-			err := runIssue(t.Context(), nil, args)
+			err := testApp().dispatchGroup(t.Context(), nil, "issue", args)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
 			}
@@ -74,7 +74,7 @@ func TestIssueRunFlagParsingErrors(t *testing.T) {
 }
 
 func TestIssueRunHelpFlagShortCircuits(t *testing.T) {
-	if err := runIssue(t.Context(), nil, []string{"run", "-h"}); err != nil {
+	if err := testApp().dispatchGroup(t.Context(), nil, "issue", []string{"run", "-h"}); err != nil {
 		t.Errorf("runIssue(run, -h) = %v, want nil", err)
 	}
 }

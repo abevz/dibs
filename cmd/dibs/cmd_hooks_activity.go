@@ -16,8 +16,8 @@ import (
 
 // Attempt activity is local. Resolving both names via the daemon is helpful
 // but a brief outage must not disable checks for a locally known name.
-func activityScope(ctx context.Context, c *client.Client, issueID string) (operatorcontrol.Cache, []string, error) {
-	cache, err := localControlCache()
+func (app *App) activityScope(ctx context.Context, c *client.Client, issueID string) (operatorcontrol.Cache, []string, error) {
+	cache, err := app.localControlCache()
 	if err != nil {
 		return cache, nil, fmt.Errorf("open activity cache: %w", err)
 	}
@@ -30,8 +30,8 @@ func activityScope(ctx context.Context, c *client.Client, issueID string) (opera
 	return cache, ids, nil
 }
 
-func checkCompletionSafePoint(ctx context.Context, c *client.Client, issueID string, generation int64) error {
-	cache, ids, err := activityScope(ctx, c, issueID)
+func (app *App) checkCompletionSafePoint(ctx context.Context, c *client.Client, issueID string, generation int64) error {
+	cache, ids, err := app.activityScope(ctx, c, issueID)
 	if err != nil {
 		return err
 	}
@@ -47,7 +47,7 @@ func checkCompletionSafePoint(ctx context.Context, c *client.Client, issueID str
 	return nil
 }
 
-func runHooksActivity(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runHooksActivity(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) == 0 {
 		return usageErr("Usage: dibs hooks activity <start|stop|status|clear>", "")
 	}
@@ -84,7 +84,7 @@ func runHooksActivity(ctx context.Context, c *client.Client, args []string) erro
 	if hasActivitySecret(issue, secrets) || hasActivitySecret(work.ID, secrets) {
 		return argumentError("an activity or issue ID contains a credential")
 	}
-	cache, ids, err := activityScope(ctx, c, issue)
+	cache, ids, err := app.activityScope(ctx, c, issue)
 	if err != nil {
 		return err
 	}
@@ -103,13 +103,13 @@ func runHooksActivity(ctx context.Context, c *client.Client, args []string) erro
 		if err != nil {
 			return err
 		}
-		if jsonOutput {
-			return json.NewEncoder(os.Stdout).Encode(operatorcontrol.SafePointStatus{Quiescent: quiescent, ActiveWork: running})
+		if app.jsonOutput {
+			return json.NewEncoder(app.stdout).Encode(operatorcontrol.SafePointStatus{Quiescent: quiescent, ActiveWork: running})
 		}
 		if quiescent {
-			fmt.Println("No active work is reported.")
+			fmt.Fprintln(app.stdout, "No active work is reported.")
 		} else {
-			fmt.Println(operatorcontrol.FormatNotQuiescentError(running))
+			fmt.Fprintln(app.stdout, operatorcontrol.FormatNotQuiescentError(running))
 		}
 	}
 	return nil
@@ -129,7 +129,7 @@ func hasActivitySecret(value string, secrets map[string]string) bool {
 	return false
 }
 
-func runActivityHook(ctx context.Context, c *client.Client, in io.Reader) error {
+func (app *App) runActivityHook(ctx context.Context, c *client.Client, in io.Reader) error {
 	issue, generationText := os.Getenv("DIBS_ISSUE_ID"), os.Getenv("DIBS_LEASE_GENERATION")
 	if issue == "" || generationText == "" {
 		return nil
@@ -180,10 +180,10 @@ func runActivityHook(ctx context.Context, c *client.Client, in io.Reader) error 
 		return nil
 	}
 
-	err := applyActivityHook(ctx, c, issue, generationText, work, start, nextID)
+	err := app.applyActivityHook(ctx, c, issue, generationText, work, start, nextID)
 	if err != nil && input.Event == "PreToolUse" {
 		// A failing observation hook must not allow an unrecorded launch.
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+		return json.NewEncoder(app.stdout).Encode(map[string]any{
 			"hookSpecificOutput": map[string]string{
 				"hookEventName": "PreToolUse", "permissionDecision": "deny",
 				"permissionDecisionReason": "Dibs could not record background activity: " + err.Error(),
@@ -193,7 +193,7 @@ func runActivityHook(ctx context.Context, c *client.Client, in io.Reader) error 
 	return err
 }
 
-func applyActivityHook(ctx context.Context, c *client.Client, issue, generationText string, work operatorcontrol.ActiveWork, start bool, nextID string) error {
+func (app *App) applyActivityHook(ctx context.Context, c *client.Client, issue, generationText string, work operatorcontrol.ActiveWork, start bool, nextID string) error {
 	generation, err := strconv.ParseInt(generationText, 10, 64)
 	if err != nil || generation <= 0 {
 		return fmt.Errorf("activity hook requires a positive DIBS_LEASE_GENERATION")
@@ -205,7 +205,7 @@ func applyActivityHook(ctx context.Context, c *client.Client, issue, generationT
 	if hasActivitySecret(issue, secrets) || hasActivitySecret(work.ID, secrets) || hasActivitySecret(nextID, secrets) {
 		return fmt.Errorf("an activity or issue ID contains a credential")
 	}
-	cache, ids, err := activityScope(ctx, c, issue)
+	cache, ids, err := app.activityScope(ctx, c, issue)
 	if err != nil {
 		return err
 	}

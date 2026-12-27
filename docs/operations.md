@@ -258,7 +258,17 @@ not repair corrupt state in place.
 - macOS: launchd LaunchAgent.
 
 The job runs `VACUUM INTO` daily at 03:17, checks the integrity of the backup,
-and keeps the last 14 backups in `~/backups/dibs`.
+and keeps the last 14 backups in `~/backups/dibs`. Unless `DIBS_DB` is set,
+the script prefers an existing `~/.local/share/af-coordinator/af-coordinator.db`
+even when `~/.local/share/dibs/dibs.db` also exists.
+
+Existing schedules continue to work. To switch, disable the old
+`af-coordinator-backup.timer` or unload `com.abevz.af-coordinator-backup`
+and move its plist out of LaunchAgents before installing the new job.
+Running both can cause two backups to target the same file. The uninstall
+targets remove only the new job. Doctor checks the new scheduler name first
+and also recognizes the old one. It looks in `~/backups/af-coordinator` when
+`~/backups/dibs` is absent.
 
 #### Linux systemd timer
 
@@ -267,13 +277,13 @@ To install and enable them:
 
 ```bash
 make install-backup
-sh contrib/install/systemctl-user.sh enable --now af-coordinator-backup.timer
+sh contrib/install/systemctl-user.sh enable --now dibs-backup.timer
 ```
 
 Logs are available with:
 
 ```bash
-journalctl --user -u af-coordinator-backup.service
+journalctl --user -u dibs-backup.service
 ```
 
 #### macOS launchd backup
@@ -282,20 +292,20 @@ Install the backup LaunchAgent:
 
 ```bash
 make install-backup
-launchctl print gui/$(id -u)/com.abevz.af-coordinator-backup
+launchctl print gui/$(id -u)/com.abevz.dibs-backup
 ```
 
 Run a backup immediately when needed:
 
 ```bash
-launchctl kickstart -k gui/$(id -u)/com.abevz.af-coordinator-backup
+launchctl kickstart -k gui/$(id -u)/com.abevz.dibs-backup
 ```
 
 Logs are written to:
 
 ```text
-~/Library/Logs/af-coordinator-backup.log
-~/Library/Logs/af-coordinator-backup.err.log
+~/Library/Logs/dibs-backup.log
+~/Library/Logs/dibs-backup.err.log
 ```
 
 To uninstall:
@@ -551,7 +561,8 @@ The legacy daemon unit template is no longer shipped. Retire an installed
 and the `dibsd` service uses the same canonical database. Remove the obsolete
 `~/github/af-coordinator` symlink only after repository relocation and consumer
 path migration are verified. These are operator steps, not automatic service
-or path mutations by the installer. Backup unit names are retained.
+or path mutations by the installer. Existing backup jobs remain supported.
+See [Automatic backup](#automatic-backup) before switching schedules.
 
 ## Release updates and rollback
 

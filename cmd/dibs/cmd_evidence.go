@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -27,7 +26,7 @@ func evidenceFlags(args []string) map[string]string {
 	}
 	return result
 }
-func registerIssueEvidence(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) registerIssueEvidence(ctx context.Context, c *client.Client, args []string) error {
 	f := evidenceFlags(args)
 	path, err := filepath.Abs(f["--file"])
 	if err != nil {
@@ -44,30 +43,31 @@ func registerIssueEvidence(ctx context.Context, c *client.Client, args []string)
 	if err != nil {
 		return err
 	}
-	return outputEvidence([]core.Evidence{e})
+	return app.outputEvidence([]core.Evidence{e})
 }
-func outputEvidence(items []core.Evidence) error {
-	if jsonOutput {
-		return json.NewEncoder(os.Stdout).Encode(items)
+func (app *App) outputEvidence(items []core.Evidence) error {
+	if app.jsonOutput {
+		return json.NewEncoder(app.stdout).Encode(items)
 	}
-	printEvidence(items)
+	app.printEvidence(items)
 	return nil
 }
-func printEvidence(items []core.Evidence) {
+func (app *App) printEvidence(items []core.Evidence) {
 	for _, e := range items {
-		fmt.Fprintf(os.Stdout, "Evidence: %s %s %s\n  SHA256: %s  diff: %s  commit: %s  status: %s  pruned: %s\n", e.ID, e.Kind, e.Path, e.SHA256, e.DiffHash, e.CommitSHA, e.Status, e.PrunedAt)
+		fmt.Fprintf(app.stdout, "Evidence: %s %s %s\n  SHA256: %s  diff: %s  commit: %s  status: %s  pruned: %s\n", e.ID, e.Kind, e.Path, e.SHA256, e.DiffHash, e.CommitSHA, e.Status, e.PrunedAt)
 	}
 }
-func printRecoveryContext(note *core.Note, items []core.Evidence) {
+func (app *App) printRecoveryContext(note *core.Note, items []core.Evidence) {
 	if note != nil {
-		fmt.Fprintf(os.Stderr, "Prior handoff (%s, %s):\n%s\n", oneLineIssueTitle(untrusted.Sanitize(note.Author)), note.CreatedAt, untrusted.Wrap(note.Body))
+		fmt.Fprintf(app.stderr, "Prior handoff (%s, %s):\n%s\n", oneLineIssueTitle(untrusted.Sanitize(note.Author)), note.CreatedAt, untrusted.Wrap(note.Body))
 	}
 	// Use stderr: issue run stdout belongs to the child or its JSON result.
 	for _, e := range items {
-		fmt.Fprintf(os.Stderr, "Evidence: %s %s %s (sha256 %s, diff %s, commit %s, status %s, pruned %s)\n", e.ID, e.Kind, e.Path, e.SHA256, e.DiffHash, e.CommitSHA, e.Status, e.PrunedAt)
+		fmt.Fprintf(app.stderr, "Evidence: %s %s %s (sha256 %s, diff %s, commit %s, status %s, pruned %s)\n", e.ID, e.Kind, e.Path, e.SHA256, e.DiffHash, e.CommitSHA, e.Status, e.PrunedAt)
 	}
 }
-func runEvidenceMaintenance(ctx context.Context, c *client.Client, command string, args []string) error {
+func (app *App) runEvidenceMaintenance(ctx context.Context, c *client.Client, argv []string) error {
+	command, args := argv[0], argv[1:]
 	f := evidenceFlags(args)
 	apply := f["--apply"] == "true"
 	if command == "prune" {
@@ -83,10 +83,10 @@ func runEvidenceMaintenance(ctx context.Context, c *client.Client, command strin
 		if err != nil {
 			return err
 		}
-		if !jsonOutput && !apply {
-			fmt.Println("Preview only; use --apply to prune file bytes and retain metadata.")
+		if !app.jsonOutput && !apply {
+			fmt.Fprintln(app.stdout, "Preview only; use --apply to prune file bytes and retain metadata.")
 		}
-		return outputEvidence(items)
+		return app.outputEvidence(items)
 	}
 	items, err := c.ListEvidence(ctx, f["--issue"])
 	if err != nil {
@@ -116,10 +116,10 @@ func runEvidenceMaintenance(ctx context.Context, c *client.Client, command strin
 			selected = append(selected, e)
 		}
 	}
-	if !jsonOutput && !apply {
-		fmt.Println("Preview only; use --apply to remove verified temporary source copies. Unknown files are preserved.")
+	if !app.jsonOutput && !apply {
+		fmt.Fprintln(app.stdout, "Preview only; use --apply to remove verified temporary source copies. Unknown files are preserved.")
 	}
-	return outputEvidence(selected)
+	return app.outputEvidence(selected)
 }
 func checkIssueEvidence(ctx context.Context, c *client.Client, id, kindList, diff string) error {
 	if kindList == "" {

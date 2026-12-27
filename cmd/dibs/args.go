@@ -18,196 +18,35 @@ func argumentError(message string) error {
 	return &e
 }
 
-type argRoute struct {
-	flags string // space-separated flags; a trailing ? means a valueless flag
-	pos   int    // exact positional count
-}
-
-func init() {
-	commandDescriptions["issue waiting"] = "List issues waiting for an owner decision."
-	commandFlagHelpText["issue handoff"]["--reason"] = flagHelp{"progress|review|need_owner|blocked|failed", "Handoff reason (default progress). Only failed consumes the failure budget."}
-	commandDescriptions["issue adopt"] = "Move a live lease to this session and record an audit note."
-	commandDescriptions["issue claim"] += " Credentials are saved in this session. Repeat claim after a lost reply."
-	commandDescriptions["issue close"] += " With no --expected-version, the current numeric version is fetched before close."
-	commandFlagHelpText["issue adopt"] = map[string]flagHelp{
-		"--from-session": {"key", "Source session key. Required if more than one session has the lease."},
-		"--reason":       {"text", "Explain the session change in the audit note."},
-	}
-}
-
-var commandRoutes = map[string]argRoute{
-	"discussion create":     {"--title --brief --brief-text --agents --project --moderator --rounds --max-note-bytes --tag --operation-id", 0},
-	"discussion status":     {"--as", 1},
-	"discussion post":       {"--round --body --body-file --as --operation-id", 1},
-	"discussion read":       {"--round --as", 1},
-	"discussion advance":    {"--round --reason --as --operation-id", 1},
-	"discussion synthesize": {"--body --body-file --as --no-close? --reason --operation-id", 1},
-	"discussion close":      {"--resolution --reason --as --operation-id", 1},
-
-	"control pause":  {"--issue --repo --worktree --global? --reason --operation-id", 0},
-	"control stop":   {"--issue --repo --worktree --global? --reason --operation-id", 0},
-	"control resume": {"--issue --repo --worktree --global? --operation-id", 0},
-	"control status": {"", 0},
-	"control enroll": {"", 0},
-	"control hook":   {"--serial?", 0},
-	"update":         {"--check? --rollback? --prerelease? --yes? --restart?", 0},
-	"health":         {"", 0}, "doctor": {"", 0}, "protocol": {"--full?", 0}, "version": {"", 0},
-	"init":                  {"--path --dry-run? --project --repo --default-branch", 0},
-	"watch":                 {"--project --interval --as --once?", 0},
-	"hooks install":         {"--agent --path", 0},
-	"hooks session-start":   {"--agent --project", 0},
-	"hooks renew":           {"--issue", 0},
-	"hooks activity-hook":   {"", 0},
-	"hooks activity start":  {"--kind --id --detail --issue --lease-generation", 0},
-	"hooks activity stop":   {"--id --issue --lease-generation", 0},
-	"hooks activity status": {"--issue --lease-generation", 0},
-	"hooks activity clear":  {"--reason --issue --lease-generation", 0},
-	"hooks handoff":         {"--note", 0},
-	"hooks complete":        {"--pr-url --commit-sha --branch --note", 0},
-	"daemon start":          {"", 0}, "daemon stop": {"", 0},
-	"project add": {"--key --name --description", 0}, "project list": {"", 0},
-	"repo add": {"--project --logical-name --canonical-git-dir --default-branch --remotes", 0}, "repo list": {"--project", 0}, "repo relocate": {"--repo --new-path --operation-id", 0},
-	"worktree register": {"--repo --absolute-path --branch --head-commit --remote-name --remote-branch --main? --ephemeral?", 0},
-	"worktree list":     {"--repo", 0}, "worktree prune": {"--repo", 0}, "worktree unregister": {"--worktree", 0},
-	"artifact-root add": {"--repo --root-path --kind --primary?", 0}, "artifact-root list": {"--repo", 0},
-	"artifact register": {"--repo --relative-path --kind --worktree --artifact-root --title --external-key --status --issue --file --commit --diff-hash", 0},
-	"artifact list":     {"--repo --issue", 0}, "artifact prune": {"--issue --days --apply?", 0}, "artifact cleanup": {"--issue --apply?", 0}, "export jsonl": {"", 0},
-	"stats":             {"--project --repo --since --until --by --top", 0},
-	"issue create":      {"--project --scope-kind --title --type --repo --worktree --external-key --description --acceptance --priority --tag --allow-duplicate? --operation-id --retry-last?", 0},
-	"pr comments":       {"", 1},
-	"issue import":      {"--project --repo --scope-kind --type --priority --acceptance --tag --allow-closed? --with-comments?", 1},
-	"issue publish":     {"--require-evidence --diff-hash", 1},
-	"issue create-form": {"--allow-duplicate?", 0},
-	"issue get":         {"--full?", 1}, "issue list": {"--project --status --type --repo --worktree --assignee --external-key --tag --limit --offset --columns", 0},
-	"issue waiting":   {"--project", 0},
-	"issue ready":     {"--project --repo --tag --columns --full?", 0},
-	"issue adopt":     {"--from-session --reason", 1},
-	"issue claim":     {"--token-file --holder --actor --ttl --session-id --invocation-mode --operation-id --retry-last? --operator-override? --reason", 1},
-	"issue heartbeat": {"--lease-token --lease-generation --ttl --operation-id", 1}, "issue release": {"--lease-token --lease-generation --expected-version --operation-id", 1},
-	"issue handoff":          {"--lease-token --lease-generation --expected-version --note --reason --invocation-mode --operation-id", 1},
-	"issue run":              {"--actor --ttl --close-resolution --branch --pr-url --commit-sha --note --invocation-mode --require-complete? --operator-control? --operator-override? --reason --publish?", 1},
-	"issue edit":             {"--title --type --external-key --description --acceptance --priority --assignee --status --expected-version --force? --lease-token --lease-generation --release? --operation-id", 1},
-	"issue update":           {"--title --type --external-key --description --acceptance --priority --assignee --status --expected-version --force? --lease-token --lease-generation --release? --operation-id", 1},
-	"issue close":            {"--resolution --expected-version --lease-token --lease-generation --branch --pr-url --commit-sha --note --invocation-mode --operation-id --publish? --require-evidence --diff-hash", 1},
-	"issue operator-close":   {"--resolution --expected-version --force? --reason --branch --pr-url --commit-sha --note", 1},
-	"issue operator-reopen":  {"--expected-version --force? --reason", 1},
-	"issue operator-release": {"--expected-version --force? --reason", 1},
-	"issue cancel":           {"--note", 1},
-	"issue link":             {"--artifact --path --repo --kind --relation", 1}, "issue unlink": {"--path --artifact --relation", 1},
-	"issue dependency add":    {"--depends-on --kind --blocked-by --blocks", 1},
-	"issue dependency remove": {"--depends-on --kind --blocked-by --blocks", 1},
-	"issue correct":           {"--target-kind --target-id --reason --body --actor --invocation-mode --operation-id", 1},
-	"issue note add":          {"--author --actor --body --invocation-mode", 1}, "issue note list": {"", 1},
-	"issue tag add": {"--tag", 1}, "issue tag remove": {"--tag", 1}, "issue tag list": {"", 1},
-	"issue events list": {"", 1},
-
-	"issue operator-reset-attempts": {"--expected-version --force? --reason --operation-id", 1},
-}
-
-var requiredCommandFlags = map[string]string{
-	"discussion create":      "--title --agents",
-	"discussion post":        "--round",
-	"discussion advance":     "--round --reason",
-	"discussion close":       "--resolution",
-	"hooks activity start":   "--kind --id",
-	"hooks activity stop":    "--id",
-	"hooks activity clear":   "--reason",
-	"hooks handoff":          "--note",
-	"hooks install":          "--agent",
-	"hooks session-start":    "--agent",
-	"project add":            "--key --name",
-	"repo add":               "--project --logical-name --canonical-git-dir",
-	"repo relocate":          "--repo --new-path",
-	"worktree register":      "--repo --absolute-path",
-	"worktree unregister":    "--worktree",
-	"artifact-root add":      "--repo --root-path",
-	"artifact register":      "--kind",
-	"issue create":           "--project --scope-kind --title",
-	"issue adopt":            "--reason",
-	"issue heartbeat":        "--lease-token --lease-generation",
-	"issue release":          "--lease-token --lease-generation",
-	"issue handoff":          "--lease-token --lease-generation --note",
-	"issue close":            "--resolution --lease-token --lease-generation",
-	"issue operator-close":   "--resolution --reason",
-	"issue operator-reopen":  "--reason",
-	"issue operator-release": "--reason",
-	"issue correct":          "--target-kind --target-id --reason --body",
-	"issue note add":         "--body",
-	"issue tag add":          "--tag",
-	"issue tag remove":       "--tag",
-
-	"issue operator-reset-attempts": "--reason",
-}
-
 // validateCommandArgs checks the whole route before main's revision probe or
 // any command-specific parsing. No handler may silently ignore malformed input.
 func validateCommandArgs(args []string) error {
-	return validateCommandInputs(args, new(leaseFile))
+	return validateCommandInputs(matchCommand(args), new(leaseFile))
 }
 
-func validateCommandInputs(args []string, lease *leaseFile) error {
-	if len(args) == 0 {
-		return argumentError("command is required")
-	}
-	path := []string{args[0]}
-	switch args[0] {
-	case "pr", "project", "repo", "worktree", "artifact-root", "artifact", "export", "daemon", "hooks", "control", "discussion":
-		if len(args) < 2 {
-			return argumentError(args[0] + " subcommand is required")
+func validateCommandInputs(route commandMatch, lease *leaseFile) error {
+	key, rest := route.key, route.rest
+	if route.group {
+		if len(rest) == 0 {
+			return argumentError(key + " subcommand is required")
 		}
-		path = append(path, args[1])
-		if args[0] == "hooks" && args[1] == "activity" {
-			if len(args) < 3 {
-				return argumentError("hooks activity subcommand is required")
-			}
-			if isHelpArg(args[2]) {
-				return nil
-			}
-			path = append(path, args[2])
-		}
-	case "issue":
-		if len(args) < 2 {
-			return argumentError("issue subcommand is required")
-		}
-		if args[1] == "--help" || args[1] == "-h" || args[1] == "help" {
+		if route.usage != "" && (rest[0] == "--help" || rest[0] == "-h" || rest[0] == "help") {
 			return nil
 		}
-		path = append(path, args[1])
-		if args[1] == "dependency" || args[1] == "note" || args[1] == "tag" || args[1] == "events" {
-			if len(args) < 3 {
-				return argumentError(strings.Join(path, " ") + " subcommand is required")
-			}
-			if args[2] == "--help" || args[2] == "-h" || args[2] == "help" {
-				return nil
-			}
-			path = append(path, args[2])
+		if strings.HasPrefix(rest[0], "-") {
+			return argumentError("unknown flag: " + rest[0])
 		}
-	case "dependency":
-		if len(args) < 2 {
-			return argumentError("dependency subcommand is required")
-		}
-		path = []string{"issue", "dependency", args[1]}
-	case "ls":
-		path = []string{"issue", "list"}
-	case "show":
-		path = []string{"issue", "get"}
+		return argumentError("unknown command: " + key + " " + rest[0])
 	}
-	key := strings.Join(path, " ")
-	route, ok := commandRoutes[key]
-	if !ok {
-		if strings.HasPrefix(path[len(path)-1], "-") {
-			return argumentError("unknown flag: " + path[len(path)-1])
+	if route.run == nil {
+		if key == "" {
+			return argumentError("command is required")
+		}
+		if strings.HasPrefix(key, "-") {
+			return argumentError("unknown flag: " + key)
 		}
 		return argumentError("unknown command: " + key)
 	}
-	start := len(path)
-	if args[0] == "dependency" {
-		start = 2
-	}
-	if args[0] == "ls" || args[0] == "show" {
-		start = 1
-	}
-	rest := args[start:]
 	if key == "protocol" && len(rest) > 0 {
 		if len(rest) > 1 {
 			return argumentError("choose a single protocol topic or --full")
@@ -235,7 +74,11 @@ func validateCommandInputs(args []string, lease *leaseFile) error {
 		}
 		rest = rest[:separator]
 	}
-	if route.pos == 1 && key != "issue get" && (len(rest) == 0 || strings.HasPrefix(rest[0], "-")) {
+	expected := 0
+	if route.argument.value != "" {
+		expected = 1
+	}
+	if expected == 1 && key != "issue get" && (len(rest) == 0 || strings.HasPrefix(rest[0], "-")) {
 		if key == "pr comments" {
 			return argumentError("pr comments requires a GitHub pull request URL or owner/repo#n")
 		}
@@ -247,9 +90,8 @@ func validateCommandInputs(args []string, lease *leaseFile) error {
 	allowed := make(map[string]bool)
 	seen := make(map[string]bool)
 	values := make(map[string]string)
-	for _, flag := range strings.Fields(route.flags) {
-		bare := strings.TrimSuffix(flag, "?")
-		allowed[bare] = !strings.HasSuffix(flag, "?")
+	for _, flag := range route.flags {
+		allowed[flag.name] = flag.value != ""
 	}
 	positionals := 0
 	for i := 0; i < len(rest); i++ {
@@ -283,8 +125,8 @@ func validateCommandInputs(args []string, lease *leaseFile) error {
 		values[a] = v
 		i++
 	}
-	if route.pos >= 0 && positionals != route.pos {
-		return argumentError(fmt.Sprintf("%s requires %d positional argument(s), got %d", key, route.pos, positionals))
+	if positionals != expected {
+		return argumentError(fmt.Sprintf("%s requires %d positional argument(s), got %d", key, expected, positionals))
 	}
 	if key == "artifact register" {
 		if seen["--issue"] {
@@ -329,7 +171,7 @@ func validateCommandInputs(args []string, lease *leaseFile) error {
 			return argumentError(err.Error())
 		}
 	}
-	needsLease := strings.Contains(requiredCommandFlags[key], "--lease-token")
+	needsLease := route.needsLease()
 	update := key == "issue edit" || key == "issue update"
 	if (needsLease || update) && !seen["--lease-token"] && usesLeaseFile() {
 		generation, _ := strconv.ParseInt(values["--lease-generation"], 10, 64)
@@ -346,11 +188,11 @@ func validateCommandInputs(args []string, lease *leaseFile) error {
 		seen["--lease-generation"] = true
 	}
 	var missing []string
-	for _, flag := range strings.Fields(requiredCommandFlags[key]) {
-		if seen[flag] || flag == "--lease-token" {
+	for _, flag := range route.flags {
+		if !flag.required || seen[flag.name] || flag.name == "--lease-token" {
 			continue
 		}
-		missing = append(missing, flag)
+		missing = append(missing, flag.name)
 	}
 	if len(missing) > 0 {
 		return argumentError(key + " requires " + strings.Join(missing, ", "))

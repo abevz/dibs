@@ -16,27 +16,27 @@ import (
 	"github.com/abevz/dibs/internal/watch"
 )
 
-func runWatch(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runWatch(ctx context.Context, c *client.Client, args []string) error {
 	flags, err := watch.ParseFlags(args)
 	if err != nil {
 		return argumentError(err.Error())
 	}
-	if flags.Once || jsonOutput {
+	if flags.Once || app.jsonOutput {
 		svc := watch.New(c, flags.Project)
 		snapshot, err := svc.Refresh(ctx, time.Now())
 		if err != nil {
 			return err
 		}
-		if jsonOutput {
-			return json.NewEncoder(os.Stdout).Encode(snapshot)
+		if app.jsonOutput {
+			return json.NewEncoder(app.stdout).Encode(snapshot)
 		}
-		printCLIRead(watch.RenderOnce(snapshot, time.Now()))
-		if line := updateNotice(true); line != "" {
-			fmt.Fprintln(os.Stderr, line)
+		app.printCLIRead(watch.RenderOnce(snapshot, time.Now()))
+		if line := app.updateNotice(true); line != "" {
+			fmt.Fprintln(app.stderr, line)
 		}
 		return nil
 	}
-	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
+	if !term.IsTerminal(app.stdin.Fd()) || !isTerminal(app.stdout) {
 		return argumentError("watch requires a terminal; use --once or --json for one snapshot")
 	}
 	exe, _ := os.Executable()

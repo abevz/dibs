@@ -1,5 +1,6 @@
 [Unit]
-Description=Timer for af-coordinator daily backup
+Description=Timer for dibs daily backup
+Documentation=https://github.com/abevz/dibs
 
 [Timer]
 OnCalendar=*-*-* 03:17:00

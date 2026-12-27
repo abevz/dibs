@@ -139,3 +139,32 @@ func TestStoreRejectsUnsafePaths(t *testing.T) {
 		t.Fatal("session traversal")
 	}
 }
+
+func TestStoreAllowsSymlinkedAncestorOutsidePrivateRoot(t *testing.T) {
+	realBase := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "var")
+	if err := os.Symlink(realBase, alias); err != nil {
+		t.Fatal(err)
+	}
+	s := Store{
+		Root:          filepath.Join(alias, ".local", "state", "dibs", "sessions"),
+		CoordinatorID: CoordinatorID("/tmp/one.sock"),
+		SessionKey:    "one",
+	}
+	if _, err := s.Load(testID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing store error = %v, want os.ErrNotExist", err)
+	}
+	if err := s.Delete(testID); err != nil {
+		t.Fatalf("delete missing store: %v", err)
+	}
+	if err := s.Save(activeRecord()); err != nil {
+		t.Fatalf("save via symlinked ancestor: %v", err)
+	}
+	got, err := s.Load(testID)
+	if err != nil || got.LeaseToken != "secret" {
+		t.Fatalf("load via symlinked ancestor: %+v (%v)", got, err)
+	}
+	if err := s.Delete(testID); err != nil {
+		t.Fatalf("delete via symlinked ancestor: %v", err)
+	}
+}

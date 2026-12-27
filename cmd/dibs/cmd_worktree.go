@@ -12,26 +12,7 @@ import (
 
 // ─── Worktree ───────────────────────────────────────────────────────────────
 
-func runWorktree(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("%s", "Usage: dibs worktree <register|list|unregister|prune>")
-	}
-
-	switch args[0] {
-	case "register":
-		return runWorktreeRegister(ctx, c, args[1:])
-	case "list":
-		return runWorktreeList(ctx, c, args[1:])
-	case "unregister":
-		return runWorktreeUnregister(ctx, c, args[1:])
-	case "prune":
-		return runWorktreePrune(ctx, c, args[1:])
-	default:
-		return fmt.Errorf("unknown worktree subcommand: %s\n", args[0])
-	}
-}
-
-func runWorktreeRegister(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runWorktreeRegister(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 4 {
 		return fmt.Errorf("%s", "Usage: dibs worktree register --repo <repo-id> --absolute-path <path> [--branch <branch>] [--head-commit <sha>] [--remote-name <name>] [--remote-branch <branch>] [--main] [--ephemeral]")
 	}
@@ -78,17 +59,17 @@ func runWorktreeRegister(ctx context.Context, c *client.Client, args []string) e
 
 	wt, err := c.RegisterWorktree(ctx, req)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(wt)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(wt)
 		return nil
 	}
-	printWorktree(wt)
+	app.printWorktree(wt)
 	return nil
 }
 
-func runWorktreeList(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runWorktreeList(ctx context.Context, c *client.Client, args []string) error {
 	repo := ""
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--repo" && i+1 < len(args) {
@@ -98,23 +79,23 @@ func runWorktreeList(ctx context.Context, c *client.Client, args []string) error
 
 	worktrees, err := c.ListWorktrees(ctx, repo)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(worktrees)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(worktrees)
 		return nil
 	}
 	if len(worktrees) == 0 {
-		fmt.Println("No worktrees found.")
+		fmt.Fprintln(app.stdout, "No worktrees found.")
 		return nil
 	}
 	for _, wt := range worktrees {
-		printWorktree(wt)
+		app.printWorktree(wt)
 	}
 	return nil
 }
 
-func runWorktreeUnregister(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runWorktreeUnregister(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 {
 		return fmt.Errorf("%s", "Usage: dibs worktree unregister --worktree <worktree-id>")
 	}
@@ -132,19 +113,19 @@ func runWorktreeUnregister(ctx context.Context, c *client.Client, args []string)
 
 	wt, err := c.DeleteWorktree(ctx, worktreeID)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(wt)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(wt)
 		return nil
 	}
 
-	fmt.Println("Unregistered worktree:")
-	printWorktree(wt)
+	fmt.Fprintln(app.stdout, "Unregistered worktree:")
+	app.printWorktree(wt)
 	return nil
 }
 
-func runWorktreePrune(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runWorktreePrune(ctx context.Context, c *client.Client, args []string) error {
 	repo := ""
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--repo" && i+1 < len(args) {
@@ -155,7 +136,7 @@ func runWorktreePrune(ctx context.Context, c *client.Client, args []string) erro
 
 	worktrees, err := c.ListWorktrees(ctx, repo)
 	if err != nil {
-		fail(err)
+		return err
 	}
 
 	pruned := make([]core.Worktree, 0)
@@ -171,24 +152,24 @@ func runWorktreePrune(ctx context.Context, c *client.Client, args []string) erro
 
 		deleted, err := c.DeleteWorktree(ctx, wt.ID)
 		if err != nil {
-			fail(err)
+			return err
 		}
 		pruned = append(pruned, deleted)
 	}
 
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(pruned)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(pruned)
 		return nil
 	}
 
 	if len(pruned) == 0 {
-		fmt.Println("No stale worktrees found.")
+		fmt.Fprintln(app.stdout, "No stale worktrees found.")
 		return nil
 	}
 
-	fmt.Printf("Pruned %d stale worktree(s):\n\n", len(pruned))
+	fmt.Fprintf(app.stdout, "Pruned %d stale worktree(s):\n\n", len(pruned))
 	for _, wt := range pruned {
-		printWorktree(wt)
+		app.printWorktree(wt)
 	}
 	return nil
 }

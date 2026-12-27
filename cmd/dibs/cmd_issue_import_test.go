@@ -98,11 +98,11 @@ func TestIssueImportNewRepeatedAndConcurrent(t *testing.T) {
 	fixture := newImportFixture(t, "/tmp/unrelated-git")
 	gh := fakeImportGitHub{issue: github.Issue{Title: "Fix login", Body: "![shot](https://example.test/img.png)", State: "open", HTMLURL: "https://github.com/Acme/App/issues/42"}}
 	args := []string{"Acme/App#42", "--project", "demo", "--repo", "app", "--tag", "area/login"}
-	first, _, err := importIssue(context.Background(), fixture.client, gh, args)
+	first, _, err := testApp().importIssue(context.Background(), fixture.client, gh, args)
 	if err != nil || !first.Imported || first.Issue.ScopeKind != "repository" || first.Issue.ExternalKey != "github:acme/app#42" || !strings.Contains(first.Issue.Description, "![shot]") {
 		t.Fatalf("first import = %+v, %v", first, err)
 	}
-	second, _, err := importIssue(context.Background(), fixture.client, fakeImportGitHub{err: errors.New("must not fetch again")}, args)
+	second, _, err := testApp().importIssue(context.Background(), fixture.client, fakeImportGitHub{err: errors.New("must not fetch again")}, args)
 	if err != nil || second.Imported || second.Issue.ID != first.Issue.ID {
 		t.Fatalf("repeated import = %+v, %v", second, err)
 	}
@@ -118,7 +118,7 @@ func TestIssueImportNewRepeatedAndConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, _, err := importIssue(context.Background(), concurrent.client, gh, args); err != nil {
+			if _, _, err := testApp().importIssue(context.Background(), concurrent.client, gh, args); err != nil {
 				t.Errorf("concurrent import: %v", err)
 			}
 		}()
@@ -151,7 +151,7 @@ func TestIssueImportSourceRejections(t *testing.T) {
 		{"github", github.Issue{}, &github.Error{Code: "github", Remedy: "retry"}, "github"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := importIssue(context.Background(), fixture.client, fakeImportGitHub{issue: tc.issue, err: tc.err}, args)
+			_, _, err := testApp().importIssue(context.Background(), fixture.client, fakeImportGitHub{issue: tc.issue, err: tc.err}, args)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want %s", err, tc.want)
 			}
@@ -181,7 +181,7 @@ func TestIssueImportCWDResolution(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(old) })
 	fixture := newImportFixture(t, filepath.Join(gitDir, ".git"))
 	gh := fakeImportGitHub{issue: github.Issue{Title: "Task", State: "open", HTMLURL: "https://github.com/o/r/issues/1"}}
-	got, _, err := importIssue(context.Background(), fixture.client, gh, []string{"o/r#1"})
+	got, _, err := testApp().importIssue(context.Background(), fixture.client, gh, []string{"o/r#1"})
 	if err != nil || got.Issue.ScopeKind != "repository" {
 		t.Fatalf("cwd import = %+v, %v", got, err)
 	}
@@ -214,7 +214,7 @@ func TestIssueImportCWDLegacyCheckoutRegistration(t *testing.T) {
 	// Legacy dibs registrations store the checkout path, not .git.
 	fixture := newImportFixture(t, mainCheckout)
 	gh := fakeImportGitHub{issue: github.Issue{Title: "Task", State: "open", HTMLURL: "https://github.com/o/r/issues/1"}}
-	got, _, err := importIssue(context.Background(), fixture.client, gh, []string{"o/r#1"})
+	got, _, err := testApp().importIssue(context.Background(), fixture.client, gh, []string{"o/r#1"})
 	if err != nil || !got.Imported || got.Issue.ScopeKind != "repository" {
 		t.Fatalf("legacy checkout import = %+v, %v", got, err)
 	}

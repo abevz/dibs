@@ -4,11 +4,11 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.abevz.af-coordinator-backup</string>
+  <string>com.abevz.dibs-backup</string>
 
   <key>ProgramArguments</key>
   <array>
-    <string>@HOME@/.local/bin/af-coordinator-backup.sh</string>
+    <string>@HOME@/.local/bin/dibs-backup.sh</string>
   </array>
 
   <key>EnvironmentVariables</key>
@@ -31,9 +31,9 @@
   </dict>
 
   <key>StandardOutPath</key>
-  <string>@HOME@/Library/Logs/af-coordinator-backup.log</string>
+  <string>@HOME@/Library/Logs/dibs-backup.log</string>
 
   <key>StandardErrorPath</key>
-  <string>@HOME@/Library/Logs/af-coordinator-backup.err.log</string>
+  <string>@HOME@/Library/Logs/dibs-backup.err.log</string>
 </dict>
 </plist>

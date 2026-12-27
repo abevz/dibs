@@ -91,34 +91,34 @@ uninstall-backup:
 install-backup-systemd:
 	@mkdir -p $(HOME)/.config/systemd/user
 	@mkdir -p $(BINDIR)
-	install -m 755 contrib/systemd/af-coordinator-backup.sh $(BINDIR)/af-coordinator-backup.sh
-	cp contrib/systemd/af-coordinator-backup.service $(HOME)/.config/systemd/user/
-	cp contrib/systemd/af-coordinator-backup.timer $(HOME)/.config/systemd/user/
+	install -m 755 contrib/systemd/dibs-backup.sh $(BINDIR)/dibs-backup.sh
+	cp contrib/systemd/dibs-backup.service $(HOME)/.config/systemd/user/
+	cp contrib/systemd/dibs-backup.timer $(HOME)/.config/systemd/user/
 	$(SYSTEMCTL_USER) daemon-reload
-	@echo "Backup service installed. Enable: $(SYSTEMCTL_USER) enable --now af-coordinator-backup.timer"
+	@echo "Backup service installed. Enable: $(SYSTEMCTL_USER) enable --now dibs-backup.timer"
 
 uninstall-backup-systemd:
-	-$(SYSTEMCTL_USER) stop af-coordinator-backup.timer
-	-$(SYSTEMCTL_USER) disable af-coordinator-backup.timer
-	rm -f $(HOME)/.config/systemd/user/af-coordinator-backup.service
-	rm -f $(HOME)/.config/systemd/user/af-coordinator-backup.timer
-	rm -f $(BINDIR)/af-coordinator-backup.sh
+	-$(SYSTEMCTL_USER) stop dibs-backup.timer
+	-$(SYSTEMCTL_USER) disable dibs-backup.timer
+	rm -f $(HOME)/.config/systemd/user/dibs-backup.service
+	rm -f $(HOME)/.config/systemd/user/dibs-backup.timer
+	rm -f $(BINDIR)/dibs-backup.sh
 	$(SYSTEMCTL_USER) daemon-reload
 
 install-backup-launchd:
 	@test "$$(uname -s)" = "Darwin" || (echo "install-backup-launchd is macOS-only" >&2; exit 1)
 	@mkdir -p "$(BINDIR)"
 	@mkdir -p "$(HOME)/Library/LaunchAgents" "$(HOME)/Library/Logs" "$(BACKUPDIR)"
-	install -m 755 contrib/systemd/af-coordinator-backup.sh "$(BINDIR)/af-coordinator-backup.sh"
-	sed "s|@HOME@|$(HOME)|g" contrib/launchd/com.abevz.af-coordinator-backup.plist.in > "$(HOME)/Library/LaunchAgents/com.abevz.af-coordinator-backup.plist"
-	-launchctl bootout gui/$$(id -u) "$(HOME)/Library/LaunchAgents/com.abevz.af-coordinator-backup.plist" 2>/dev/null
-	launchctl bootstrap gui/$$(id -u) "$(HOME)/Library/LaunchAgents/com.abevz.af-coordinator-backup.plist"
-	launchctl enable gui/$$(id -u)/com.abevz.af-coordinator-backup
-	@echo "Backup LaunchAgent installed: com.abevz.af-coordinator-backup"
-	@echo "Run now if needed: launchctl kickstart -k gui/$$(id -u)/com.abevz.af-coordinator-backup"
+	install -m 755 contrib/systemd/dibs-backup.sh "$(BINDIR)/dibs-backup.sh"
+	sed "s|@HOME@|$(HOME)|g" contrib/launchd/com.abevz.dibs-backup.plist.in > "$(HOME)/Library/LaunchAgents/com.abevz.dibs-backup.plist"
+	-launchctl bootout gui/$$(id -u) "$(HOME)/Library/LaunchAgents/com.abevz.dibs-backup.plist" 2>/dev/null
+	launchctl bootstrap gui/$$(id -u) "$(HOME)/Library/LaunchAgents/com.abevz.dibs-backup.plist"
+	launchctl enable gui/$$(id -u)/com.abevz.dibs-backup
+	@echo "Backup LaunchAgent installed: com.abevz.dibs-backup"
+	@echo "Run now if needed: launchctl kickstart -k gui/$$(id -u)/com.abevz.dibs-backup"
 
 uninstall-backup-launchd:
 	@test "$$(uname -s)" = "Darwin" || (echo "uninstall-backup-launchd is macOS-only" >&2; exit 1)
-	-launchctl bootout gui/$$(id -u) "$(HOME)/Library/LaunchAgents/com.abevz.af-coordinator-backup.plist" 2>/dev/null
-	rm -f "$(HOME)/Library/LaunchAgents/com.abevz.af-coordinator-backup.plist"
-	rm -f "$(BINDIR)/af-coordinator-backup.sh"
+	-launchctl bootout gui/$$(id -u) "$(HOME)/Library/LaunchAgents/com.abevz.dibs-backup.plist" 2>/dev/null
+	rm -f "$(HOME)/Library/LaunchAgents/com.abevz.dibs-backup.plist"
+	rm -f "$(BINDIR)/dibs-backup.sh"

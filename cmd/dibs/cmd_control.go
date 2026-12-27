@@ -21,43 +21,41 @@ import (
 
 const controlLookupTimeout = 500 * time.Millisecond
 
-func runControl(ctx context.Context, c *client.Client, args []string) (int, error) {
-	switch args[0] {
-	case "pause", "stop", "resume":
-		return 0, runControlChange(ctx, c, args)
-	case "hook":
-		return runControlHook(ctx, c, len(args) == 2 && args[1] == "--serial"), nil
-	case "status", "enroll":
-		cwd, err := os.Getwd()
-		if err != nil {
-			return 0, err
-		}
-		req, err := controlRequest(ctx, cwd)
-		if err != nil {
-			return 0, err
-		}
-		if args[0] == "status" {
-			out, err := c.ControlStatus(ctx, req)
-			if err != nil {
-				return 0, err
-			}
-			return 0, json.NewEncoder(os.Stdout).Encode(out)
-		}
-		gate, err := localControlGate(c)
-		if err != nil {
-			return 0, err
-		}
-		out, err := enrollControl(ctx, c, gate, req)
-		if err != nil {
-			return 0, err
-		}
-		return 0, json.NewEncoder(os.Stdout).Encode(out)
-	default:
-		return 0, fmt.Errorf("unknown control command")
+func (app *App) controlHook(ctx context.Context, c *client.Client, args []string) error {
+	if code := app.runControlHook(ctx, c, len(args) == 1 && args[0] == "--serial"); code != 0 {
+		return exitStatus(code)
 	}
+	return nil
 }
 
-func runControlChange(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runControlStatus(ctx context.Context, c *client.Client, args []string) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	req, err := controlRequest(ctx, cwd)
+	if err != nil {
+		return err
+	}
+	if args[0] == "status" {
+		out, err := c.ControlStatus(ctx, req)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(app.stdout).Encode(out)
+	}
+	gate, err := app.localControlGate(c)
+	if err != nil {
+		return err
+	}
+	out, err := enrollControl(ctx, c, gate, req)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(app.stdout).Encode(out)
+}
+
+func (app *App) runControlChange(ctx context.Context, c *client.Client, args []string) error {
 	req := core.ControlChangeRequest{Action: args[0], OperationID: newOperationID()}
 	count := 0
 	for i := 1; i < len(args); i++ {
@@ -80,7 +78,7 @@ func runControlChange(ctx context.Context, c *client.Client, args []string) erro
 	if count != 1 {
 		return argumentError("choose exactly one of --issue, --repo, --worktree, or --global")
 	}
-	actor, err := resolveActor("")
+	actor, err := app.resolveActor("")
 	if err != nil {
 		return err
 	}
@@ -97,22 +95,22 @@ func runControlChange(ctx context.Context, c *client.Client, args []string) erro
 	if err != nil {
 		return err
 	}
-	if jsonOutput {
-		return json.NewEncoder(os.Stdout).Encode(out)
+	if app.jsonOutput {
+		return json.NewEncoder(app.stdout).Encode(out)
 	}
-	fmt.Printf("%s %s %s (revision %d)\n", out.Action, out.Kind, out.ID, out.Revision)
+	fmt.Fprintf(app.stdout, "%s %s %s (revision %d)\n", out.Action, out.Kind, out.ID, out.Revision)
 	return nil
 }
 
-func localControlGate(c *client.Client) (operatorcontrol.Gate, error) {
-	cache, err := localControlCache()
+func (app *App) localControlGate(c *client.Client) (operatorcontrol.Gate, error) {
+	cache, err := app.localControlCache()
 	if err != nil {
 		return operatorcontrol.Gate{}, err
 	}
 	return operatorcontrol.Gate{Client: c, Cache: cache, Timeout: controlLookupTimeout}, nil
 }
 
-func localControlCache() (operatorcontrol.Cache, error) {
+func (app *App) localControlCache() (operatorcontrol.Cache, error) {
 	stateDir := os.Getenv("XDG_STATE_HOME")
 	if stateDir == "" {
 		homeDir, err := os.UserHomeDir()
@@ -124,7 +122,7 @@ func localControlCache() (operatorcontrol.Cache, error) {
 	if !filepath.IsAbs(stateDir) {
 		return operatorcontrol.Cache{}, fmt.Errorf("control state directory must be absolute")
 	}
-	socket, err := filepath.Abs(config.Default().SocketPath)
+	socket, err := filepath.Abs(app.cfg.SocketPath)
 	if err != nil {
 		return operatorcontrol.Cache{}, err
 	}
@@ -190,26 +188,26 @@ func enrollControl(ctx context.Context, c *client.Client, gate operatorcontrol.G
 	return out, gate.Enrolled(ctx, req, out, expiry)
 }
 
-func runControlHook(ctx context.Context, c *client.Client, serial bool) int {
+func (app *App) runControlHook(ctx context.Context, c *client.Client, serial bool) int {
 	var input struct {
 		Event   string `json:"hook_event_name"`
 		Cwd     string `json:"cwd"`
 		AgentID string `json:"agent_id"`
 	}
 	decision := operatorcontrol.Decision{Denied: true, Message: operatorcontrol.CheckFailed}
-	if err := json.NewDecoder(io.LimitReader(os.Stdin, 4<<20)).Decode(&input); err == nil && input.Event == "PreToolUse" {
-		gate, gateErr := localControlGate(c)
+	if err := json.NewDecoder(io.LimitReader(app.stdin, 4<<20)).Decode(&input); err == nil && input.Event == "PreToolUse" {
+		gate, gateErr := app.localControlGate(c)
 		req, reqErr := controlRequest(ctx, input.Cwd)
 		if gateErr == nil && reqErr == nil && (req.IssueID != "" || req.WorktreePath != "") {
 			decision = gate.Check(ctx, req, serial && input.AgentID == "")
 		}
 	}
 	if decision.Denied {
-		fmt.Fprintln(os.Stderr, decision.Message)
+		fmt.Fprintln(app.stderr, decision.Message)
 		return 2
 	}
 	if decision.Warning != "" {
-		if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"systemMessage": decision.Warning}); err != nil {
+		if err := json.NewEncoder(app.stdout).Encode(map[string]string{"systemMessage": decision.Warning}); err != nil {
 			return 1
 		}
 	}

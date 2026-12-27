@@ -308,24 +308,28 @@ func EvaluateBackup(ctx context.Context, e OSExec, backupDir string, now time.Ti
 func evaluateBackup(ctx context.Context, e OSExec, backupDir string, now time.Time, goos string, uid int) Result {
 	switch goos {
 	case "darwin":
-		out, err := e.Command("launchctl", "print", fmt.Sprintf("gui/%d/com.abevz.af-coordinator-backup", uid))
-		if err != nil || strings.TrimSpace(string(out)) == "" {
-			return Result{
-				Name:    "Backup agent",
-				Status:  "WARN",
-				Message: "Backup LaunchAgent is not loaded",
-				Hint:    "Run: make install-backup",
+		for _, label := range []string{"com.abevz.dibs-backup", "com.abevz.af-coordinator-backup"} {
+			out, err := e.Command("launchctl", "print", fmt.Sprintf("gui/%d/%s", uid, label))
+			if err == nil && strings.TrimSpace(string(out)) != "" {
+				return evaluateBackupFiles(ctx, backupDir, now)
 			}
 		}
+		return Result{
+			Name: "Backup agent", Status: "WARN",
+			Message: "Backup LaunchAgent is not loaded",
+			Hint:    "Run: make install-backup",
+		}
 	case "linux":
-		out, err := e.Command("systemctl", "--user", "is-enabled", "af-coordinator-backup.timer")
-		if err != nil || strings.TrimSpace(string(out)) != "enabled" {
-			return Result{
-				Name:    "Backup timer",
-				Status:  "WARN",
-				Message: "Backup timer is not enabled",
-				Hint:    "Run: systemctl --user enable --now af-coordinator-backup.timer",
+		for _, timer := range []string{"dibs-backup.timer", "af-coordinator-backup.timer"} {
+			out, err := e.Command("systemctl", "--user", "is-enabled", timer)
+			if err == nil && strings.TrimSpace(string(out)) == "enabled" {
+				return evaluateBackupFiles(ctx, backupDir, now)
 			}
+		}
+		return Result{
+			Name: "Backup timer", Status: "WARN",
+			Message: "Backup timer is not enabled",
+			Hint:    "Run: systemctl --user enable --now dibs-backup.timer",
 		}
 	default:
 		return Result{
@@ -335,8 +339,6 @@ func evaluateBackup(ctx context.Context, e OSExec, backupDir string, now time.Ti
 			Hint:    "Use manual SQLite VACUUM INTO backups",
 		}
 	}
-
-	return evaluateBackupFiles(ctx, backupDir, now)
 }
 
 func evaluateBackupFiles(ctx context.Context, backupDir string, now time.Time) Result {
@@ -567,14 +569,7 @@ func RunAll(ctx context.Context, c *client.Client, cfg config.Config) []Result {
 	home, err := os.UserHomeDir()
 	if err == nil {
 		results = append(results, EvaluateOperatorTokenMigration(h, home))
-		backupDir := filepath.Join(home, "backups", "dibs")
-		if _, err := os.Stat(backupDir); os.IsNotExist(err) {
-			legacyDir := filepath.Join(home, "backups", "af-coordinator")
-			if _, err := os.Stat(legacyDir); err == nil {
-				backupDir = legacyDir
-			}
-		}
-		results = append(results, EvaluateBackup(ctx, e, backupDir, time.Now()))
+		results = append(results, EvaluateBackup(ctx, e, backupDirectory(home), time.Now()))
 	} else {
 		results = append(results, Result{Name: "Backup", Status: "WARN", Message: "Cannot get user home dir"})
 	}
@@ -584,4 +579,15 @@ func RunAll(ctx context.Context, c *client.Client, cfg config.Config) []Result {
 	results = append(results, EvaluateConfigMismatch(h, cfg))
 
 	return results
+}
+
+func backupDirectory(home string) string {
+	dir := filepath.Join(home, "backups", "dibs")
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		legacy := filepath.Join(home, "backups", "af-coordinator")
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy
+		}
+	}
+	return dir
 }
