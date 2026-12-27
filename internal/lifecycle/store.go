@@ -85,23 +85,29 @@ func validID(id string) bool {
 	return err == nil && u.String() == id
 }
 
-// Walk relative to pinned directories, including during creation. A path
-// component swapped for a symlink can never redirect a subsequent open.
+// Pin the parent directory so OS-level ancestor symlinks (such as /var ->
+// /private/var on macOS) work, then walk the private session store subtree
+// strictly with O_NOFOLLOW and mode 0700 checks.
 func (s Store) directory(session string, create bool) (*os.File, error) {
 	if !filepath.IsAbs(s.Root) || filepath.Clean(s.Root) != s.Root || s.Root == "/" || !safeCoordinator.MatchString(s.CoordinatorID) || (session != "" && !safeKey.MatchString(session)) {
 		return nil, errors.New("invalid session store path")
 	}
-	parts := strings.Split(s.Root[1:], "/")
-	private := len(parts) - 1
-	parts = append(parts, s.CoordinatorID)
+	parent := filepath.Dir(s.Root)
+	if create {
+		if err := os.MkdirAll(parent, 0700); err != nil {
+			return nil, fmt.Errorf("create session parent directory: %w", err)
+		}
+	}
+	parentFD, err := unix.Open(parent, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open session parent directory: %w", err)
+	}
+	dir := os.NewFile(uintptr(parentFD), parent)
+	parts := []string{filepath.Base(s.Root), s.CoordinatorID}
 	if session != "" {
 		parts = append(parts, session)
 	}
-	dir, err := os.Open("/")
-	if err != nil {
-		return nil, err
-	}
-	for i, part := range parts {
+	for _, part := range parts {
 		fd := int(dir.Fd())
 		if create {
 			if err := unix.Mkdirat(fd, part, 0700); err == nil {
@@ -120,11 +126,9 @@ func (s Store) directory(session string, create bool) (*os.File, error) {
 			return nil, fmt.Errorf("open session directory %q: %w", part, err)
 		}
 		dir = os.NewFile(uintptr(next), part)
-		if i >= private {
-			if err := checkPrivate(dir, unix.S_IFDIR, 0700); err != nil {
-				dir.Close()
-				return nil, err
-			}
+		if err := checkPrivate(dir, unix.S_IFDIR, 0700); err != nil {
+			dir.Close()
+			return nil, err
 		}
 	}
 	return dir, nil
