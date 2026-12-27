@@ -11,7 +11,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func handleCreateRepo(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleCreateRepo(st store.RepoCreator, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.CreateRepoRequest
 		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
@@ -32,7 +32,7 @@ func handleCreateRepo(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 					return
 				}
 			}
-			if isUniqueConstraintError(err) {
+			if errors.Is(err, store.ErrUniqueConstraint) {
 				writeError(w, http.StatusConflict, "repo_name_taken",
 					"a repository with this name already exists in the project")
 				return
@@ -49,7 +49,7 @@ func handleCreateRepo(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 	}
 }
 
-func handleRelocateRepo(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleRelocateRepo(st store.RepoRelocator, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.RelocateRepoRequest
 		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
@@ -113,7 +113,7 @@ func handleRelocateRepo(st store.CoordinatorStore, logger *slog.Logger) http.Han
 	}
 }
 
-func handleListRepos(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListRepos(st store.RepoLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		projectFilter := r.URL.Query().Get("project")
 

@@ -8,7 +8,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func registerControlRoutes(mux *http.ServeMux, st store.CoordinatorStore, logger *slog.Logger) {
+func registerControlRoutes(mux *http.ServeMux, st store.ControlStore, logger *slog.Logger) {
 	mux.HandleFunc("POST /v1/control/change", func(w http.ResponseWriter, r *http.Request) {
 		if !checkOperatorToken(w, r) {
 			return

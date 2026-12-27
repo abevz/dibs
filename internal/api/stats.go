@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -12,7 +11,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func handleStats(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleStats(st store.StatsStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		top := 0
 		if raw := r.URL.Query().Get("top"); raw != "" {
@@ -46,9 +45,7 @@ func handleStats(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFun
 			return
 		}
 		response := map[string]any{"report": reportResult}
-		if safetyStore, ok := st.(interface {
-			SafetySnapshot(context.Context, time.Time) (core.SafetySnapshot, error)
-		}); ok {
+		if safetyStore, ok := st.(store.SafetyStore); ok {
 			safety, err := safetyStore.SafetySnapshot(r.Context(), time.Now().UTC())
 			if err != nil {
 				logger.Error("build safety snapshot", "error", err)

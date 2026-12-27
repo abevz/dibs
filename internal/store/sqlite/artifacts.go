@@ -11,7 +11,8 @@ import (
 )
 
 // CreateArtifactRoot inserts a new artifact root for the given repository.
-func CreateArtifactRoot(ctx context.Context, db *sql.DB, repoID string, req core.CreateArtifactRootRequest) (core.ArtifactRoot, error) {
+func CreateArtifactRoot(ctx context.Context, db *sql.DB, repoID string, req core.CreateArtifactRootRequest) (_ core.ArtifactRoot, retErr error) {
+	defer classifyError(&retErr)
 	now := time.Now().UTC().Format(time.RFC3339)
 	id := uuid.New().String()
 
@@ -51,7 +52,8 @@ func CreateArtifactRoot(ctx context.Context, db *sql.DB, repoID string, req core
 }
 
 // GetArtifactRoot retrieves an artifact root by ID.
-func GetArtifactRoot(ctx context.Context, db *sql.DB, id string) (core.ArtifactRoot, error) {
+func GetArtifactRoot(ctx context.Context, db *sql.DB, id string) (_ core.ArtifactRoot, retErr error) {
+	defer classifyError(&retErr)
 	row := db.QueryRowContext(ctx,
 		`SELECT id, repository_id, root_path, kind, is_primary, created_at, updated_at
 		 FROM artifact_roots WHERE id = ?`, id,
@@ -60,7 +62,8 @@ func GetArtifactRoot(ctx context.Context, db *sql.DB, id string) (core.ArtifactR
 }
 
 // ListArtifactRoots returns artifact roots, optionally filtered by repository ID.
-func ListArtifactRoots(ctx context.Context, db *sql.DB, repoID string) ([]core.ArtifactRoot, error) {
+func ListArtifactRoots(ctx context.Context, db *sql.DB, repoID string) (_ []core.ArtifactRoot, retErr error) {
+	defer classifyError(&retErr)
 	var rows *sql.Rows
 	var err error
 
@@ -98,7 +101,8 @@ func ListArtifactRoots(ctx context.Context, db *sql.DB, repoID string) ([]core.A
 }
 
 // CreateArtifact inserts a new artifact.
-func CreateArtifact(ctx context.Context, db *sql.DB, repoID string, req core.CreateArtifactRequest) (core.Artifact, error) {
+func CreateArtifact(ctx context.Context, db *sql.DB, repoID string, req core.CreateArtifactRequest) (_ core.Artifact, retErr error) {
+	defer classifyError(&retErr)
 	now := time.Now().UTC().Format(time.RFC3339)
 	id := uuid.New().String()
 
@@ -139,7 +143,8 @@ func CreateArtifact(ctx context.Context, db *sql.DB, repoID string, req core.Cre
 }
 
 // GetArtifact retrieves an artifact by ID.
-func GetArtifact(ctx context.Context, db *sql.DB, id string) (core.Artifact, error) {
+func GetArtifact(ctx context.Context, db *sql.DB, id string) (_ core.Artifact, retErr error) {
+	defer classifyError(&retErr)
 	row := db.QueryRowContext(ctx,
 		`SELECT id, repository_id, worktree_id, artifact_root_id, kind, relative_path,
 		        title, external_key, status, created_at, updated_at
@@ -149,7 +154,8 @@ func GetArtifact(ctx context.Context, db *sql.DB, id string) (core.Artifact, err
 }
 
 // ListArtifacts returns artifacts, optionally filtered by repository ID.
-func ListArtifacts(ctx context.Context, db *sql.DB, repoID string) ([]core.Artifact, error) {
+func ListArtifacts(ctx context.Context, db *sql.DB, repoID string) (_ []core.Artifact, retErr error) {
+	defer classifyError(&retErr)
 	var rows *sql.Rows
 	var err error
 
@@ -234,7 +240,8 @@ func nullableUUID(s string) interface{} {
 }
 
 // ResolveArtifactID resolves an artifact by UUID or relative path within a repository.
-func ResolveArtifactID(ctx context.Context, db *sql.DB, repoID, idOrPath string) (string, error) {
+func ResolveArtifactID(ctx context.Context, db *sql.DB, repoID, idOrPath string) (_ string, retErr error) {
+	defer classifyError(&retErr)
 	var id string
 	err := db.QueryRowContext(ctx, `SELECT id FROM artifacts WHERE id = ?`, idOrPath).Scan(&id)
 	if err == nil {

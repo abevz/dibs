@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/abevz/dibs/internal/core"
-	"github.com/abevz/dibs/internal/store"
 )
 
 func TestJSONBodyLimits(t *testing.T) {
@@ -52,7 +51,7 @@ func TestJSONBodyLimits(t *testing.T) {
 	}
 }
 
-type emptyEventStore struct{ store.CoordinatorStore }
+type emptyEventStore struct{}
 
 func (emptyEventStore) ListGlobalEvents(context.Context, string, int) (core.EventPage, error) {
 	return core.EventPage{}, nil

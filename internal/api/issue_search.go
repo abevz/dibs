@@ -12,7 +12,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func handleSearchIssues(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleSearchIssues(st store.IssueSearcher, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		params, err := parseIssueSearch(r.URL.RawQuery)
 		if err != nil {

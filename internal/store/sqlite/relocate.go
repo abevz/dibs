@@ -14,7 +14,8 @@ import (
 // RelocateRepo atomically changes the repository and all its worktree paths.
 // Filesystem identity is checked by the API before this transaction; expected
 // paths protect that check against concurrent registration changes.
-func RelocateRepo(ctx context.Context, db *sql.DB, repoID, expectedPath string, req core.RelocateRepoRequest, changes []core.WorktreePathChange) (core.RelocateRepoResult, error) {
+func RelocateRepo(ctx context.Context, db *sql.DB, repoID, expectedPath string, req core.RelocateRepoRequest, changes []core.WorktreePathChange) (_ core.RelocateRepoResult, retErr error) {
+	defer classifyError(&retErr)
 	for attempt := 0; attempt < 2; attempt++ {
 		result, err := relocateRepoOnce(ctx, db, repoID, expectedPath, req, changes)
 		if err != errOperationRace {
@@ -26,7 +27,8 @@ func RelocateRepo(ctx context.Context, db *sql.DB, repoID, expectedPath string, 
 
 // ReplayRepoRelocate checks an already committed result before filesystem
 // validation. A later move may have removed the original destination path.
-func ReplayRepoRelocate(ctx context.Context, db *sql.DB, repoID string, req core.RelocateRepoRequest) (core.RelocateRepoResult, bool, error) {
+func ReplayRepoRelocate(ctx context.Context, db *sql.DB, repoID string, req core.RelocateRepoRequest) (_ core.RelocateRepoResult, _ bool, retErr error) {
+	defer classifyError(&retErr)
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return core.RelocateRepoResult{}, false, err

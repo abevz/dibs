@@ -50,7 +50,8 @@ JOIN issues i ON i.id = e.id
 LEFT JOIN leases l ON l.issue_id = i.id AND l.expires_at > ?5
 ORDER BY i.id COLLATE BINARY`
 
-func (s *Store) SearchIssues(ctx context.Context, params core.IssueSearchParams) (core.IssueSearchPage, error) {
+func (s *Store) SearchIssues(ctx context.Context, params core.IssueSearchParams) (_ core.IssueSearchPage, retErr error) {
+	defer classifyError(&retErr)
 	p, err := params.Normalize()
 	if err != nil {
 		return core.IssueSearchPage{}, err

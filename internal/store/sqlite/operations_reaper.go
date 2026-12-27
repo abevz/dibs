@@ -9,7 +9,8 @@ import (
 // ReapOperations scrubs one batch, keeping operation IDs reserved indefinitely.
 // The lease check and scrub share a single SQLite write statement. Filter live
 // attempts before LIMIT so even the oldest protected claim cannot block progress.
-func (s *Store) ReapOperations(ctx context.Context, now time.Time, batchSize int) (int, error) {
+func (s *Store) ReapOperations(ctx context.Context, now time.Time, batchSize int) (_ int, retErr error) {
+	defer classifyError(&retErr)
 	if batchSize <= 0 {
 		batchSize = 200
 	}

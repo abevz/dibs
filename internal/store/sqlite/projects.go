@@ -11,7 +11,8 @@ import (
 )
 
 // CreateProject inserts a new project and returns it.
-func CreateProject(ctx context.Context, db *sql.DB, key, name, description string) (core.Project, error) {
+func CreateProject(ctx context.Context, db *sql.DB, key, name, description string) (_ core.Project, retErr error) {
+	defer classifyError(&retErr)
 	now := time.Now().UTC().Format(time.RFC3339)
 	id := uuid.New().String()
 
@@ -36,7 +37,8 @@ func CreateProject(ctx context.Context, db *sql.DB, key, name, description strin
 }
 
 // GetProject retrieves a project by its ID.
-func GetProject(ctx context.Context, db *sql.DB, id string) (core.Project, error) {
+func GetProject(ctx context.Context, db *sql.DB, id string) (_ core.Project, retErr error) {
+	defer classifyError(&retErr)
 	row := db.QueryRowContext(ctx,
 		`SELECT id, key, name, description, next_issue_seq, created_at, updated_at
 		 FROM projects WHERE id = ?`, id,
@@ -46,7 +48,8 @@ func GetProject(ctx context.Context, db *sql.DB, id string) (core.Project, error
 
 // GetProjectByKey retrieves a project by its key or UUID. Keys take priority
 // if a user chooses a key that happens to equal another project's UUID.
-func GetProjectByKey(ctx context.Context, db *sql.DB, key string) (core.Project, error) {
+func GetProjectByKey(ctx context.Context, db *sql.DB, key string) (_ core.Project, retErr error) {
+	defer classifyError(&retErr)
 	row := db.QueryRowContext(ctx,
 		`SELECT id, key, name, description, next_issue_seq, created_at, updated_at
 		 FROM projects WHERE key = ? OR id = ?
@@ -56,7 +59,8 @@ func GetProjectByKey(ctx context.Context, db *sql.DB, key string) (core.Project,
 }
 
 // ListProjects returns all projects ordered by created_at descending.
-func ListProjects(ctx context.Context, db *sql.DB) ([]core.Project, error) {
+func ListProjects(ctx context.Context, db *sql.DB) (_ []core.Project, retErr error) {
+	defer classifyError(&retErr)
 	rows, err := db.QueryContext(ctx,
 		`SELECT id, key, name, description, next_issue_seq, created_at, updated_at
 		 FROM projects ORDER BY created_at DESC`,

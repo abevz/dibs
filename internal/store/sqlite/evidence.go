@@ -10,7 +10,8 @@ import (
 	"github.com/google/uuid"
 )
 
-func (s *Store) RegisterEvidence(ctx context.Context, issueID string, req core.RegisterEvidenceRequest) (core.Evidence, error) {
+func (s *Store) RegisterEvidence(ctx context.Context, issueID string, req core.RegisterEvidenceRequest) (_ core.Evidence, retErr error) {
+	defer classifyError(&retErr)
 	if err := core.ValidateRegisterEvidence(req); err != nil {
 		return core.Evidence{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
@@ -55,11 +56,13 @@ func listEvidence(ctx context.Context, q evidenceQuerier, issueID string) ([]cor
 	}
 	return result, rows.Err()
 }
-func (s *Store) ListEvidence(ctx context.Context, issueID string) ([]core.Evidence, error) {
+func (s *Store) ListEvidence(ctx context.Context, issueID string) (_ []core.Evidence, retErr error) {
+	defer classifyError(&retErr)
 	return listEvidence(ctx, s.db, issueID)
 }
 
-func (s *Store) PruneEvidence(ctx context.Context, req core.EvidenceMaintenanceRequest) ([]core.Evidence, error) {
+func (s *Store) PruneEvidence(ctx context.Context, req core.EvidenceMaintenanceRequest) (_ []core.Evidence, retErr error) {
+	defer classifyError(&retErr)
 	if req.Days < 1 {
 		return nil, core.NewAPIError(core.ErrValidationFailed, "days must be positive")
 	}
