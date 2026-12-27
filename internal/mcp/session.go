@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/abevz/dibs/internal/client"
@@ -21,7 +22,10 @@ func (s *Server) ConfigureSession(socket string) error {
 	}
 	records, err := store.ListSession()
 	if err != nil {
-		return err
+		if !errors.Is(err, lifecycle.ErrSkippedRecords) {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "dibs-mcp: warning: skipped unreadable session records")
 	}
 	for _, r := range records {
 		s.leases.track(r)

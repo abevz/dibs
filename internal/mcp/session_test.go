@@ -220,3 +220,38 @@ func TestPendingClaimReportsOriginalOperation(t *testing.T) {
 	args["operation_id"] = req.OperationID
 	claimFromMCPResult(t, mcpWireCall(t, s, "claim_issue", args))
 }
+
+func TestConfigureSessionSkipsBrokenRecords(t *testing.T) {
+	f, start := sessionFixture(t)
+	s := start("a", "socket")
+	claim := mcpClaim(t, s, "test-1")
+	dir := filepath.Join(s.store.Root, s.store.CoordinatorID, s.store.SessionKey)
+	bad := filepath.Join(dir, "7f32be8a-7276-4f82-bf91-820c5d06035c.json")
+	if err := os.WriteFile(bad, []byte(`{"lease_token":"private-data"`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restarted := start("a", "socket")
+	if restarted.store == nil || restarted.leases.stored[storedIssueID] != f.claimResp.LeaseToken {
+		t.Fatal("valid record not tracked")
+	}
+	h, err := restarted.resolveStoredHandle(t.Context(), "test-1", claim.LeaseHandle, claim.LeaseGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.session.End()
+	if err := os.Remove(filepath.Join(dir, storedIssueID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bad, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if start("a", "socket").store == nil {
+		t.Fatal("lost session with only unreadable records")
+	}
+	if err := os.Chmod(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConfigureSession("socket"); err == nil || s.store != nil {
+		t.Fatal("accepted unsafe directory")
+	}
+}

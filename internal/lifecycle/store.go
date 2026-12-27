@@ -193,6 +193,10 @@ func (s Store) Load(id string) (Record, error) {
 		return Record{}, err
 	}
 	defer dir.Close()
+	return s.loadRecord(dir, id)
+}
+
+func (s Store) loadRecord(dir *os.File, id string) (Record, error) {
 	f, err := openFile(dir, id+".json", unix.O_RDONLY)
 	if err != nil {
 		return Record{}, err
@@ -311,6 +315,10 @@ func (s Store) ListByIssue(id string) ([]Record, error) {
 	return records, nil
 }
 
+// ErrSkippedRecords indicates a successful directory scan with individual
+// record failures. Other scan errors invalidate the entire result.
+var ErrSkippedRecords = errors.New("skipped unreadable session records")
+
 // ListSession returns snapshots from this session only. Reload under Lock
 // before using a credential, since adoption or finalization may race a scan.
 func (s Store) ListSession() ([]Record, error) {
@@ -336,7 +344,7 @@ func (s Store) ListSession() ([]Record, error) {
 		if !ok || !validID(id) {
 			continue
 		}
-		r, err := s.Load(id)
+		r, err := s.loadRecord(dir, id)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -346,5 +354,8 @@ func (s Store) ListSession() ([]Record, error) {
 		}
 		records = append(records, r)
 	}
-	return records, errors.Join(failures...)
+	if len(failures) > 0 {
+		return records, errors.Join(ErrSkippedRecords, errors.Join(failures...))
+	}
+	return records, nil
 }
