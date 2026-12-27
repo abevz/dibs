@@ -1,4 +1,4 @@
-package watch
+package tui
 
 import (
 	"bytes"
@@ -77,7 +77,7 @@ func (s *recordingSource) ListReadyIssues(_ context.Context, project, repo strin
 
 func (s *recordingSource) RecentEvents(context.Context, int) (core.EventPage, error) {
 	s.calls = append(s.calls, "recent")
-	return core.EventPage{NextSince: "anchor"}, nil
+	return core.EventPage{Events: []core.Event{{Sequence: 1}}, NextSince: "anchor"}, nil
 }
 
 func (s *recordingSource) WatchEvents(_ context.Context, cursor string, _, wait int) (core.EventPage, error) {
@@ -303,6 +303,27 @@ func TestWatchSelectionFiltersResizeAndCopy(t *testing.T) {
 	press(m, "4")
 	if len(m.visibleIDs()) != 0 || !strings.Contains(m.View(), "No matching issues.") {
 		t.Fatal("empty discussion slice included regular issues")
+	}
+}
+
+type emptyHistorySource struct{ *recordingSource }
+
+func (s emptyHistorySource) RecentEvents(context.Context, int) (core.EventPage, error) {
+	// An empty daemon still returns a cursor, but sequence zero cannot
+	// identify an event for the next long poll.
+	return core.EventPage{Events: []core.Event{}, NextSince: "zero"}, nil
+}
+
+func TestWatchFirstUseEmptyHistory(t *testing.T) {
+	source := emptyHistorySource{&recordingSource{}}
+	m := NewModel(t.Context(), source, Options{})
+	installBoard(t, m)
+	if m.live.cursor != "" || !m.live.polling {
+		t.Fatalf("first poll must start without a cursor, got %q, polling=%v", m.live.cursor, m.live.polling)
+	}
+	m.Update(watchPageMsg{at: testNow, page: core.EventPage{NextSince: "first", Events: []core.Event{{Sequence: 1, IssueID: "i"}}}})
+	if m.live.cursor != "first" || !m.live.dirty["i"] {
+		t.Fatal("first event was missed")
 	}
 }
 

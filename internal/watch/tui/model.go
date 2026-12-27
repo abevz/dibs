@@ -1,4 +1,4 @@
-package watch
+package tui
 
 import (
 	"cmp"
@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/abevz/dibs/internal/core"
+	"github.com/abevz/dibs/internal/watch"
 	"github.com/aymanbagabas/go-osc52/v2"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -103,7 +104,7 @@ type Options struct {
 func NewModel(ctx context.Context, source InteractiveSource, options Options) *Model {
 	interval := options.Interval
 	if interval <= 0 {
-		interval = DefaultResyncInterval
+		interval = watch.DefaultResyncInterval
 	}
 	return &Model{
 		appState: appState{
@@ -402,7 +403,7 @@ func (m *Model) scopedIDs() []string {
 }
 
 func activeLease(issue core.Issue, now time.Time) bool {
-	return issue.Holder != "" && leaseActive(issue.LeaseExpiresAt, now)
+	return issue.Holder != "" && watch.LeaseActive(issue.LeaseExpiresAt, now)
 }
 
 func staleLease(issue core.Issue, now time.Time) bool {

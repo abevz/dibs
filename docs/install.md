@@ -32,7 +32,7 @@ To install a specific published version, download its script from that tag:
 curl -fsSL https://github.com/abevz/dibs/releases/download/vX.Y.Z/install.sh | sh /dev/stdin
 ```
 
-Replace `vX.Y.Z` with a release tag. Repeating the installer replaces the three
+Replace `vX.Y.Z` with a release tag. Repeating the installer replaces the bundled
 program binaries and preserves the daemon database and local state. Installing
 a different tag updates or downgrades only those binaries; check compatibility
 with the existing database before a downgrade. To inspect the running client
@@ -42,6 +42,19 @@ The installer does not switch an already running service to a new binary. A
 service switch or restart is an explicit operator action described in
 [operations](operations.md#explicit-service-switch). Existing installations
 using the former `af-coordinator` paths keep their existing canonical database.
+
+## Standalone watch board
+
+Build this checkout with `make build-install` to install `dibs-tui` alongside
+the three core programs. For releases that include the standalone board, the
+versioned installer and formula use `dibs_full_OS_ARCH.tar.gz` and install all
+four programs. Older pinned examples on this page predate the split.
+
+`dibs update` and rollback manage only the three core programs. To add or
+refresh the board separately, verify the full archive against the same
+release's `checksums.txt` and place its `dibs-tui` executable beside `dibs`
+or on PATH. Check the version with `dibs-tui --version`. For removal,
+also delete `~/.local/bin/dibs-tui` if installed there.
 
 ## First use
 
@@ -79,7 +92,7 @@ rm "$HOME/.local/bin/dibs" "$HOME/.local/bin/dibsd" "$HOME/.local/bin/dibs-mcp"
 rm "$HOME/.local/share/licenses/dibs/LICENSE"
 ```
 
-The installer creates only the three canonical binaries. During upgrades it
+The installer creates only canonical binaries. During upgrades it
 removes old `afctl`, `af-coordinatord`, and `afc-mcp` symlinks only when they
 still point to the corresponding dibs binaries. Independent files are kept. The database, backups,
 configuration, and logs stay on disk so removal of the programs does not

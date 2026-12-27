@@ -38,7 +38,7 @@ func runSuite(m *testing.M) int {
 
 	build := exec.Command("go", "build", "-buildvcs=false", "-ldflags",
 		"-X github.com/abevz/dibs/internal/build.Revision="+revision, "-o", binDir,
-		"./cmd/dibsd", "./cmd/dibs", "./cmd/dibs-mcp", "./internal/e2e/testdata/gh")
+		"./cmd/dibsd", "./cmd/dibs", "./cmd/dibs-tui", "./cmd/dibs-mcp", "./internal/e2e/testdata/gh")
 	build.Dir = "../.."
 	build.Env = append(os.Environ(), "GOPROXY=off")
 	build.Stdout, build.Stderr = os.Stderr, os.Stderr
