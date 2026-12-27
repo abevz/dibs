@@ -9,7 +9,8 @@ import (
 	coordinatorexport "github.com/abevz/dibs/internal/export"
 )
 
-func (s *Store) ListRepoRemotes(ctx context.Context) ([]core.RepoRemote, error) {
+func (s *Store) ListRepoRemotes(ctx context.Context) (_ []core.RepoRemote, retErr error) {
+	defer classifyError(&retErr)
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, repository_id, remote_name, fetch_url, push_url, is_primary, created_at, updated_at
 		 FROM repo_remotes
@@ -45,7 +46,8 @@ func (s *Store) ListRepoRemotes(ctx context.Context) ([]core.RepoRemote, error) 
 	return remotes, nil
 }
 
-func (s *Store) ListExportDependencies(ctx context.Context) ([]coordinatorexport.Dependency, error) {
+func (s *Store) ListExportDependencies(ctx context.Context) (_ []coordinatorexport.Dependency, retErr error) {
+	defer classifyError(&retErr)
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT source.id, source.short_id, target.id, target.short_id, d.kind, d.created_at
 		 FROM dependencies d
@@ -79,7 +81,8 @@ func (s *Store) ListExportDependencies(ctx context.Context) ([]coordinatorexport
 	return dependencies, nil
 }
 
-func (s *Store) ListReferences(ctx context.Context) ([]coordinatorexport.Reference, error) {
+func (s *Store) ListReferences(ctx context.Context) (_ []coordinatorexport.Reference, retErr error) {
+	defer classifyError(&retErr)
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT i.id, i.short_id, a.id, a.relative_path, a.kind, ia.relation, ia.created_at
 		 FROM issue_artifacts ia
@@ -114,7 +117,8 @@ func (s *Store) ListReferences(ctx context.Context) ([]coordinatorexport.Referen
 	return references, nil
 }
 
-func (s *Store) ListAllNotes(ctx context.Context) ([]core.Note, error) {
+func (s *Store) ListAllNotes(ctx context.Context) (_ []core.Note, retErr error) {
+	defer classifyError(&retErr)
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, issue_id, author, body, created_at
 		 FROM notes
@@ -139,7 +143,8 @@ func (s *Store) ListAllNotes(ctx context.Context) ([]core.Note, error) {
 	return notes, nil
 }
 
-func (s *Store) ListAllEvents(ctx context.Context) ([]core.Event, error) {
+func (s *Store) ListAllEvents(ctx context.Context) (_ []core.Event, retErr error) {
+	defer classifyError(&retErr)
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT sequence, id, issue_id, actor, event_type, payload_json, created_at
 		 FROM events

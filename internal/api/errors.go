@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/abevz/dibs/internal/core"
-	sqliteDriver "modernc.org/sqlite"
+	"github.com/abevz/dibs/internal/store"
 )
 
 // writeError writes a JSON error response matching the API v1 error envelope.
@@ -24,8 +24,7 @@ func writeAPIError(w http.ResponseWriter, status int, apiErr core.APIError) {
 // classifying local store failures for mutation telemetry.
 func writeInternalError(w http.ResponseWriter, err error, msg string) {
 	result := "transaction_failure"
-	var sqliteErr *sqliteDriver.Error
-	if errors.As(err, &sqliteErr) && (sqliteErr.Code()&0xff == 5 || sqliteErr.Code()&0xff == 6) {
+	if errors.Is(err, store.ErrBusy) {
 		result = "db_busy"
 	}
 	w.Header().Set("X-Dibs-Result-Code", result)

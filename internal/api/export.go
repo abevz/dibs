@@ -7,7 +7,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func handleExportJSONL(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleExportJSONL(st store.ExportStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.WriteHeader(http.StatusOK)

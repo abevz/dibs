@@ -12,7 +12,8 @@ import (
 
 // CreateRepo inserts a new repository and its remotes in a transaction.
 // The projectKey is resolved to a project ID internally.
-func CreateRepo(ctx context.Context, db *sql.DB, projectKey string, req core.CreateRepoRequest) (core.Repository, []core.RepoRemote, error) {
+func CreateRepo(ctx context.Context, db *sql.DB, projectKey string, req core.CreateRepoRequest) (_ core.Repository, _ []core.RepoRemote, retErr error) {
+	defer classifyError(&retErr)
 	// Resolve project key to ID.
 	proj, err := GetProjectByKey(ctx, db, projectKey)
 	if err != nil {
@@ -82,7 +83,8 @@ func CreateRepo(ctx context.Context, db *sql.DB, projectKey string, req core.Cre
 }
 
 // GetRepo retrieves a repository by ID or logical name.
-func GetRepo(ctx context.Context, db *sql.DB, idOrName string) (core.Repository, error) {
+func GetRepo(ctx context.Context, db *sql.DB, idOrName string) (_ core.Repository, retErr error) {
+	defer classifyError(&retErr)
 	return getRepoWith(ctx, db, idOrName)
 }
 
@@ -97,7 +99,8 @@ func getRepoWith(ctx context.Context, db queryContext, idOrName string) (core.Re
 }
 
 // GetRepoInProject retrieves a repository by exact UUID or by logical name scoped to a project.
-func GetRepoInProject(ctx context.Context, db *sql.DB, projectID, idOrName string) (core.Repository, error) {
+func GetRepoInProject(ctx context.Context, db *sql.DB, projectID, idOrName string) (_ core.Repository, retErr error) {
+	defer classifyError(&retErr)
 	if projectID == "" {
 		return GetRepo(ctx, db, idOrName)
 	}
@@ -115,7 +118,8 @@ func GetRepoInProject(ctx context.Context, db *sql.DB, projectID, idOrName strin
 }
 
 // ListRepos lists repositories optionally filtered by project ID.
-func ListRepos(ctx context.Context, db *sql.DB, projectID string) ([]core.Repository, error) {
+func ListRepos(ctx context.Context, db *sql.DB, projectID string) (_ []core.Repository, retErr error) {
+	defer classifyError(&retErr)
 	var rows *sql.Rows
 	var err error
 
@@ -153,7 +157,8 @@ func ListRepos(ctx context.Context, db *sql.DB, projectID string) ([]core.Reposi
 }
 
 // ListReposByProjectKey lists repositories by project key (resolved internally).
-func ListReposByProjectKey(ctx context.Context, db *sql.DB, projectKey string) ([]core.Repository, error) {
+func ListReposByProjectKey(ctx context.Context, db *sql.DB, projectKey string) (_ []core.Repository, retErr error) {
+	defer classifyError(&retErr)
 	proj, err := GetProjectByKey(ctx, db, projectKey)
 	if err != nil {
 		return nil, err

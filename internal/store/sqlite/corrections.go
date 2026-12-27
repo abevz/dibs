@@ -14,7 +14,8 @@ import (
 
 const operationKindCorrection = "record_correction"
 
-func RecordCorrection(ctx context.Context, db *sql.DB, issueID string, req core.CreateCorrectionRequest) (core.Event, error) {
+func RecordCorrection(ctx context.Context, db *sql.DB, issueID string, req core.CreateCorrectionRequest) (_ core.Event, retErr error) {
+	defer classifyError(&retErr)
 	if err := core.ValidateCreateCorrection(req); err != nil {
 		return core.Event{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}

@@ -17,7 +17,8 @@ import (
 const controlChangeOperation = "operator_control"
 const controlAckOperation = "control_ack"
 
-func (s *Store) ChangeControl(ctx context.Context, req core.ControlChangeRequest) (core.ControlChange, error) {
+func (s *Store) ChangeControl(ctx context.Context, req core.ControlChangeRequest) (_ core.ControlChange, retErr error) {
+	defer classifyError(&retErr)
 	if err := req.Normalize(); err != nil {
 		return core.ControlChange{}, core.NewAPIError(core.ErrValidationFailed, err.Error())
 	}
@@ -253,7 +254,8 @@ func controlContext(ctx context.Context, tx *sql.Tx, req core.ControlStatusReque
 	return id, holder, actual, err
 }
 
-func (s *Store) ControlStatus(ctx context.Context, req core.ControlStatusRequest, enroll bool) (core.ControlStatus, error) {
+func (s *Store) ControlStatus(ctx context.Context, req core.ControlStatusRequest, enroll bool) (_ core.ControlStatus, retErr error) {
+	defer classifyError(&retErr)
 	if len(req.Observed) > 64 {
 		return core.ControlStatus{}, core.NewAPIError(core.ErrValidationFailed, "too many observed targets")
 	}
@@ -322,7 +324,8 @@ func (s *Store) ControlStatus(ctx context.Context, req core.ControlStatusRequest
 	return out, tx.Commit()
 }
 
-func (s *Store) AcknowledgeControl(ctx context.Context, req core.ControlAckRequest) (core.ControlAck, error) {
+func (s *Store) AcknowledgeControl(ctx context.Context, req core.ControlAckRequest) (_ core.ControlAck, retErr error) {
+	defer classifyError(&retErr)
 	if req.IssueID == "" || req.LeaseGeneration <= 0 || req.LeaseToken == "" || req.Revision <= 0 || len(req.Observed) != 0 {
 		return core.ControlAck{}, core.NewAPIError(core.ErrValidationFailed, "acknowledgement requires a lease and control revision")
 	}

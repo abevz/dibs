@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,7 +14,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func handleCreateIssue(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleCreateIssue(st store.IssueCreator, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.CreateIssueRequest
 		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
@@ -50,7 +51,7 @@ func handleCreateIssue(st store.CoordinatorStore, logger *slog.Logger) http.Hand
 					return
 				}
 			}
-			if isUniqueConstraintError(err) {
+			if errors.Is(err, store.ErrUniqueConstraint) {
 				writeError(w, http.StatusConflict, "short_id_taken",
 					"an issue with this short_id already exists")
 				return
@@ -66,7 +67,7 @@ func handleCreateIssue(st store.CoordinatorStore, logger *slog.Logger) http.Hand
 
 // resolveIssueID resolves the issue_id path parameter (supports both UUID and short_id)
 // and writes an error response if the issue is not found. Returns the UUID id and true on success.
-func resolveIssueID(st store.CoordinatorStore, w http.ResponseWriter, r *http.Request) (string, bool) {
+func resolveIssueID(st store.IssueResolver, w http.ResponseWriter, r *http.Request) (string, bool) {
 	id, err := st.ResolveIssueID(r.Context(), r.PathValue("issue_id"))
 	if err != nil {
 		if apiErr, ok := errAsAPIError(err); ok && apiErr.Code == core.ErrNotFound {
@@ -79,7 +80,7 @@ func resolveIssueID(st store.CoordinatorStore, w http.ResponseWriter, r *http.Re
 	return id, true
 }
 
-func handleGetIssue(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleGetIssue(st store.IssueGetter, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -104,7 +105,7 @@ func handleGetIssue(st store.CoordinatorStore, logger *slog.Logger) http.Handler
 	}
 }
 
-func handleListIssues(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListIssues(st store.IssueLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		projects, err := core.NormalizeIssueListValues(r.URL.Query()["project"])
 		if err != nil {
@@ -192,7 +193,7 @@ func parseListPage(raw, name string, max int) (int, error) {
 	return n, nil
 }
 
-func handleClaimIssue(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleClaimIssue(st store.IssueClaimer, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.ClaimRequest
 		decodeErr := readJSONBody(w, r, &req, maxJSONBodyBytes)
@@ -267,7 +268,7 @@ func handleClaimIssue(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 	}
 }
 
-func handleHeartbeatLease(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleHeartbeatLease(st store.LeaseHeartbeatStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -318,7 +319,7 @@ func handleHeartbeatLease(st store.CoordinatorStore, logger *slog.Logger) http.H
 	}
 }
 
-func handleReleaseLease(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleReleaseLease(st store.LeaseReleaser, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -366,7 +367,7 @@ func handleReleaseLease(st store.CoordinatorStore, logger *slog.Logger) http.Han
 	}
 }
 
-func handleHandoffLease(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleHandoffLease(st store.LeaseHandoffStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -422,7 +423,7 @@ func handleHandoffLease(st store.CoordinatorStore, logger *slog.Logger) http.Han
 	}
 }
 
-func handleListReadyIssues(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListReadyIssues(st store.ReadyIssueLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		projectFilter := r.URL.Query().Get("project")
 		repoFilter := r.URL.Query().Get("repo")
@@ -484,7 +485,7 @@ func handleListReadyIssues(st store.CoordinatorStore, logger *slog.Logger) http.
 	}
 }
 
-func handleUpdateIssue(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleUpdateIssue(st store.IssueUpdater, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -534,7 +535,7 @@ func handleUpdateIssue(st store.CoordinatorStore, logger *slog.Logger) http.Hand
 	}
 }
 
-func handleCloseIssue(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleCloseIssue(st store.IssueCloser, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -596,7 +597,7 @@ func handleCloseIssue(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 	}
 }
 
-func handleOperatorCloseIssue(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleOperatorCloseIssue(st store.OperatorIssueCloser, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !checkOperatorToken(w, r) {
 			return
@@ -632,7 +633,7 @@ func handleOperatorCloseIssue(st store.CoordinatorStore, logger *slog.Logger) ht
 	}
 }
 
-func handleOperatorReopenIssue(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleOperatorReopenIssue(st store.OperatorIssueReopener, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !checkOperatorToken(w, r) {
 			return
@@ -662,7 +663,7 @@ func handleOperatorReopenIssue(st store.CoordinatorStore, logger *slog.Logger) h
 	}
 }
 
-func handleOperatorReleaseIssue(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleOperatorReleaseIssue(st store.OperatorIssueReleaser, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !checkOperatorToken(w, r) {
 			return
@@ -692,7 +693,7 @@ func handleOperatorReleaseIssue(st store.CoordinatorStore, logger *slog.Logger) 
 	}
 }
 
-func handleOperatorResetAttempts(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleOperatorResetAttempts(st store.OperatorAttemptResetter, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !checkOperatorToken(w, r) {
 			return
@@ -758,7 +759,7 @@ func writeIssueMutationError(w http.ResponseWriter, logger *slog.Logger, operati
 	writeInternalError(w, err, "failed to "+operation)
 }
 
-func handleAddDependency(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleAddDependency(st store.DependencyAdder, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -810,7 +811,7 @@ func handleAddDependency(st store.CoordinatorStore, logger *slog.Logger) http.Ha
 	}
 }
 
-func handleRemoveDependency(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleRemoveDependency(st store.DependencyRemover, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -839,7 +840,7 @@ func handleRemoveDependency(st store.CoordinatorStore, logger *slog.Logger) http
 	}
 }
 
-func handleLinkArtifact(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleLinkArtifact(st store.ArtifactLinker, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -877,7 +878,7 @@ func handleLinkArtifact(st store.CoordinatorStore, logger *slog.Logger) http.Han
 	}
 }
 
-func handleUnlinkArtifact(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleUnlinkArtifact(st store.ArtifactUnlinker, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -907,7 +908,7 @@ func handleUnlinkArtifact(st store.CoordinatorStore, logger *slog.Logger) http.H
 	}
 }
 
-func handleListIssueLinks(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListIssueLinks(st store.IssueLinkLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -929,7 +930,7 @@ func handleListIssueLinks(st store.CoordinatorStore, logger *slog.Logger) http.H
 	}
 }
 
-func handleAddTag(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleAddTag(st store.TagAdder, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -974,7 +975,7 @@ func handleAddTag(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFu
 	}
 }
 
-func handleRemoveTag(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleRemoveTag(st store.TagRemover, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -1003,7 +1004,7 @@ func handleRemoveTag(st store.CoordinatorStore, logger *slog.Logger) http.Handle
 	}
 }
 
-func handleCreateNote(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleCreateNote(st store.NoteCreator, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -1045,7 +1046,7 @@ func handleCreateNote(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 	}
 }
 
-func handleListNotes(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListNotes(st store.NoteLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -1067,7 +1068,7 @@ func handleListNotes(st store.CoordinatorStore, logger *slog.Logger) http.Handle
 	}
 }
 
-func handleListEvents(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListEvents(st store.IssueEventLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -1089,7 +1090,7 @@ func handleListEvents(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 	}
 }
 
-func handleWatchEvents(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleWatchEvents(st store.GlobalEventLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		since := r.URL.Query().Get("since")
 
@@ -1147,7 +1148,7 @@ func handleWatchEvents(st store.CoordinatorStore, logger *slog.Logger) http.Hand
 	}
 }
 
-func handleRecentEvents(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleRecentEvents(st store.RecentEventLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limit := 100
 		if raw := r.URL.Query().Get("limit"); raw != "" {

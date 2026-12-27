@@ -68,49 +68,7 @@ func RunDaemon(ctx context.Context, logger *slog.Logger, cfg config.Config, st s
 	mutationStats := &mutationCounters{}
 
 	// Health endpoints.
-	healthHandler := func(w http.ResponseWriter, r *http.Request) {
-		operatorTokenConfigured := config.EnvOrDefault("DIBS_OPERATOR_TOKEN", "") != ""
-		h := core.Health{
-			Name:                    "dibs",
-			Status:                  "ok",
-			DBPath:                  cfg.DBPath,
-			SocketPath:              cfg.SocketPath,
-			Time:                    time.Now().UTC(),
-			Version:                 build.Version,
-			Revision:                build.Revision,
-			OperatorTokenConfigured: &operatorTokenConfigured,
-		}
-
-		if err := st.Ping(r.Context()); err != nil {
-			h.Status = "degraded"
-			logger.Warn("health check db ping failed", "error", err)
-		}
-		if safetyStore, ok := st.(interface {
-			SafetySnapshot(context.Context, time.Time) (core.SafetySnapshot, error)
-		}); ok {
-			safety, err := safetyStore.SafetySnapshot(r.Context(), time.Now().UTC())
-			if err != nil {
-				h.Status = "degraded"
-				logger.Warn("health check safety snapshot failed", "error", err)
-			} else {
-				h.Safety = &core.SafetyHealth{
-					SingletonLockHeld:           cfg.SingletonLockHeld,
-					MigrationsVerifiedAtStartup: cfg.MigrationsVerifiedAtStartup,
-					IntegrityVerifiedAtStartup:  cfg.IntegrityVerifiedAtStartup,
-					IntegrityPolicy:             "startup_integrity_check",
-					ActiveLeases:                safety.ActiveLeases,
-					ExpiredLeases:               safety.ExpiredLeases,
-					StaleRejections:             safety.StaleRejections,
-					DurableClaimConflicts:       safety.ClaimConflicts,
-					LatestMigration:             safety.LatestMigration,
-					MutationCounters:            mutationStats.snapshot(),
-				}
-			}
-		}
-
-		writeJSON(w, http.StatusOK, h)
-	}
-
+	healthHandler := handleHealth(st, logger, cfg, mutationStats)
 	mux.HandleFunc("/healthz", healthHandler)
 	mux.HandleFunc("/v1/health", healthHandler)
 	mux.HandleFunc("GET /v1/export/jsonl", handleExportJSONL(st, logger))
@@ -179,9 +137,7 @@ func RunDaemon(ctx context.Context, logger *slog.Logger, cfg config.Config, st s
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	if sweeper, ok := st.(interface {
-		RetireExpiredLeases(context.Context, time.Time) (int, error)
-	}); ok {
+	if sweeper, ok := st.(store.LeaseExpirySweeper); ok {
 		interval := 15 * time.Second
 		if raw := os.Getenv("DIBS_EXPIRY_SWEEP_INTERVAL"); raw != "" {
 			d, err := time.ParseDuration(raw)
@@ -193,9 +149,7 @@ func RunDaemon(ctx context.Context, logger *slog.Logger, cfg config.Config, st s
 		defer startSweep(ctx, logger, interval, "lease expiry sweep failed", sweeper.RetireExpiredLeases)()
 	}
 
-	if reaper, ok := st.(interface {
-		ReapOperations(context.Context, time.Time, int) (int, error)
-	}); ok {
+	if reaper, ok := st.(store.OperationReaper); ok {
 		interval := time.Hour
 		if raw := os.Getenv("DIBS_OPERATIONS_REAP_INTERVAL"); raw != "" {
 			d, err := time.ParseDuration(raw)
@@ -235,6 +189,49 @@ func RunDaemon(ctx context.Context, logger *slog.Logger, cfg config.Config, st s
 		}
 
 		return nil
+	}
+}
+
+func handleHealth(st store.HealthStore, logger *slog.Logger, cfg config.Config, mutationStats *mutationCounters) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		operatorTokenConfigured := config.EnvOrDefault("DIBS_OPERATOR_TOKEN", "") != ""
+		h := core.Health{
+			Name:                    "dibs",
+			Status:                  "ok",
+			DBPath:                  cfg.DBPath,
+			SocketPath:              cfg.SocketPath,
+			Time:                    time.Now().UTC(),
+			Version:                 build.Version,
+			Revision:                build.Revision,
+			OperatorTokenConfigured: &operatorTokenConfigured,
+		}
+
+		if err := st.Ping(r.Context()); err != nil {
+			h.Status = "degraded"
+			logger.Warn("health check db ping failed", "error", err)
+		}
+		if safetyStore, ok := st.(store.SafetyStore); ok {
+			safety, err := safetyStore.SafetySnapshot(r.Context(), time.Now().UTC())
+			if err != nil {
+				h.Status = "degraded"
+				logger.Warn("health check safety snapshot failed", "error", err)
+			} else {
+				h.Safety = &core.SafetyHealth{
+					SingletonLockHeld:           cfg.SingletonLockHeld,
+					MigrationsVerifiedAtStartup: cfg.MigrationsVerifiedAtStartup,
+					IntegrityVerifiedAtStartup:  cfg.IntegrityVerifiedAtStartup,
+					IntegrityPolicy:             "startup_integrity_check",
+					ActiveLeases:                safety.ActiveLeases,
+					ExpiredLeases:               safety.ExpiredLeases,
+					StaleRejections:             safety.StaleRejections,
+					DurableClaimConflicts:       safety.ClaimConflicts,
+					LatestMigration:             safety.LatestMigration,
+					MutationCounters:            mutationStats.snapshot(),
+				}
+			}
+		}
+
+		writeJSON(w, http.StatusOK, h)
 	}
 }
 

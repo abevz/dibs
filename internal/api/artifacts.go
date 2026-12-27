@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -8,7 +9,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func handleCreateArtifactRoot(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleCreateArtifactRoot(st store.ArtifactRootCreator, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.CreateArtifactRootRequest
 		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
@@ -33,7 +34,7 @@ func handleCreateArtifactRoot(st store.CoordinatorStore, logger *slog.Logger) ht
 
 		root, err := st.CreateArtifactRoot(r.Context(), repo.ID, req)
 		if err != nil {
-			if isUniqueConstraintError(err) {
+			if errors.Is(err, store.ErrUniqueConstraint) {
 				writeError(w, http.StatusConflict, "artifact_root_exists",
 					"an artifact root with this path already exists in the repository")
 				return
@@ -47,7 +48,7 @@ func handleCreateArtifactRoot(st store.CoordinatorStore, logger *slog.Logger) ht
 	}
 }
 
-func handleListArtifactRoots(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListArtifactRoots(st store.ArtifactRootLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		repoFilter := r.URL.Query().Get("repo")
 
@@ -80,7 +81,7 @@ func handleListArtifactRoots(st store.CoordinatorStore, logger *slog.Logger) htt
 	}
 }
 
-func handleCreateArtifact(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleCreateArtifact(st store.ArtifactCreator, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.CreateArtifactRequest
 		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
@@ -105,7 +106,7 @@ func handleCreateArtifact(st store.CoordinatorStore, logger *slog.Logger) http.H
 
 		artifact, err := st.CreateArtifact(r.Context(), repo.ID, req)
 		if err != nil {
-			if isUniqueConstraintError(err) {
+			if errors.Is(err, store.ErrUniqueConstraint) {
 				writeError(w, http.StatusConflict, "artifact_exists",
 					"an artifact with this relative_path already exists in the repository")
 				return
@@ -119,7 +120,7 @@ func handleCreateArtifact(st store.CoordinatorStore, logger *slog.Logger) http.H
 	}
 }
 
-func handleListArtifacts(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListArtifacts(st store.ArtifactLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		repoFilter := r.URL.Query().Get("repo")
 

@@ -20,7 +20,8 @@ func NewStore(db *sql.DB) *Store {
 	return &Store{db: db}
 }
 
-func (s *Store) Ping(ctx context.Context) error {
+func (s *Store) Ping(ctx context.Context) (retErr error) {
+	defer classifyError(&retErr)
 	return s.db.PingContext(ctx)
 }
 
