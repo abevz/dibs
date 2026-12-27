@@ -16,9 +16,10 @@ import (
 	"github.com/abevz/dibs/internal/untrusted"
 )
 
-const hooksUsage = "Usage: dibs hooks <install|session-start|complete|handoff|activity|activity-hook>\nRun an agent with: dibs issue run <issue-id> --require-complete -- <agent command>"
+const hooksUsage = "Usage: dibs hooks <install|session-start|complete|handoff|activity|activity-hook|renew>\nRun an agent with: dibs issue run <issue-id> --require-complete -- <agent command>"
 
 func init() {
+	commandDescriptions["hooks renew"] = "Renew due leases in this session on activity."
 	commandDescriptions["hooks handoff"] = "Request handoff on successful child exit."
 }
 
@@ -36,9 +37,29 @@ func runHooks(ctx context.Context, c *client.Client, args []string) error {
 	case "handoff":
 		return hookHandoff(ctx, c, args[1:])
 	case "activity":
-		return runHooksActivity(ctx, c, args[1:])
+		if err := runHooksActivity(ctx, c, args[1:]); err != nil {
+			return err
+		}
+		if args[1] != "clear" {
+			renewHookActivity(ctx, c, args[2:])
+		}
+		return nil
+	case "renew":
+		var issue string
+		if len(args) > 1 {
+			if len(args) != 3 || args[1] != "--issue" || strings.TrimSpace(args[2]) == "" {
+				return argumentError("expected hooks renew [--issue <id>]")
+			}
+			issue = args[2]
+		}
+		renewActivity(ctx, c, issue, 0)
+		return nil
 	case "activity-hook":
-		return runActivityHook(ctx, c, os.Stdin)
+		if err := runActivityHook(ctx, c, os.Stdin); err != nil {
+			return err
+		}
+		renewHookActivity(ctx, c, nil)
+		return nil
 	default:
 		return usageErr(hooksUsage, "unknown hooks subcommand")
 	}
@@ -349,4 +370,25 @@ func isStandaloneDibsHookCommand(command, agent string) bool {
 		return false
 	}
 	return filepath.IsAbs(strings.ReplaceAll(inside, "'\\''", "'"))
+}
+
+func renewHookActivity(ctx context.Context, c *client.Client, args []string) {
+	issue, generation := os.Getenv("DIBS_ISSUE_ID"), os.Getenv("DIBS_LEASE_GENERATION")
+	for i := 0; i+1 < len(args); i += 2 {
+		switch args[i] {
+		case "--issue":
+			issue = args[i+1]
+		case "--lease-generation":
+			generation = args[i+1]
+		}
+	}
+	var fence int64
+	if generation != "" {
+		n, err := strconv.ParseInt(generation, 10, 64)
+		if err != nil || n <= 0 || issue == "" {
+			return
+		}
+		fence = n
+	}
+	renewActivity(ctx, c, issue, fence)
 }

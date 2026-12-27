@@ -611,3 +611,7 @@ func TestMCPOperatorAttemptReset(t *testing.T) {
 		t.Fatalf("reset outcome=%v req=%+v err=%v", out, fake.lastOperatorResetReq, err)
 	}
 }
+
+func (f *fakeClient) ControlStatus(context.Context, core.ControlStatusRequest) (core.ControlStatus, error) {
+	return core.ControlStatus{}, nil
+}

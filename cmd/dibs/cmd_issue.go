@@ -1392,7 +1392,10 @@ func runIssueUpdate(ctx context.Context, c *client.Client, args []string) error 
 	if session != nil && (req.ReleaseLease || (req.LeaseToken == "" && session.Record.State == lifecycle.Active)) {
 		err = session.Finish(nil)
 	} else {
-		err = session.Refresh(issue.Version, issue.LeaseExpiresAt)
+		err = session.Refresh(issue.Version, "")
+		if err == nil && session != nil && req.LeaseToken != "" {
+			renewUpdate(ctx, c, session, &issue)
+		}
 	}
 	if err != nil {
 		return err
@@ -2428,6 +2431,7 @@ func runIssueNoteAdd(ctx context.Context, c *client.Client, args []string) error
 	if err != nil {
 		fail(err)
 	}
+	renewActivity(ctx, c, note.IssueID, 0)
 	if jsonOutput {
 		json.NewEncoder(os.Stdout).Encode(note)
 		return nil

@@ -33,6 +33,10 @@ func main() {
 	_ = os.Unsetenv("DIBS_OPERATOR_TOKEN")
 	coordinator := client.New(cfg.SocketPath)
 	server := mcp.NewServer(coordinator, actor, build.Revision)
+	if err := server.ConfigureSession(cfg.SocketPath); err != nil {
+		fmt.Fprintln(os.Stderr, "dibs-mcp: cannot open private session store")
+		os.Exit(1)
+	}
 	if operator {
 		if token == "" {
 			fmt.Fprintln(os.Stderr, "dibs-mcp --operator requires DIBS_OPERATOR_TOKEN in its separate operator environment")

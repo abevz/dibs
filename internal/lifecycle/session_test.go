@@ -165,6 +165,7 @@ func TestAdopt(t *testing.T) {
 	dst := src
 	dst.SessionKey = "new"
 	r := activeRecord()
+	r.LeaseHandle = "lh_0123456789abcdef0123456789abcdef"
 	c := &coordinator{version: 6, lease: &core.IssueLease{Holder: r.Holder, LeaseGeneration: 4, AttemptID: r.AttemptID, ExpiresAt: r.ExpiresAt}}
 	s := begin(t, dst, c)
 	defer s.End()
@@ -210,7 +211,7 @@ func TestAdopt(t *testing.T) {
 	if _, err := src.Load(testID); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("retained source")
 	}
-	if got, err := dst.Load(testID); err != nil || got.SessionKey != "new" || got.IssueVersion != 6 || got.LeaseToken != r.LeaseToken {
+	if got, err := dst.Load(testID); err != nil || got.SessionKey != "new" || got.LeaseHandle != "" || got.IssueVersion != 6 || got.LeaseToken != r.LeaseToken {
 		t.Fatal("wrong adopted record", err)
 	}
 }
