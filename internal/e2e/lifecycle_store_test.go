@@ -22,6 +22,7 @@ type sessionFile struct {
 	Attempt    string `json:"attempt_id"`
 	Version    int    `json:"issue_version"`
 	Expires    string `json:"expires_at"`
+	TTLSeconds int    `json:"ttl_seconds"`
 	Op         string `json:"pending_op_id"`
 	LastClaim  struct {
 		Op string `json:"operation_id"`

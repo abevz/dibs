@@ -306,6 +306,11 @@ func (s *Session) Version(explicit int) (int, error) {
 }
 
 func (s *Session) Refresh(version int, expiry string) error {
+	return s.RefreshHeartbeat(version, expiry, 0)
+}
+
+// RefreshHeartbeat saves the effective TTL without changing the claim replay fingerprint.
+func (s *Session) RefreshHeartbeat(version int, expiry string, ttl int) error {
 	if s == nil || s.Record.State == "" {
 		return nil
 	}
@@ -319,6 +324,9 @@ func (s *Session) Refresh(version int, expiry string) error {
 	}
 	if expiry != "" {
 		r.ExpiresAt, r.LastRenewedAt = expiry, time.Now().UTC()
+		if ttl > 0 {
+			r.TTLSeconds = ttl
+		}
 	}
 	return s.save(r)
 }

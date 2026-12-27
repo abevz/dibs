@@ -66,6 +66,7 @@ func TestStoredHandleIsolationAndRecovery(t *testing.T) {
 	prior := f.lastHeartbeatReq.OperationID
 	for _, tool := range []string{"add_note", "update_issue"} {
 		r.LastRenewedAt = time.Now().Add(-2 * time.Minute)
+		r.ExpiresAt = time.Now().UTC().Add(30 * time.Second).Format(time.RFC3339)
 		if err := a.store.Save(r); err != nil {
 			t.Fatal(err)
 		}
@@ -161,5 +162,35 @@ func TestAnonymousActivityStaysInMemory(t *testing.T) {
 	githubContent(t, mcpWireCall(t, a, "add_note", note))
 	if op == "" || f.lastHeartbeatReq.OperationID != op {
 		t.Fatal("anonymous renewal interval")
+	}
+}
+
+func TestStoredHeartbeatTTLAndStaleExpiry(t *testing.T) {
+	f, start := sessionFixture(t)
+	s := start("a", "socket")
+	claim := mcpClaim(t, s, "test-1")
+	f.heartbeatResp = time.Now().UTC().Add(4 * time.Hour).Format(time.RFC3339)
+	args := map[string]any{"issue_id": "test-1", "lease_handle": claim.LeaseHandle, "lease_generation": claim.LeaseGeneration, "ttl_seconds": 14400}
+	githubContent(t, mcpWireCall(t, s, "heartbeat_issue", args))
+	r, err := s.store.Load(storedIssueID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.TTLSeconds != 14400 {
+		t.Errorf("heartbeat TTL = %d", r.TTLSeconds)
+	}
+	f.getLeaseResp = &core.IssueLease{AttemptID: r.AttemptID, LeaseGeneration: r.LeaseGeneration, ExpiresAt: r.ExpiresAt}
+	r.ExpiresAt = time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
+	if err := s.store.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	h, err := start("a", "socket").resolveStoredHandle(t.Context(), "test-1", claim.LeaseHandle, r.LeaseGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.session.End()
+	got, err := s.store.Load(storedIssueID)
+	if err != nil || got.ExpiresAt != f.heartbeatResp || got.LeaseToken != r.LeaseToken || got.LeaseHandle != claim.LeaseHandle {
+		t.Fatal("live lease lost", err)
 	}
 }

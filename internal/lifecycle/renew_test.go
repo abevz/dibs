@@ -79,6 +79,7 @@ func TestRenewOnlyActiveAttempt(t *testing.T) {
 			store := testStore(t)
 			r := activeRecord()
 			r.LastRenewedAt = time.Now().Add(-time.Minute)
+			r.ExpiresAt = r.LastRenewedAt.UTC().Add(180 * time.Second).Format(time.RFC3339)
 			r.LastClaim = &core.ClaimRequest{TTLSeconds: 180}
 			p := &renewalProbe{reply: core.HeartbeatResponse{ExpiresAt: time.Now().UTC().Add(180 * time.Second).Format(time.RFC3339)}}
 			wantCalls := 1
@@ -88,6 +89,7 @@ func TestRenewOnlyActiveAttempt(t *testing.T) {
 				r.State, r.PendingOpKind, r.PendingOpID, r.PendingRequest = FinalizationPending, "close", "op", []byte("{}")
 				wantCalls = 0
 			case "expired":
+				p.statusErr = &client.ClientError{Code: core.ErrLeaseExpired}
 				r.ExpiresAt = time.Now().UTC().Format(time.RFC3339)
 				wantCalls, removed = 0, true
 			case "lease_expired":
@@ -168,5 +170,32 @@ func TestExplicitConversationKeys(t *testing.T) {
 	t.Setenv("DIBS_MCP_SESSION_KEY", a.SessionKey)
 	if b, err := NewMCPStore("socket"); err != nil || b.SessionKey == a.SessionKey {
 		t.Fatal("literal key aliased encoded key")
+	}
+}
+
+func TestActivityPreservesExtendedLease(t *testing.T) {
+	t.Setenv("DIBS_RENEW_MIN_INTERVAL", "1m")
+	now := time.Now().UTC()
+	for _, stale := range []bool{false, true} {
+		store := testStore(t)
+		r := activeRecord()
+		r.LastRenewedAt, r.TTLSeconds = now.Add(-time.Hour), 3600
+		extended := now.Add(4 * time.Hour).Format(time.RFC3339)
+		r.ExpiresAt = extended
+		p := new(renewalProbe)
+		if stale {
+			r.ExpiresAt = now.Add(-time.Minute).Format(time.RFC3339)
+			p.status.ExpiresAt = extended
+		}
+		if err := store.Save(r); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RenewActiveSession(t.Context(), p, testID, 3); err != nil {
+			t.Error(err)
+		}
+		got, err := store.Load(testID)
+		if err != nil || got.ExpiresAt != extended || got.LeaseToken != r.LeaseToken || len(p.calls) != 0 {
+			t.Errorf("stale=%v: expiry=%s heartbeats=%d err=%v", stale, got.ExpiresAt, len(p.calls), err)
+		}
 	}
 }

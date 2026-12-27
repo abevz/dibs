@@ -195,3 +195,17 @@ func TestMCPConversationRestart(t *testing.T) {
 	h.requireDone(id)
 	noSession(t, path)
 }
+
+func TestManualHeartbeatTTL(t *testing.T) {
+	t.Parallel()
+	h, id := seeded(t)
+	h.RunCLI("issue", "claim", id, "--ttl", "3600").RequireSuccess(t)
+	h.RunCLI("issue", "heartbeat", id, "--ttl", "14400").RequireSuccess(t)
+	path := sessionPath(h, h.Socket, "default", h.issue(id).Issue.ID)
+	before := readSession(t, path, "active")
+	h.RunCLIWithEnv([]string{"DIBS_RENEW_MIN_INTERVAL=1ms"}, "hooks", "renew").RequireSuccess(t)
+	after := readSession(t, path, "active")
+	if after.TTLSeconds != 14400 || after.Expires < before.Expires {
+		t.Errorf("activity TTL=%d, expiry %s -> %s", after.TTLSeconds, before.Expires, after.Expires)
+	}
+}

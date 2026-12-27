@@ -74,12 +74,22 @@ func (s *Server) resolveStoredHandle(ctx context.Context, id, handle string, gen
 	r := session.Record
 	s.leases.track(r)
 	expires, err := time.Parse(time.RFC3339, r.ExpiresAt)
-	expired := err == nil && !s.leases.now().Before(expires)
-	if r.State != lifecycle.Active || handle == "" || r.LeaseHandle != handle || err != nil || expired || (r.IssueID != id && r.ShortID != id) {
-		if r.State == lifecycle.Active && expired {
+	if r.State == lifecycle.Active && err == nil && !s.leases.now().Before(expires) {
+		live := session.Lease
+		if live == nil || live.AttemptID != r.AttemptID || live.LeaseGeneration != r.LeaseGeneration {
 			s.leases.forget(r.IssueID)
-			_ = session.Finish(nil)
+			defer session.End()
+			return nil, errors.Join(&client.ClientError{Code: invalidLeaseHandle, Message: "lease_handle has expired"}, session.Finish(nil))
 		}
+		expires, err = time.Parse(time.RFC3339, live.ExpiresAt)
+		if err == nil {
+			if err := session.Refresh(session.Issue.Version, live.ExpiresAt); err != nil {
+				session.End()
+				return nil, err
+			}
+		}
+	}
+	if r.State != lifecycle.Active || handle == "" || r.LeaseHandle != handle || err != nil || (r.IssueID != id && r.ShortID != id) {
 		session.End()
 		return nil, &client.ClientError{Code: invalidLeaseHandle, Message: "lease_handle is unknown or expired in this MCP session"}
 	}
@@ -104,7 +114,7 @@ func (s *Server) finishHandle(h *leaseHandle, terminal bool, err error) error {
 	return err
 }
 
-func (s *Server) refreshHeartbeat(ctx context.Context, h *leaseHandle, resp core.HeartbeatResponse, replayable bool) error {
+func (s *Server) refreshHeartbeat(ctx context.Context, h *leaseHandle, resp core.HeartbeatResponse, ttl int, replayable bool) error {
 	if h.session != nil {
 		expiry := resp.ExpiresAt
 		if replayable {
@@ -113,15 +123,21 @@ func (s *Server) refreshHeartbeat(ctx context.Context, h *leaseHandle, resp core
 			if err != nil {
 				return err
 			}
-			if live == nil || live.AttemptID != h.session.Record.AttemptID {
+			if live == nil || live.AttemptID != h.session.Record.AttemptID || live.LeaseGeneration != h.session.Record.LeaseGeneration {
 				return s.finishHandle(h, false, &client.ClientError{Code: core.ErrLeaseExpired, Message: "heartbeat no longer matches an active lease"})
+			}
+			if expiry != live.ExpiresAt {
+				ttl = 0
 			}
 			expiry = live.ExpiresAt
 		}
-		return h.session.Refresh(h.session.Issue.Version, expiry)
+		return h.session.RefreshHeartbeat(h.session.Issue.Version, expiry, ttl)
 	}
 	if expiry, err := time.Parse(time.RFC3339, resp.ExpiresAt); err == nil {
 		h.refresh(expiry)
+		if ttl > 0 {
+			h.ttlSeconds = ttl
+		}
 		h.lastRenewedAt = s.leases.now()
 	}
 	return nil
