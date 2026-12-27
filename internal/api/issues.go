@@ -137,6 +137,13 @@ func handleListIssues(st store.CoordinatorStore, logger *slog.Logger) http.Handl
 			IssueTypes:  issueTypes,
 			Tags:        tags,
 		}
+		if r.URL.Query().Has("waiting_for_owner") {
+			params.WaitingForOwner, err = strconv.ParseBool(r.URL.Query().Get("waiting_for_owner"))
+			if err != nil {
+				writeError(w, http.StatusBadRequest, core.ErrValidationFailed, "waiting_for_owner must be a boolean")
+				return
+			}
+		}
 		if params.Limit, err = parseListPage(r.URL.Query().Get("limit"), "limit", 1000); err != nil {
 			writeError(w, http.StatusBadRequest, core.ErrValidationFailed, err.Error())
 			return

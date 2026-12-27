@@ -9,13 +9,17 @@ import (
 
 // Note represents a comment attached to an issue.
 type Note struct {
-	ID           string       `json:"id"`
-	IssueID      string       `json:"issue_id"`
-	Author       string       `json:"author"`
-	Body         string       `json:"body"`
-	CreatedAt    string       `json:"created_at"`
-	Superseded   bool         `json:"superseded,omitempty"`
-	SupersededBy []Correction `json:"superseded_by,omitempty"`
+	Reason          string             `json:"reason,omitempty"`
+	GitContext      *HandoffGitContext `json:"git_context,omitempty"`
+	AttemptID       string             `json:"attempt_id,omitempty"`
+	LeaseGeneration int64              `json:"lease_generation,omitempty"`
+	ID              string             `json:"id"`
+	IssueID         string             `json:"issue_id"`
+	Author          string             `json:"author"`
+	Body            string             `json:"body"`
+	CreatedAt       string             `json:"created_at"`
+	Superseded      bool               `json:"superseded,omitempty"`
+	SupersededBy    []Correction       `json:"superseded_by,omitempty"`
 }
 
 // CreateNoteRequest is the JSON body for POST /v1/issues/{issue_id}/notes.
@@ -102,6 +106,7 @@ func NormalizeInvocationMode(mode string) (string, error) {
 
 // Issue represents a task or work item in a project.
 type Issue struct {
+	WaitingForOwner    bool       `json:"waiting_for_owner,omitempty"`
 	Evidence           []Evidence `json:"evidence,omitempty"`
 	LastHandoff        *Note      `json:"last_handoff,omitempty"`
 	ID                 string     `json:"id"`
@@ -184,18 +189,19 @@ type CreateIssueRequest struct {
 
 // IssueListParams represents query params for GET /v1/issues.
 type IssueListParams struct {
-	Project     string
-	Repo        string
-	Worktree    string
-	Status      string
-	Assignee    string
-	IssueType   string
-	ExternalKey string
-	Limit       int
-	Offset      int
-	Projects    []string
-	Statuses    []string
-	IssueTypes  []string
+	WaitingForOwner bool
+	Project         string
+	Repo            string
+	Worktree        string
+	Status          string
+	Assignee        string
+	IssueType       string
+	ExternalKey     string
+	Limit           int
+	Offset          int
+	Projects        []string
+	Statuses        []string
+	IssueTypes      []string
 	// Tags filters to issues carrying every listed tag (AND semantics),
 	// via a per-tag EXISTS check against issue_tags.
 	Tags []string
@@ -324,16 +330,34 @@ type ReleaseRequest struct {
 	OperationID     string `json:"operation_id,omitempty"`
 }
 
+const (
+	HandoffProgress  = "progress"
+	HandoffReview    = "review"
+	HandoffNeedOwner = "need_owner"
+	HandoffBlocked   = "blocked"
+	HandoffFailed    = "failed"
+)
+
+// HandoffGitContext describes the local checkout at handoff time.
+type HandoffGitContext struct {
+	Worktree string `json:"worktree"`
+	Branch   string `json:"branch"`
+	Head     string `json:"head"`
+	Dirty    bool   `json:"dirty"`
+}
+
 // HandoffRequest is the JSON body for POST /v1/issues/{issue_id}/handoff.
 // The server derives the note author from the active lease holder. The
 // presented lease_generation must match the current unexpired lease, so a
 // stale holder after a reclaim cannot hand the replacement's work off.
 type HandoffRequest struct {
-	LeaseToken      string `json:"lease_token"`
-	LeaseGeneration int64  `json:"lease_generation"`
-	Note            string `json:"note"`
-	InvocationMode  string `json:"invocation_mode,omitempty"`
-	OperationID     string `json:"operation_id,omitempty"`
+	Reason          string             `json:"reason,omitempty"`
+	GitContext      *HandoffGitContext `json:"git_context,omitempty"`
+	LeaseToken      string             `json:"lease_token"`
+	LeaseGeneration int64              `json:"lease_generation"`
+	Note            string             `json:"note"`
+	InvocationMode  string             `json:"invocation_mode,omitempty"`
+	OperationID     string             `json:"operation_id,omitempty"`
 }
 
 // HandoffResponse is returned after atomically recording a HANDOFF note and
@@ -554,13 +578,25 @@ func ValidateTag(tag string) error {
 	return nil
 }
 
+func NormalizeHandoffReason(reason string) (string, error) {
+	switch reason {
+	case "":
+		return HandoffProgress, nil
+	case HandoffProgress, HandoffReview, HandoffNeedOwner, HandoffBlocked, HandoffFailed:
+		return reason, nil
+	default:
+		return "", fmt.Errorf("reason must be one of: progress, review, need_owner, blocked, failed")
+	}
+}
+
 // ValidateHandoffRequest checks the non-secret user input for an atomic
 // HANDOFF. The lease token is authorized separately by the store.
 func ValidateHandoffRequest(req HandoffRequest) error {
 	if strings.TrimSpace(req.Note) == "" {
 		return fmt.Errorf("note is required")
 	}
-	return nil
+	_, err := NormalizeHandoffReason(req.Reason)
+	return err
 }
 
 // NormalizeHandoffNote keeps the marker used by LastHandoff lookup.

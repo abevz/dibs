@@ -208,7 +208,7 @@ records, in the mutation transaction:
 - creation and retention timestamps.
 
 The operation ID is unique within a documented namespace. A same-ID,
-same-fingerprint retry returns the stored outcome, including the original
+same-fingerprint retry returns the retained outcome, including the original
 success after close/handoff has changed current state. A same-ID,
 different-fingerprint request returns `idempotency_conflict`. Concurrent first
 uses of the same ID serialize through a unique constraint.
@@ -218,6 +218,32 @@ same protected database, are never emitted to events or logs, and follow an
 explicit retention policy. Heartbeat replay returns the originally committed
 expiry rather than extending the lease twice. New logical attempts always use a
 new operation ID.
+
+### Outcome expiry and tombstones (M-012, afc-227)
+
+Each operation ID is reserved indefinitely within its database. After 30 days
+(`retain_until <= now` in UTC), a completed outcome becomes eligible for
+scrubbing. Exact replay works until the scrub commits. Every hour by default
+(`DIBS_OPERATIONS_REAP_INTERVAL` accepts a positive duration), the daemon
+processes at most 200 eligible rows, oldest first, in one atomic update.
+
+Skip a claim if an unexpired lease on its target issue matches **any** of the
+stored attempt ID, generation or token. Use the current lease expiry so a
+heartbeat protects the attempt even after the original claim expiry. Skipped
+claims do not consume the batch and become eligible after retirement or expiry.
+
+Migration 0016 extends the status constraint from 0009. Scrubbing sets
+`status = 'expired'` and `outcome_json = ''`, preserving identity, actor,
+fingerprint and timestamps. For create, the target remains the project and
+`created_short_id` identifies the issue for reconciliation. This removes the
+payload from the logical ledger. Old pages, WAL frames and backups may retain
+earlier bytes. Tombstones accumulate with operation volume.
+
+Check kind, target and fingerprint before reporting expiry. Mismatches retain
+the usual conflict. An exact tombstone match returns HTTP 409
+`idempotency_conflict` with the target and expiry explanation. Never decode an
+empty outcome or execute the mutation again. Reconcile the original effect
+before starting any new operation.
 
 Until an endpoint adopts this contract, its documentation must say that an
 ambiguous timeout requires a read/reconciliation step and that blind retry is

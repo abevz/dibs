@@ -60,6 +60,12 @@ func RenderOnce(snapshot Snapshot, now time.Time) string {
 	for _, row := range snapshot.Stale {
 		lines = append(lines, "  "+staleRow(row, now))
 	}
+	if len(snapshot.WaitingForOwner) > 0 {
+		lines = append(lines, "", waitingHeading(snapshot.WaitingForOwner))
+		for _, row := range snapshot.WaitingForOwner {
+			lines = append(lines, "  "+waitingRow(row))
+		}
+	}
 	if len(snapshot.Suppressed) > 0 {
 		lines = append(lines, "", suppressedHeading(snapshot.Suppressed))
 		for _, row := range snapshot.Suppressed {

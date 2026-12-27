@@ -293,6 +293,11 @@ func (c *Client) ListIssues(ctx context.Context, project, repo, worktree, status
 	})
 }
 
+// ListWaitingIssues returns open issues awaiting an owner decision.
+func (c *Client) ListWaitingIssues(ctx context.Context, project string) ([]core.Issue, error) {
+	return c.ListIssuesWithFilters(ctx, core.IssueListParams{Project: project, WaitingForOwner: true})
+}
+
 // ListIssuesWithFilters sends a GET /v1/issues request with optional filters.
 // Project, status, and issue-type slices are emitted as repeated query keys.
 func (c *Client) ListIssuesWithFilters(ctx context.Context, params core.IssueListParams) ([]core.Issue, error) {
@@ -311,6 +316,9 @@ func (c *Client) ListIssuesWithFilters(ctx context.Context, params core.IssueLis
 		for _, value := range values {
 			query.Add(key, value)
 		}
+	}
+	if params.WaitingForOwner {
+		query.Set("waiting_for_owner", "true")
 	}
 	appendValues("project", params.Projects, params.Project)
 	appendParam("repo", params.Repo)

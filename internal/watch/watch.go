@@ -57,18 +57,19 @@ type Detail struct {
 }
 
 type Snapshot struct {
-	Suppressed []SuppressedIssue `json:"suppressed"`
-	Projects   []ProjectSummary  `json:"projects"`
-	Stale      []StaleIssue      `json:"stale"`
-	Issues     []core.Issue      `json:"issues"`
-	Project    string            `json:"project,omitempty"`
-	Ready      []core.Issue      `json:"ready"`
-	Active     []core.Issue      `json:"active"`
-	Blocked    []BlockedIssue    `json:"blocked"`
-	Events     []core.Event      `json:"events"`
-	IssueNames map[string]string `json:"issue_names"`
-	UpdatedAt  time.Time         `json:"updated_at"`
-	CatchingUp bool              `json:"catching_up_events"`
+	WaitingForOwner []core.Issue      `json:"waiting_for_owner,omitempty"`
+	Suppressed      []SuppressedIssue `json:"suppressed"`
+	Projects        []ProjectSummary  `json:"projects"`
+	Stale           []StaleIssue      `json:"stale"`
+	Issues          []core.Issue      `json:"issues"`
+	Project         string            `json:"project,omitempty"`
+	Ready           []core.Issue      `json:"ready"`
+	Active          []core.Issue      `json:"active"`
+	Blocked         []BlockedIssue    `json:"blocked"`
+	Events          []core.Event      `json:"events"`
+	IssueNames      map[string]string `json:"issue_names"`
+	UpdatedAt       time.Time         `json:"updated_at"`
+	CatchingUp      bool              `json:"catching_up_events"`
 }
 
 type Service struct {
@@ -191,6 +192,9 @@ func (s *Service) Refresh(ctx context.Context, now time.Time) (Snapshot, error) 
 			continue
 		}
 		snapshot.Issues = append(snapshot.Issues, issue)
+		if issue.WaitingForOwner {
+			snapshot.WaitingForOwner = append(snapshot.WaitingForOwner, issue)
+		}
 		if block := issue.DispatchBlock; block != nil {
 			snapshot.Suppressed = append(snapshot.Suppressed, SuppressedIssue{
 				Issue: issue, Code: block.Code, Summary: block.Summary,

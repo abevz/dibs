@@ -94,8 +94,14 @@ func TestControlAuthorizationAndHeartbeatDelivery(t *testing.T) {
 		t.Fatalf("old client failed to decode expiry: %v", err)
 	}
 	var current core.HeartbeatResponse
-	if err := json.Unmarshal(out, &current); err != nil || current.Ref == nil || current.Ref.Revision != action.Revision {
+	if err := json.Unmarshal(out, &current); err != nil || current.Control != core.ControlPause || current.Ref == nil || current.Ref.Revision != action.Revision {
 		t.Fatalf("heartbeat = %+v, err = %v", current, err)
+	}
+	post(path, "configured-operator", `{"target_kind":"global","action":"stop","reason":"maintenance","actor":"owner"}`, http.StatusOK)
+	heartbeat.OperationID = "http-stopped-heartbeat"
+	body, _ = json.Marshal(heartbeat)
+	if out := post(hbPath, "", string(body), http.StatusGone); !bytes.Contains(out, []byte(core.ErrControlStopped)) {
+		t.Fatalf("stop response = %s", out)
 	}
 	statusReq := core.ControlStatusRequest{IssueID: issue.ShortID, LeaseToken: claim.LeaseToken,
 		LeaseGeneration: claim.LeaseGeneration, Observed: []core.ControlRef{*current.Ref}}

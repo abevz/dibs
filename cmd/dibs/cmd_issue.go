@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ import (
 
 // ─── Issue ───────────────────────────────────────────────────────────────────
 
-const issueUsage = "Usage: dibs issue <create|create-form|import|publish|get|list|ready|claim|adopt|heartbeat|release|handoff|run|edit|update|close|operator-close|operator-reopen|operator-release|operator-reset-attempts|cancel|link|unlink|dependency|note|tag|events|correct>"
+const issueUsage = "Usage: dibs issue <create|create-form|import|publish|get|list|ready|waiting|claim|adopt|heartbeat|release|handoff|run|edit|update|close|operator-close|operator-reopen|operator-release|operator-reset-attempts|cancel|link|unlink|dependency|note|tag|events|correct>"
 
 // hasHelpFlag reports whether args requests help before a -- separator.
 // Arguments after the separator belong to a child command, not dibs.
@@ -94,6 +95,8 @@ func runIssue(ctx context.Context, c *client.Client, args []string) error {
 		return runIssueGet(ctx, c, args[1:])
 	case "list":
 		return runIssueList(ctx, c, args[1:])
+	case "waiting":
+		return runIssueWaiting(ctx, c, args[1:])
 	case "ready":
 		return runIssueReady(ctx, c, args[1:])
 	case "adopt":
@@ -1095,7 +1098,67 @@ func runIssueRelease(ctx context.Context, c *client.Client, args []string) error
 	return nil
 }
 
-const issueHandoffUsage = "Usage: dibs issue handoff <issue-id> [--lease-generation <generation>] --note \"HANDOFF: next steps\" [--invocation-mode interactive|scheduled|unknown] [--expected-version latest] [--operation-id <id>] [--lease-token <token>]\n" + lifecycleHint
+func runIssueWaiting(ctx context.Context, c *client.Client, args []string) error {
+	const usage = "Usage: dibs issue waiting [--project <key>] [--json]"
+	if hasHelpFlag(args) {
+		fmt.Println(usage)
+		return nil
+	}
+	project := ""
+	if len(args) == 2 && args[0] == "--project" {
+		project = args[1]
+	} else if len(args) != 0 {
+		return argumentError(usage)
+	}
+	issues, err := c.ListWaitingIssues(ctx, project)
+	if err != nil {
+		return err
+	}
+	if jsonOutput {
+		return json.NewEncoder(os.Stdout).Encode(issues)
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "WAITING FOR OWNER (%d)", len(issues))
+	for _, issue := range issues {
+		fmt.Fprintf(&out, "\n%s  %q", issue.ShortID, issue.Title)
+		if note := issue.LastHandoff; note != nil {
+			fmt.Fprintf(&out, "\n  %s  %s  attempt %s (generation %d)\n  %q", note.CreatedAt, note.Reason, note.AttemptID, note.LeaseGeneration, note.Body)
+			if git := note.GitContext; git != nil {
+				fmt.Fprintf(&out, "\n  %q  %q  %q  dirty=%t", git.Worktree, git.Branch, git.Head, git.Dirty)
+			}
+		}
+	}
+	printCLIRead(out.String())
+	return nil
+}
+
+// Capture is best effort. A slow or unavailable checkout must not prevent release.
+func handoffGitContext(ctx context.Context) *core.HandoffGitContext {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	git := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "GIT_OPTIONAL_LOCKS=0"}
+		out, err := cmd.Output()
+		return strings.TrimSuffix(string(out), "\n"), err
+	}
+	root, err := git("rev-parse", "--show-toplevel")
+	if err != nil || root == "" {
+		return nil
+	}
+	branch, err := git("symbolic-ref", "--short", "-q", "HEAD")
+	if err != nil {
+		branch = "detached"
+	}
+	head, _ := git("rev-parse", "--short", "HEAD")
+	status, err := git("-c", "core.fsmonitor=false", "status", "--porcelain")
+	if err != nil {
+		return nil
+	}
+	return &core.HandoffGitContext{Worktree: root, Branch: branch, Head: head, Dirty: status != ""}
+}
+
+const issueHandoffUsage = "Usage: dibs issue handoff <issue-id> [--lease-generation <generation>] --note \"HANDOFF: next steps\" [--reason progress|review|need_owner|blocked|failed] [--invocation-mode interactive|scheduled|unknown] [--expected-version latest] [--operation-id <id>] [--lease-token <token>]\n" + lifecycleHint
 
 func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
@@ -1110,6 +1173,7 @@ func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error
 	leaseToken := ""
 	var leaseGeneration int64
 	note := ""
+	reason := core.HandoffProgress
 	invocationMode := ""
 	operationID := ""
 	for i := 1; i < len(args); i++ {
@@ -1124,6 +1188,12 @@ func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error
 				leaseToken = args[i+1]
 				i++
 			}
+		case "--reason":
+			if i+1 >= len(args) {
+				return usageErr(issueHandoffUsage, "--reason requires a value")
+			}
+			i++
+			reason = args[i]
 		case "--note":
 			if i+1 < len(args) {
 				note = args[i+1]
@@ -1156,7 +1226,7 @@ func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error
 	if leaseGeneration <= 0 {
 		return usageErr(issueHandoffUsage, "--lease-generation is required")
 	}
-	if err := core.ValidateHandoffRequest(core.HandoffRequest{Note: note}); err != nil {
+	if err := core.ValidateHandoffRequest(core.HandoffRequest{Note: note, Reason: reason}); err != nil {
 		return usageErr(issueHandoffUsage, err.Error())
 	}
 
@@ -1168,7 +1238,20 @@ func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error
 		invocationMode = normalized
 	}
 
-	req := core.HandoffRequest{LeaseToken: leaseToken, LeaseGeneration: leaseGeneration, Note: note, InvocationMode: invocationMode, OperationID: operationID}
+	req := core.HandoffRequest{Reason: reason, LeaseToken: leaseToken, LeaseGeneration: leaseGeneration, Note: note, InvocationMode: invocationMode, OperationID: operationID}
+	if session != nil && session.Record.State == lifecycle.FinalizationPending {
+		// A retry must match the saved request even if the checkout changed.
+		var saved core.HandoffRequest
+		if err := json.Unmarshal(session.Record.PendingRequest, &saved); err != nil {
+			return errors.New("invalid pending handoff")
+		}
+		req.GitContext = saved.GitContext
+		if saved.Reason == "" && reason == core.HandoffProgress {
+			req.Reason = ""
+		}
+	} else {
+		req.GitContext = handoffGitContext(ctx)
+	}
 	if err = session.PrepareFinal(&req); err != nil {
 		return err
 	}

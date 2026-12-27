@@ -11,12 +11,8 @@ import (
 	"github.com/abevz/dibs/internal/core"
 )
 
-// OperationRetention is how long a committed operation outcome stays
-// replayable (AFC-SDD-0159 retention policy). It bounds how long a claim
-// outcome — which contains a lease token — remains stored, while staying far
-// longer than any realistic client retry window. Rows past retain_until are
-// eligible for deletion; no automatic reaper runs yet, so growth is bounded by
-// operation volume rather than by time.
+// OperationRetention is the minimum replay window. After it elapses a
+// sweep may scrub the outcome, but never releases the ID for reuse.
 const OperationRetention = 30 * 24 * time.Hour
 
 // errOperationRace signals that another transaction committed this
@@ -24,28 +20,29 @@ const OperationRetention = 30 * 24 * time.Hour
 // ledger lookup on that second attempt observes the winner and replays it.
 var errOperationRace = errors.New("operation raced a concurrent commit")
 
-// operationRecord is a committed ledger row: one client-identified logical
-// mutation and the public outcome it produced.
+// operationRecord represents a committed outcome or its permanent tombstone.
 type operationRecord struct {
-	Kind        string
-	TargetID    string
-	Fingerprint string
-	OutcomeJSON string
+	Kind           string
+	TargetID       string
+	Fingerprint    string
+	OutcomeJSON    string
+	Status         string
+	CreatedShortID string
 }
 
 // lookupOperation reads a committed operation inside the caller's transaction.
 //
-// It deliberately runs before any state validation. A replay must return the
+// It deliberately runs before any state validation. A replay must return the retained
 // original outcome even when current state has moved on — the lease may have
 // been released or the issue closed since — because the caller is asking what
 // its own committed operation did, not what is true now (AFC-SDD-0159).
 func lookupOperation(ctx context.Context, tx *sql.Tx, operationID string) (*operationRecord, error) {
 	var rec operationRecord
 	err := tx.QueryRowContext(ctx,
-		`SELECT operation_kind, target_id, fingerprint, outcome_json
+		`SELECT operation_kind, target_id, fingerprint, outcome_json, status, created_short_id
 		   FROM operations WHERE operation_id = ?`,
 		operationID,
-	).Scan(&rec.Kind, &rec.TargetID, &rec.Fingerprint, &rec.OutcomeJSON)
+	).Scan(&rec.Kind, &rec.TargetID, &rec.Fingerprint, &rec.OutcomeJSON, &rec.Status, &rec.CreatedShortID)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -76,6 +73,16 @@ func authorizeReplay(rec *operationRecord, kind, targetID, fingerprint string) e
 	if rec.Fingerprint != fingerprint {
 		return core.NewAPIError(core.ErrIdempotencyConflict,
 			"operation_id was already used with different request arguments")
+	}
+	// Only disclose the original target and result identity on an exact match.
+	// Create and claim also call this gate before their specialized decoders.
+	if rec.Status == "expired" {
+		target := rec.TargetID
+		if rec.CreatedShortID != "" {
+			target += " (issue " + rec.CreatedShortID + ")"
+		}
+		return core.NewAPIError(core.ErrIdempotencyConflict,
+			"operation_id already completed for target "+target+"; its cached outcome has expired")
 	}
 	return nil
 }

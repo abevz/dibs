@@ -24,6 +24,8 @@ type argRoute struct {
 }
 
 func init() {
+	commandDescriptions["issue waiting"] = "List issues waiting for an owner decision."
+	commandFlagHelpText["issue handoff"]["--reason"] = flagHelp{"progress|review|need_owner|blocked|failed", "Handoff reason (default progress). Only failed consumes the failure budget."}
 	commandDescriptions["issue adopt"] = "Move a live lease to this session and record an audit note."
 	commandDescriptions["issue claim"] += " Credentials are saved in this session. Repeat claim after a lost reply."
 	commandDescriptions["issue close"] += " With no --expected-version, the current numeric version is fetched before close."
@@ -77,11 +79,12 @@ var commandRoutes = map[string]argRoute{
 	"issue publish":     {"--require-evidence --diff-hash", 1},
 	"issue create-form": {"--allow-duplicate?", 0},
 	"issue get":         {"--full?", 1}, "issue list": {"--project --status --type --repo --worktree --assignee --external-key --tag --limit --offset --columns", 0},
+	"issue waiting":   {"--project", 0},
 	"issue ready":     {"--project --repo --tag --columns", 0},
 	"issue adopt":     {"--from-session --reason", 1},
 	"issue claim":     {"--token-file --holder --actor --ttl --session-id --invocation-mode --operation-id --retry-last? --operator-override? --reason", 1},
 	"issue heartbeat": {"--lease-token --lease-generation --ttl --operation-id", 1}, "issue release": {"--lease-token --lease-generation --expected-version --operation-id", 1},
-	"issue handoff":          {"--lease-token --lease-generation --expected-version --note --invocation-mode --operation-id", 1},
+	"issue handoff":          {"--lease-token --lease-generation --expected-version --note --reason --invocation-mode --operation-id", 1},
 	"issue run":              {"--actor --ttl --close-resolution --branch --pr-url --commit-sha --note --invocation-mode --require-complete? --operator-control? --operator-override? --reason --publish?", 1},
 	"issue edit":             {"--title --type --external-key --description --acceptance --priority --assignee --status --expected-version --force? --lease-token --lease-generation --release? --operation-id", 1},
 	"issue update":           {"--title --type --external-key --description --acceptance --priority --assignee --status --expected-version --force? --lease-token --lease-generation --release? --operation-id", 1},
@@ -403,6 +406,12 @@ func validateCommandInputs(args []string, lease *leaseFile) error {
 
 func validateFlagValue(command, flag, value string) error {
 	switch flag {
+	case "--reason":
+		if command == "issue handoff" {
+			if _, err := core.NormalizeHandoffReason(value); err != nil {
+				return argumentError(err.Error())
+			}
+		}
 	case "--round", "--rounds":
 		if flag == "--round" && command == "discussion read" && (value == "all" || value == "synthesis") {
 			return nil

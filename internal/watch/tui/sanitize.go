@@ -137,6 +137,16 @@ func sanitizeIssue(issue core.Issue) core.Issue {
 		note := *issue.LastHandoff
 		note.Author = singleLine(note.Author)
 		note.Body = multiline(note.Body)
+		note.Reason = singleLine(note.Reason)
+		note.AttemptID = singleLine(note.AttemptID)
+		note.CreatedAt = singleLine(note.CreatedAt)
+		if note.GitContext != nil {
+			git := *note.GitContext
+			git.Worktree = singleLine(git.Worktree)
+			git.Branch = singleLine(git.Branch)
+			git.Head = singleLine(git.Head)
+			note.GitContext = &git
+		}
 		issue.LastHandoff = &note
 	}
 	return issue
