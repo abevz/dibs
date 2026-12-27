@@ -442,14 +442,7 @@ func checkControlClose(ctx context.Context, tx *sql.Tx, issueID string, generati
 	if signal.Ref != nil {
 		return core.NewAPIError(core.ErrControlRestricted, fmt.Sprintf("attempt is restricted by operator control (%s)", signal.Control))
 	}
-	// A hook may have seen a restriction in a second checkout. Keep
-	// finalization gated until the corresponding source has been resumed.
-	var observed bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM control_observations o JOIN control_changes c ON c.revision=o.revision
-		WHERE o.issue_id=? AND o.lease_generation=? AND NOT EXISTS (
-			SELECT 1 FROM control_changes r WHERE r.target_kind=c.target_kind AND r.target_id=c.target_id
-			AND r.action='resume' AND r.revision>c.revision))`, issueID, generation).Scan(&observed)
+	observed, err := unresolvedControl(ctx, tx, issueID, generation, "")
 	if err != nil {
 		return err
 	}
@@ -457,4 +450,16 @@ func checkControlClose(ctx context.Context, tx *sql.Tx, issueID string, generati
 		return core.NewAPIError(core.ErrControlRestricted, "attempt has an observed operator restriction awaiting resume")
 	}
 	return nil
+}
+
+func unresolvedControl(ctx context.Context, tx *sql.Tx, issueID string, generation int64, action string) (bool, error) {
+	// A hook may have seen a restriction in a second checkout. Keep
+	// finalization gated until the corresponding source has been resumed.
+	var observed bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM control_observations o JOIN control_changes c ON c.revision=o.revision
+		WHERE o.issue_id=? AND o.lease_generation=? AND (? = '' OR c.action=?) AND NOT EXISTS (
+			SELECT 1 FROM control_changes r WHERE r.target_kind=c.target_kind AND r.target_id=c.target_id
+			AND r.action='resume' AND r.revision>c.revision))`, issueID, generation, action, action).Scan(&observed)
+	return observed, err
 }

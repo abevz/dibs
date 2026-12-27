@@ -899,6 +899,18 @@ func heartbeatLeaseAttempt(ctx context.Context, db *sql.DB, issueID string, req 
 	if err != nil {
 		return core.HeartbeatResponse{}, err
 	}
+	// Pause permits the normal TTL-limited hold. Stop rolls back the entire
+	// renewal, including its counter, even if observed in another checkout.
+	stopped := signal.Control == core.ControlStop
+	if !stopped {
+		stopped, err = unresolvedControl(ctx, tx, issueID, req.LeaseGeneration, core.ControlStop)
+		if err != nil {
+			return core.HeartbeatResponse{}, err
+		}
+	}
+	if stopped {
+		return core.HeartbeatResponse{}, core.NewAPIError(core.ErrControlStopped, "lease renewal stopped by operator")
+	}
 	outcome := core.HeartbeatResponse{ExpiresAt: newExpiresAt, ControlSignal: signal}
 	var enrolled bool
 	var count int64
