@@ -24,6 +24,13 @@ import (
 	"github.com/mattn/go-isatty"
 )
 
+// Leave room for SIGTERM and then group-wide SIGKILL before the daemon
+// can grant a replacement lease.
+const (
+	runStopGrace  = 250 * time.Millisecond
+	runKillMargin = 100 * time.Millisecond
+)
+
 const issueRunUsage = "Usage: dibs issue run <issue-id> [--actor <name>] [--ttl <seconds>] [--require-complete] [--operator-control] [--operator-override --reason <text>] [--close-resolution done|cancelled] [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note <text>] [--invocation-mode interactive|scheduled|unknown] [--publish] -- <command> [args...]\n" + lifecycleHint +
 	"\nOwns claim -> heartbeat -> close/handoff around a single subprocess; the child receives the lease token in its environment, never in argv. On exit 0, closes with --close-resolution (default done) unless the child requested handoff with dibs hooks handoff --note 'HANDOFF: <next steps>'. On any other exit, Ctrl-C, or missing explicit completion, records recovery context and retains the lease until its TTL; deliberate handoff remains an explicit action. On confirmed lease ownership loss (heartbeat rejected with lease_expired, or the lease window closing without proof), the child is terminated and the CLI exits non-zero with lease_expired without sending a close request."
 
@@ -240,7 +247,6 @@ func (app *App) runIssueRun(ctx context.Context, c *client.Client, args []string
 		return fmt.Errorf("issue run: invalid claim lease expiry: %w", err)
 	}
 
-	var observe func(context.Context, core.HeartbeatResponse, time.Time) error
 	if controlEnabled {
 		controlReq.IssueID = issueID
 		controlReq.LeaseToken = claim.LeaseToken
@@ -260,17 +266,19 @@ func (app *App) runIssueRun(ctx context.Context, c *client.Client, args []string
 		if status.Ref != nil {
 			fmt.Fprintf(app.stderr, "issue run: operator control %s is active\n", status.Control)
 		}
-		var lastStop int64
-		observe = func(ctx context.Context, result core.HeartbeatResponse, expiry time.Time) error {
+	}
+	var lastStop int64
+	observe := func(ctx context.Context, result core.HeartbeatResponse, expiry time.Time) error {
+		if controlEnabled {
 			if err := gate.Heartbeat(ctx, controlReq, result, expiry); err != nil {
 				return err
 			}
-			if result.Control == core.ControlStop && result.Ref.Revision > lastStop {
-				fmt.Fprintln(app.stderr, "issue run: operator stop pending until a trusted driver proves quiescence")
-				lastStop = result.Ref.Revision
-			}
-			return nil
 		}
+		if result.Control == core.ControlStop && result.Ref != nil && result.Ref.Revision > lastStop {
+			fmt.Fprintln(app.stderr, "issue run: operator stop pending; lease renewal is suspended")
+			lastStop = result.Ref.Revision
+		}
+		return nil
 	}
 
 	// childCtx lets the heartbeat goroutine cancel the child the moment
@@ -331,19 +339,33 @@ func (app *App) runIssueRun(ctx context.Context, c *client.Client, args []string
 	cmd.WaitDelay = 5 * time.Second
 
 	runErrCh := make(chan error, 1)
-	go func() {
-		runErrCh <- cmd.Run()
-	}()
+	if err := cmd.Start(); err != nil {
+		runErrCh <- err
+	} else {
+		go func() { runErrCh <- cmd.Wait() }()
+	}
 
 	var runErr error
 	var lossErr *client.ClientError
 	select {
 	case runErr = <-runErrCh:
 	case lossErr = <-lostCh:
-		// Ownership loss cancels the workload. A deliberate controlled stop
-		// retires the attempt and lets the gated interactive terminal remain
-		// open until its user exits.
-		runErr = <-runErrCh
+		// A retired, quiescent terminal can stay open. For a cancelled
+		// workload, bound graceful shutdown by the last proven deadline:
+		// WaitDelay alone could leave a TERM-resistant group working past it.
+		hbWG.Wait()
+		if childCtx.Err() != nil {
+			kill := time.NewTimer(time.Until(knownExpiry) - runKillMargin)
+			select {
+			case runErr = <-runErrCh:
+				kill.Stop()
+			case <-kill.C:
+				_ = signalCommandProcessGroup(cmd, syscall.SIGKILL)
+				runErr = <-runErrCh
+			}
+		} else {
+			runErr = <-runErrCh
+		}
 	}
 	// WaitDelay can force the process leader to exit while a descendant that
 	// ignored SIGTERM remains in the isolated group. Ensure no such descendant
@@ -657,6 +679,21 @@ func (app *App) runHeartbeat(ctx context.Context, c *client.Client, issueID, lea
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
+	// A refused renewal leaves the existing lease intact. Reserve time
+	// for process-group shutdown without changing the finalization deadline.
+	renewBy := knownExpiry
+	accept := func(result core.HeartbeatResponse) bool {
+		bounded, cancel := context.WithDeadline(ctx, renewBy)
+		defer cancel()
+		if err := observe(bounded, result, knownExpiry); err != nil {
+			if ctx.Err() == nil {
+				stopChild()
+				lostCh <- &client.ClientError{Code: "control_check_failed", Message: "could not persist trusted operator control state"}
+			}
+			return false
+		}
+		return true
+	}
 	retryDelay := initialRetryDelay
 	attempt := func() bool {
 		operationID := newOperationID()
@@ -665,11 +702,11 @@ func (app *App) runHeartbeat(ctx context.Context, c *client.Client, issueID, lea
 			if ctx.Err() != nil {
 				return false
 			}
-			if !time.Now().Before(knownExpiry) {
+			if !time.Now().Before(renewBy) {
 				reportLoss("known lease window closed before a fresh heartbeat proved ownership")
 				return false
 			}
-			requestCtx, cancel := context.WithDeadline(ctx, knownExpiry)
+			requestCtx, cancel := context.WithDeadline(ctx, renewBy)
 			result, err := c.HeartbeatLeaseStatus(requestCtx, issueID, core.HeartbeatRequest{
 				LeaseToken: leaseToken, LeaseGeneration: leaseGeneration,
 				TTLSeconds: ttlSeconds, OperationID: operationID,
@@ -688,37 +725,47 @@ func (app *App) runHeartbeat(ctx context.Context, c *client.Client, issueID, lea
 					reportLoss("fresh heartbeat returned no future lease deadline")
 					return false
 				}
-				knownExpiry = parsed
-				if observe != nil {
-					if err := observe(ctx, result, parsed); err != nil {
-						stopChild()
-						lostCh <- &client.ClientError{Code: "control_check_failed", Message: "could not persist trusted operator control state"}
-						return false
-					}
-				}
+				knownExpiry, renewBy = parsed, parsed
 				retryDelay = initialRetryDelay
-				return true
+				return accept(result)
 			}
 			if ctx.Err() != nil {
 				return false
 			}
 			var clientErr *client.ClientError
 			if errors.As(err, &clientErr) && clientErr.Code == core.ErrControlStopped {
-				lostCh <- clientErr
+				renewBy = knownExpiry.Add(-min(runStopGrace+runKillMargin, interval/2))
+				check, cancel := context.WithDeadline(ctx, renewBy)
+				status, statusErr := c.ControlStatus(check, core.ControlStatusRequest{
+					IssueID: issueID, LeaseToken: leaseToken, LeaseGeneration: leaseGeneration,
+				})
+				cancel()
+				if ctx.Err() != nil {
+					return false
+				}
+				if statusErr == nil {
+					// Still live, possibly already resumed. Observe the signal
+					// without treating a status read as a fresh heartbeat.
+					retryDelay = initialRetryDelay
+					return accept(core.HeartbeatResponse{ControlSignal: status.ControlSignal, HeartbeatCount: &status.HeartbeatCount})
+				}
+				if errors.As(statusErr, &clientErr) && clientErr.Code == core.ErrControlStopped {
+					lostCh <- clientErr
+					return false
+				}
+				err = statusErr
+			} else if errors.As(err, &clientErr) && clientErr.Code != "internal_error" && clientErr.Code != core.ErrLeaseExpired {
+				reportLoss(fmt.Sprintf("heartbeat rejected with %s", clientErr.Code))
 				return false
 			}
 			if errors.As(err, &clientErr) && clientErr.Code == core.ErrLeaseExpired {
 				reportLoss(fmt.Sprintf("heartbeat rejected: %s", clientErr.Message))
 				return false
 			}
-			if errors.As(err, &clientErr) && clientErr.Code != "internal_error" {
-				reportLoss(fmt.Sprintf("heartbeat rejected with %s", clientErr.Code))
-				return false
-			}
 			// A transient failure (transport or daemon hiccup) is retried with
 			// backoff only while the known lease window is still open; once the
 			// deadline passes without proof, ownership is gone.
-			if !time.Now().Before(knownExpiry) {
+			if !time.Now().Before(renewBy) {
 				reportLoss(fmt.Sprintf("heartbeat could not prove ownership before lease expiry: %v", err))
 				return false
 			}
@@ -727,14 +774,14 @@ func (app *App) runHeartbeat(ctx context.Context, c *client.Client, issueID, lea
 			select {
 			case <-ctx.Done():
 				return false
-			case <-time.After(min(retryDelay, time.Until(knownExpiry))):
+			case <-time.After(min(retryDelay, time.Until(renewBy))):
 			}
 			retryDelay = min(retryDelay*2, maxRetryDelay)
 		}
 	}
 
 	for {
-		remaining := time.Until(knownExpiry)
+		remaining := time.Until(renewBy)
 		if remaining <= 0 {
 			reportLoss("known lease window closed without fresh proof")
 			return knownExpiry
