@@ -174,10 +174,9 @@ func TestMissingRequiredFlags(t *testing.T) {
 	}{
 		{"single", "project add --key p", "", "", "project add requires --name"},
 		{"multiple", "project add", "", "", "project add requires --key, --name"},
-		{"close", "issue close afc-1 --resolution done", "", "", "issue close requires --expected-version, --lease-token, --lease-generation (supply --lease-token via DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE; use dibs issue run)"},
-		{"token only missing", "issue close afc-1 --resolution done --expected-version 2 --lease-generation 1", "", "", "issue close requires DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE; use dibs issue run"},
-		{"environment", "issue close afc-1 --resolution done", "test-token", "", "issue close requires --expected-version, --lease-generation"},
-		{"file", "issue close afc-1 --resolution done", "", path, "issue close requires --expected-version, --lease-generation"},
+		{"adopt", "issue adopt afc-1", "", "", "issue adopt requires --reason"},
+		{"environment", "issue close afc-1 --resolution done", "test-token", "", "issue close requires --lease-generation"},
+		{"file", "issue close afc-1", "", path, "issue close requires --resolution"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("DIBS_LEASE_TOKEN", tc.token)

@@ -214,7 +214,7 @@ func runIssueRun(ctx context.Context, c *client.Client, args []string) error {
 			return err
 		}
 		fmt.Fprintln(os.Stderr, "claim outcome is unconfirmed; it may already have committed.")
-		fmt.Fprintf(os.Stderr, "operation_id: %s\njournaled at: %s\n", claimReq.OperationID, journalPath)
+		fmt.Fprintf(os.Stderr, "journaled at: %s\n", journalPath)
 		if claimReq.WorktreePath == "" {
 			fmt.Fprintf(os.Stderr, "retry safely: dibs issue claim %s --retry-last --token-file <writable-path>\n", issueID)
 		} else {

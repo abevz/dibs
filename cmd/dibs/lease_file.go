@@ -10,6 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/abevz/dibs/internal/client"
+	"github.com/abevz/dibs/internal/config"
+	"github.com/abevz/dibs/internal/lifecycle"
 )
 
 type leaseFile struct {
@@ -111,4 +115,48 @@ func publishLeaseFile(path string, file leaseFile) error {
 	}
 	// Link makes the complete file visible only if the destination is absent.
 	return os.Link(f.Name(), path)
+}
+
+func beginSession(ctx context.Context, c *client.Client, id string) (*lifecycle.Session, error) {
+	store, err := lifecycle.NewStore(config.Default().SocketPath)
+	if err != nil {
+		return nil, err
+	}
+	return store.Begin(ctx, c, id)
+}
+
+// Explicit credentials belong to the caller. Never overwrite or remove a
+// session record based on a mutation authorized by a different credential.
+func issueCredentials(ctx context.Context, c *client.Client, id, kind string, token *string, generation *int64) (*lifecycle.Session, error) {
+	if *token != "" {
+		return nil, nil
+	}
+	if leaseTokenSourceAvailable() {
+		var err error
+		*token, *generation, err = lifecycleCredentials(ctx, id, *generation)
+		if err != nil || *generation != 0 || !usesLeaseFile() {
+			return nil, err
+		}
+		// A legacy plaintext file has no fence. The daemon still checks the
+		// token against this generation atomically on the actual mutation.
+		_, lease, err := c.GetIssue(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if lease == nil {
+			return nil, errors.New("no active lease for the token file")
+		}
+		*generation = lease.LeaseGeneration
+		return nil, nil
+	}
+	session, err := beginSession(ctx, c, id)
+	if err != nil {
+		return nil, err
+	}
+	*token, *generation, err = session.Credentials(kind, *generation)
+	if err != nil {
+		session.End()
+		return nil, err
+	}
+	return session, nil
 }

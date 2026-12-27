@@ -93,9 +93,9 @@ func TestIssueRunClaimRecovery(t *testing.T) {
 		ID string `json:"operation_id"`
 	}
 	if json.Unmarshal(data, &record) != nil || record.ID == "" || r.Code == 0 ||
-		!strings.Contains(r.Stderr, "operation_id: "+record.ID) || !strings.Contains(r.Stderr, journal) ||
+		strings.Contains(r.Stderr+r.Stdout, record.ID) || !strings.Contains(r.Stderr, journal) ||
 		!strings.Contains(r.Stderr, "dibs issue claim "+id+" --retry-last") {
-		t.Fatal("ambiguous claim did not report its journal, operation ID and retry instructions")
+		t.Fatal("ambiguous claim leaked its key or omitted recovery instructions")
 	}
 	// A second, rejected run must restore the recoverable claim.
 	if rejected := h.RunCLI("issue", "run", id, "--", "true"); rejected.Code != 3 {

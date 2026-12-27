@@ -13,12 +13,13 @@ import (
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/core"
+	"github.com/abevz/dibs/internal/lifecycle"
 	"github.com/abevz/dibs/internal/untrusted"
 )
 
 // ─── Issue ───────────────────────────────────────────────────────────────────
 
-const issueUsage = "Usage: dibs issue <create|create-form|import|publish|get|list|ready|claim|heartbeat|release|handoff|run|edit|update|close|operator-close|operator-reopen|operator-release|operator-reset-attempts|cancel|link|unlink|dependency|note|tag|events|correct>"
+const issueUsage = "Usage: dibs issue <create|create-form|import|publish|get|list|ready|claim|adopt|heartbeat|release|handoff|run|edit|update|close|operator-close|operator-reopen|operator-release|operator-reset-attempts|cancel|link|unlink|dependency|note|tag|events|correct>"
 
 // hasHelpFlag reports whether args requests help before a -- separator.
 // Arguments after the separator belong to a child command, not dibs.
@@ -38,7 +39,7 @@ func hasHelpFlag(args []string) bool {
 // of a claim/close/handoff-family command at the authoritative lifecycle
 // contract, instead of leaving it to rediscover required flags one error at
 // a time.
-const lifecycleHint = "run: dibs protocol   (full issue lifecycle: ready -> claim -> heartbeat -> close/handoff)\nAgents: use `dibs issue run`; never put a lease token in argv. Manual commands read DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE when --lease-token is omitted. Only structured lease files supply --lease-generation."
+const lifecycleHint = "run: dibs protocol   (full issue lifecycle: ready -> claim -> heartbeat -> close/handoff)\nBy default, claim saves the lease in this session. Use dibs issue adopt after a session change. DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE overrides the session. DIBS_LEASE_TOKEN requires --lease-generation."
 
 // usageErr builds a validation error that always shows the full usage line,
 // not just the one missing or malformed flag, so a caller sees every
@@ -95,6 +96,8 @@ func runIssue(ctx context.Context, c *client.Client, args []string) error {
 		return runIssueList(ctx, c, args[1:])
 	case "ready":
 		return runIssueReady(ctx, c, args[1:])
+	case "adopt":
+		return runIssueAdopt(ctx, c, args[1:])
 	case "claim":
 		return runIssueClaim(ctx, c, args[1:])
 	case "heartbeat":
@@ -284,7 +287,7 @@ func runIssueCreate(ctx context.Context, c *client.Client, args []string) error 
 			}
 			fail(err)
 		}
-		guidance := fmt.Sprintf("create outcome is unconfirmed; operation_id: %s; journaled at: %s; retry safely: dibs issue create [same arguments] --retry-last", req.OperationID, journalPath)
+		guidance := fmt.Sprintf("create outcome is unconfirmed; journaled at: %s; retry safely: dibs issue create [same arguments] --retry-last", journalPath)
 		var clientErr *client.ClientError
 		if errors.As(err, &clientErr) {
 			fail(&client.ClientError{Code: clientErr.Code, Message: clientErr.Message + "; " + guidance})
@@ -296,13 +299,8 @@ func runIssueCreate(ctx context.Context, c *client.Client, args []string) error 
 		fail(err)
 	}
 	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(struct {
-			core.Issue
-			OperationID string `json:"operation_id"`
-		}{issue, req.OperationID})
-		return nil
+		return json.NewEncoder(os.Stdout).Encode(issue)
 	}
-	fmt.Printf("Operation ID: %s\n", req.OperationID)
 	printIssue(issue)
 	return nil
 }
@@ -690,58 +688,77 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 		}
 		invocationMode = normalized
 	}
-	// Resolve the idempotency key before sending. --retry-last reuses the key
-	// journaled by the previous attempt, which is what makes a lost response
-	// recoverable; anything else is a new logical operation and gets a new key.
-	journalPath := ""
-	var saved claimJournalRecord
-	if retryLast || operationID != "" {
-		var path string
-		var jerr error
-		saved, path, jerr = readJournaledClaimOperation(issueID)
-		if jerr != nil {
-			return jerr
+	if operatorOverride {
+		if _, err := claimOperatorToken(operatorOverride, overrideReason); err != nil {
+			return err
 		}
-		journalPath = path
 	}
-	if retryLast {
-		if operationID != "" {
-			return usageErr(issueClaimUsage, "--retry-last and --operation-id are mutually exclusive")
-		}
-		if saved.OperationID == "" {
-			return fmt.Errorf("no journaled claim operation for %s (expected %s)", issueID, journalPath)
-		}
-		operationID = saved.OperationID
-	}
-	replaySaved := saved.OperationID != "" && saved.OperationID == operationID
-	interactive := !replaySaved && invocationMode != core.InvocationModeScheduled
-	var checkout string
-	if replaySaved && saved.Holder != "" {
-		data, err := os.ReadFile(journalPath)
+	var session *lifecycle.Session
+	var original core.ClaimRequest
+	if tokenPath == "" {
+		var err error
+		session, err = beginSession(ctx, c, issueID)
 		if err != nil {
 			return err
 		}
-		var original core.ClaimRequest
-		if err := json.Unmarshal(data, &original); err != nil || original.OperationID != operationID {
-			return fmt.Errorf("invalid or changed journaled claim for %s", issueID)
+		defer session.End()
+		saved, err := session.ClaimRequest(retryLast, operationID)
+		if err != nil {
+			return err
 		}
+		if saved != nil {
+			original = *saved
+		}
+	}
+	// Explicit token files and supervised claims retain the legacy journal.
+	journalPath := ""
+	if original.OperationID == "" && (retryLast || operationID != "") {
+		saved, path, err := readJournaledClaimOperation(issueID)
+		if err != nil {
+			return err
+		}
+		journalPath = path
+		if retryLast && saved.OperationID == "" {
+			return fmt.Errorf("no journaled claim operation for %s (expected %s)", issueID, path)
+		}
+		if saved.OperationID != "" && (retryLast || operationID == saved.OperationID) {
+			if saved.Holder == "" {
+				original.OperationID = saved.OperationID
+			} else {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				if json.Unmarshal(data, &original) != nil || original.OperationID != saved.OperationID {
+					return fmt.Errorf("invalid or changed journaled claim for %s", issueID)
+				}
+			}
+		}
+	}
+	replaySaved := original.OperationID != ""
+	if replaySaved {
+		operationID = original.OperationID
+	}
+	interactive := !replaySaved && invocationMode != core.InvocationModeScheduled
+	var checkout string
+	if replaySaved && original.Holder != "" {
 		interactive = original.InteractiveClaim
 		checkout = original.WorktreePath
-		if holderSet && holder != saved.Holder || ttlSet && ttl != saved.TTLSeconds || sessionSet && sessionID != saved.SessionID {
+		if holderSet && holder != original.Holder || ttlSet && ttl != original.TTLSeconds || sessionSet && sessionID != original.SessionID {
 			return usageErr(issueClaimUsage, "claim flags differ from the journaled operation")
 		}
 		if modeSet {
 			requested, _ := core.NormalizeInvocationMode(invocationMode)
-			stored, _ := core.NormalizeInvocationMode(saved.InvocationMode)
+			stored, _ := core.NormalizeInvocationMode(original.InvocationMode)
 			if requested != stored {
 				return usageErr(issueClaimUsage, "--invocation-mode differs from the journaled claim")
 			}
 		}
-		if operatorOverride && (!saved.OperatorOverride || overrideReason != saved.OverrideReason) {
+		if operatorOverride && (!original.OperatorOverride || overrideReason != original.OverrideReason) {
 			return usageErr(issueClaimUsage, "override flags differ from the journaled claim")
 		}
-		operatorOverride, overrideReason = saved.OperatorOverride, saved.OverrideReason
-		holder, ttl, sessionID, invocationMode = saved.Holder, saved.TTLSeconds, saved.SessionID, saved.InvocationMode
+		operatorOverride, overrideReason = original.OperatorOverride, original.OverrideReason
+		holder, ttl, sessionID, invocationMode = original.Holder, original.TTLSeconds, original.SessionID, original.InvocationMode
 	} else {
 		var err error
 		holder, err = resolveActor(holder)
@@ -773,7 +790,7 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 	}
 	previousOperationID := ""
 	journaled := false
-	if !replaySaved {
+	if session == nil && !replaySaved {
 		path, previous, jerr := journalManualClaim(issueID, req)
 		if jerr != nil {
 			return fmt.Errorf("%s", jerr)
@@ -787,27 +804,34 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 		c.SetOperatorToken(token)
 		defer c.SetOperatorToken("")
 	}
-	resp, err := c.ClaimIssueWithRequest(ctx, issueID, req)
-	if err != nil {
-		// A typed error means the daemon answered: the claim definitively did
-		// not commit, so this operation ID is worthless and must not keep
-		// displacing an earlier key whose outcome is still unknown.
-		var clientErr *client.ClientError
-		if errors.As(err, &clientErr) {
-			if journaled {
-				restoreJournaledOperationID(journalPath, previousOperationID)
+	var resp core.ClaimResponse
+	if session != nil {
+		resp, err = session.Claim(ctx, c, req)
+		if err != nil {
+			return err
+		}
+	} else {
+		resp, err = c.ClaimIssueWithRequest(ctx, issueID, req)
+		if err != nil {
+			// A typed error means the daemon answered: the claim definitively did
+			// not commit, so this operation ID is worthless and must not keep
+			// displacing an earlier key whose outcome is still unknown.
+			var clientErr *client.ClientError
+			if errors.As(err, &clientErr) {
+				if journaled {
+					restoreJournaledOperationID(journalPath, previousOperationID)
+				}
+				fail(err)
 			}
+
+			// No answer arrived. This is the ambiguous case the operation ID
+			// exists for: the claim may already have committed. Point at the
+			// durable copy rather than letting the caller assume nothing happened.
+			fmt.Fprintf(os.Stderr, "\nclaim outcome is unconfirmed; it may already have committed.\n")
+			fmt.Fprintf(os.Stderr, "journaled at: %s\n", journalPath)
+			fmt.Fprintf(os.Stderr, "retry safely: dibs issue claim %s --retry-last\n", issueID)
 			fail(err)
 		}
-
-		// No answer arrived. This is the ambiguous case the operation ID
-		// exists for: the claim may already have committed. Point at the
-		// durable copy rather than letting the caller assume nothing happened.
-		fmt.Fprintf(os.Stderr, "\nclaim outcome is unconfirmed; it may already have committed.\n")
-		fmt.Fprintf(os.Stderr, "operation_id: %s\n", operationID)
-		fmt.Fprintf(os.Stderr, "journaled at: %s\n", journalPath)
-		fmt.Fprintf(os.Stderr, "retry safely: dibs issue claim %s --retry-last\n", issueID)
-		fail(err)
 	}
 	if resp.Warning != "" {
 		fmt.Fprintln(os.Stderr, "WARNING:", resp.Warning)
@@ -828,27 +852,54 @@ func runIssueClaim(ctx context.Context, c *client.Client, args []string) error {
 			}
 			return fmt.Errorf("cannot publish --token-file: %w; compensating release succeeded", err)
 		}
-		if jsonOutput {
-			// Shadow the secret field so the public response omits it entirely.
-			return json.NewEncoder(os.Stdout).Encode(struct {
-				core.ClaimResponse
-				LeaseToken string `json:"lease_token,omitempty"`
-			}{ClaimResponse: resp})
-		}
 	}
 	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(resp)
-		return nil
+		// Shadow the secret so the public response omits it entirely.
+		return json.NewEncoder(os.Stdout).Encode(struct {
+			core.ClaimResponse
+			LeaseToken string `json:"lease_token,omitempty"`
+		}{ClaimResponse: resp})
 	}
 	printRecoveryContext(resp.LastHandoff, resp.Evidence)
-	fmt.Printf("Operation ID: %s\n", operationID)
-	if tokenPath == "" {
-		fmt.Printf("Lease Token: %s\n", resp.LeaseToken)
-	}
 	fmt.Printf("Attempt ID:  %s\n", resp.AttemptID)
 	fmt.Printf("Generation:  %d\n", resp.LeaseGeneration)
 	fmt.Printf("Expires At:  %s\n", resp.ExpiresAt)
-	fmt.Printf("Version:     %d  (use this for numeric issue close, or choose latest)\n", resp.Version)
+	fmt.Printf("Version:     %d\n", resp.Version)
+	return nil
+}
+
+func runIssueAdopt(ctx context.Context, c *client.Client, args []string) error {
+	if hasHelpFlag(args) || len(args) == 0 {
+		help, _ := leafHelp([]string{"issue", "adopt"})
+		fmt.Print(help)
+		return nil
+	}
+	var from, reason string
+	for i := 1; i+1 < len(args); i += 2 {
+		switch args[i] {
+		case "--from-session":
+			from = args[i+1]
+		case "--reason":
+			reason = args[i+1]
+		}
+	}
+	actor, err := resolveActor("")
+	if err != nil {
+		return err
+	}
+	session, err := beginSession(ctx, c, args[0])
+	if err != nil {
+		return err
+	}
+	defer session.End()
+	from, err = session.Adopt(ctx, c, from, actor, reason)
+	if err != nil {
+		return err
+	}
+	if jsonOutput {
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"from_session": from, "to_session": session.Store.SessionKey, "issue_id": session.Issue.ID})
+	}
+	fmt.Printf("Adopted %s from %s into %s.\n", session.Issue.ShortID, from, session.Store.SessionKey)
 	return nil
 }
 
@@ -922,20 +973,35 @@ func runIssueHeartbeat(ctx context.Context, c *client.Client, args []string) err
 		}
 	}
 
-	if leaseToken == "" {
-		var err error
-		leaseToken, leaseGeneration, err = lifecycleCredentials(ctx, issueID, leaseGeneration)
-		if err != nil {
-			return usageErr(issueHeartbeatUsage, err.Error())
-		}
+	session, err := issueCredentials(ctx, c, issueID, "heartbeat", &leaseToken, &leaseGeneration)
+	if err != nil {
+		return fmt.Errorf("%s\n%w", issueHeartbeatUsage, err)
 	}
+	defer session.End()
 	if leaseGeneration <= 0 {
 		return usageErr(issueHeartbeatUsage, "--lease-generation is required")
 	}
 
 	result, err := c.HeartbeatLeaseStatus(ctx, issueID, core.HeartbeatRequest{LeaseToken: leaseToken, LeaseGeneration: leaseGeneration, TTLSeconds: ttl, OperationID: operationID})
 	if err != nil {
-		fail(err)
+		return err
+	}
+	if session != nil {
+		expiry := result.ExpiresAt
+		if operationID != "" {
+			// A replay can return a historical deadline.
+			_, live, err := c.GetIssue(ctx, session.Issue.ID)
+			if err != nil {
+				return err
+			}
+			if live == nil || live.AttemptID != session.Record.AttemptID {
+				return errors.New("heartbeat replay no longer matches an active lease")
+			}
+			expiry = live.ExpiresAt
+		}
+		if err = session.Refresh(session.Issue.Version, expiry); err != nil {
+			return err
+		}
 	}
 	// An enrolled, ID-less manual heartbeat is necessarily fresh. An explicit
 	// operation ID may be a historical replay, so leave the live cache alone.
@@ -1005,19 +1071,21 @@ func runIssueRelease(ctx context.Context, c *client.Client, args []string) error
 		}
 	}
 
-	if leaseToken == "" {
-		var err error
-		leaseToken, leaseGeneration, err = lifecycleCredentials(ctx, issueID, leaseGeneration)
-		if err != nil {
-			return usageErr(issueReleaseUsage, err.Error())
-		}
+	session, err := issueCredentials(ctx, c, issueID, "release", &leaseToken, &leaseGeneration)
+	if err != nil {
+		return fmt.Errorf("%s\n%w", issueReleaseUsage, err)
 	}
+	defer session.End()
 	if leaseGeneration <= 0 {
 		return usageErr(issueReleaseUsage, "--lease-generation is required")
 	}
 
-	if err := c.ReleaseLeaseWithOperation(ctx, issueID, core.ReleaseRequest{LeaseToken: leaseToken, LeaseGeneration: leaseGeneration, OperationID: operationID}); err != nil {
-		fail(err)
+	req := core.ReleaseRequest{LeaseToken: leaseToken, LeaseGeneration: leaseGeneration, OperationID: operationID}
+	if err = session.PrepareFinal(&req); err != nil {
+		return err
+	}
+	if err = session.Finish(c.ReleaseLeaseWithOperation(ctx, issueID, req)); err != nil {
+		return err
 	}
 	if jsonOutput {
 		fmt.Println(`{"status":"ok"}`)
@@ -1080,13 +1148,11 @@ func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error
 			return usageErr(issueHandoffUsage, fmt.Sprintf("unknown flag: %s", args[i]))
 		}
 	}
-	if leaseToken == "" {
-		var err error
-		leaseToken, leaseGeneration, err = lifecycleCredentials(ctx, issueID, leaseGeneration)
-		if err != nil {
-			return usageErr(issueHandoffUsage, err.Error())
-		}
+	session, err := issueCredentials(ctx, c, issueID, "handoff", &leaseToken, &leaseGeneration)
+	if err != nil {
+		return fmt.Errorf("%s\n%w", issueHandoffUsage, err)
 	}
+	defer session.End()
 	if leaseGeneration <= 0 {
 		return usageErr(issueHandoffUsage, "--lease-generation is required")
 	}
@@ -1102,9 +1168,13 @@ func runIssueHandoff(ctx context.Context, c *client.Client, args []string) error
 		invocationMode = normalized
 	}
 
-	resp, err := c.HandoffLeaseWithOperation(ctx, issueID, core.HandoffRequest{LeaseToken: leaseToken, LeaseGeneration: leaseGeneration, Note: note, InvocationMode: invocationMode, OperationID: operationID})
-	if err != nil {
-		fail(err)
+	req := core.HandoffRequest{LeaseToken: leaseToken, LeaseGeneration: leaseGeneration, Note: note, InvocationMode: invocationMode, OperationID: operationID}
+	if err = session.PrepareFinal(&req); err != nil {
+		return err
+	}
+	resp, err := c.HandoffLeaseWithOperation(ctx, issueID, req)
+	if err = session.Finish(err); err != nil {
+		return err
 	}
 	if jsonOutput {
 		json.NewEncoder(os.Stdout).Encode(resp)
@@ -1211,33 +1281,38 @@ func runIssueUpdate(ctx context.Context, c *client.Client, args []string) error 
 	if req.OperationID != "" && req.ExpectedVersion < 0 {
 		return usageErr(issueUpdateUsage, "--operation-id requires an explicit numeric --expected-version")
 	}
-	// Auto-resolve the version when omitted, --expected-version latest, or --force.
-	if err := resolveExpectedVersion(ctx, c, issueUpdateUsage, issueID, &req.ExpectedVersion); err != nil {
-		return err
-	}
-	if req.ExpectedVersion < 0 {
-		return usageErr(issueUpdateUsage, "--expected-version is required")
-	}
-
 	actor, err := resolveActor("")
 	if err != nil {
 		return usageErr(issueUpdateUsage, err.Error())
 	}
 	req.Actor = actor
-
-	if req.LeaseToken == "" && req.LeaseGeneration > 0 {
-		var tokenErr error
-		req.LeaseToken, tokenErr = leaseTokenFromEnvironment()
-		if tokenErr != nil {
-			return usageErr(issueUpdateUsage, tokenErr.Error())
+	session, err := issueCredentials(ctx, c, issueID, "update", &req.LeaseToken, &req.LeaseGeneration)
+	if err != nil {
+		return err
+	}
+	defer session.End()
+	if session != nil && req.ExpectedVersion < 0 {
+		req.ExpectedVersion, err = session.Version(0)
+		if err != nil {
+			return err
 		}
+	} else if err := resolveExpectedVersion(ctx, c, issueUpdateUsage, issueID, &req.ExpectedVersion); err != nil {
+		return err
 	}
 	if req.LeaseToken != "" && req.LeaseGeneration <= 0 {
 		return usageErr(issueUpdateUsage, "--lease-generation is required with --lease-token (from `issue claim`)")
 	}
 	issue, err := c.UpdateIssue(ctx, issueID, req)
 	if err != nil {
-		fail(err)
+		return err
+	}
+	if session != nil && (req.ReleaseLease || (req.LeaseToken == "" && session.Record.State == lifecycle.Active)) {
+		err = session.Finish(nil)
+	} else {
+		err = session.Refresh(issue.Version, issue.LeaseExpiresAt)
+	}
+	if err != nil {
+		return err
 	}
 	if jsonOutput {
 		json.NewEncoder(os.Stdout).Encode(issue)
@@ -1247,7 +1322,7 @@ func runIssueUpdate(ctx context.Context, c *client.Client, args []string) error 
 	return nil
 }
 
-const issueCloseUsage = "Usage: dibs issue close <issue-id> --resolution done|cancelled --expected-version N|latest [--lease-generation <generation>] [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note \"what was done\"] [--invocation-mode interactive|scheduled|unknown] [--operation-id <id>] [--publish] [--lease-token <token>]\n" + lifecycleHint
+const issueCloseUsage = "Usage: dibs issue close <issue-id> --resolution done|cancelled [--expected-version N|latest] [--lease-generation <generation>] [--branch <name>] [--pr-url <url>] [--commit-sha <sha>] [--note \"what was done\"] [--invocation-mode interactive|scheduled|unknown] [--operation-id <id>] [--publish] [--lease-token <token>]\n" + lifecycleHint
 
 func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
@@ -1341,16 +1416,11 @@ func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 	if req.Resolution == "" {
 		return usageErr(issueCloseUsage, "--resolution is required (done or cancelled)")
 	}
-	if req.ExpectedVersion == 0 {
-		return usageErr(issueCloseUsage, "--expected-version requires a positive version or latest")
+	session, err := issueCredentials(ctx, c, issueID, "close", &req.LeaseToken, &req.LeaseGeneration)
+	if err != nil {
+		return fmt.Errorf("%s\n%w", issueCloseUsage, err)
 	}
-	if req.LeaseToken == "" {
-		var tokenErr error
-		req.LeaseToken, req.LeaseGeneration, tokenErr = lifecycleCredentials(ctx, issueID, req.LeaseGeneration)
-		if tokenErr != nil {
-			return usageErr(issueCloseUsage, tokenErr.Error())
-		}
-	}
+	defer session.End()
 	if req.LeaseGeneration <= 0 {
 		return usageErr(issueCloseUsage, "--lease-generation is required (from `issue claim`)")
 	}
@@ -1376,9 +1446,23 @@ func runIssueClose(ctx context.Context, c *client.Client, args []string) error {
 	if err := checkCompletionSafePoint(ctx, c, issueID, req.LeaseGeneration); err != nil {
 		return err
 	}
+	if req.ExpectedVersion == 0 {
+		if session != nil {
+			req.ExpectedVersion, err = session.Version(0)
+		} else {
+			req.ExpectedVersion = -1
+			err = resolveExpectedVersion(ctx, c, issueCloseUsage, issueID, &req.ExpectedVersion)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err = session.PrepareFinal(&req); err != nil {
+		return err
+	}
 	result, err := c.CloseIssue(ctx, issueID, req)
-	if err != nil {
-		fail(err)
+	if err = session.Finish(err); err != nil {
+		return err
 	}
 	var publication *publishResult
 	if publish {
