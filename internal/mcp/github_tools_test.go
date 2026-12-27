@@ -61,6 +61,7 @@ func TestMCPGitHubRoundTripAndCloseReplay(t *testing.T) {
 		CommentsURL: "https://api.github.com/repos/new/repo/issues/7/comments",
 	}}
 	s := NewServerWithGitHub(c, gh, "tester", "test")
+	enableTools(t, s, "github")
 	missingProject := mcpWireCall(t, s, "import_issue", map[string]any{"source": "o/r#7"})
 	if missingProject["isError"] != true || missingProject["structuredContent"].(map[string]any)["code"] != "validation_failed" {
 		t.Fatalf("missing project = %v", missingProject)
@@ -114,6 +115,7 @@ func TestMCPImportGitHubErrorCodes(t *testing.T) {
 	}
 	gh := &fakeGitHub{}
 	s := NewServerWithGitHub(c, gh, "tester", "test")
+	enableTools(t, s, "github")
 	for _, code := range []string{"gh_missing", "gh_auth", "not_found", "timeout", "rate_limited", "github"} {
 		t.Run(code, func(t *testing.T) {
 			gh.getErr = &github.Error{Code: code, Remedy: "remedy", Stderr: "gh: concise failure"}
@@ -134,6 +136,7 @@ func TestMCPClosePublishRequiresGitHubKeyBeforeClose(t *testing.T) {
 	}
 	gh := &fakeGitHub{}
 	s := NewServerWithGitHub(c, gh, "tester", "test")
+	enableTools(t, s, "github")
 	created := githubContent(t, mcpWireCall(t, s, "create_issue", map[string]any{
 		"project": "afc", "scope_kind": "project", "title": "Local only", "operation_id": "mcp-local-create-0001",
 	}))
@@ -166,6 +169,7 @@ func TestMCPCloseReplayDoesNotPublishNewerClose(t *testing.T) {
 	}
 	gh := &fakeGitHub{issue: github.Issue{Title: "Task", State: "open", HTMLURL: "https://github.com/o/r/issues/7", CommentsURL: "https://api.github.com/repos/o/r/issues/7/comments"}}
 	s := NewServerWithGitHub(c, gh, "tester", "test")
+	enableTools(t, s, "github")
 	imported := githubContent(t, mcpWireCall(t, s, "import_issue", map[string]any{"source": "o/r#7", "project": "afc"}))
 	id := imported["issue"].(map[string]any)["short_id"].(string)
 	claim := githubContent(t, mcpWireCall(t, s, "claim_issue", map[string]any{"issue_id": id, "holder": "tester"}))
@@ -215,6 +219,7 @@ func TestMCPClosePublishFailureAndSecretCode(t *testing.T) {
 	}
 	gh := &fakeGitHub{issue: github.Issue{Title: "Task", State: "open", HTMLURL: "https://github.com/o/r/issues/7", CommentsURL: "https://api.github.com/repos/o/r/issues/7/comments"}}
 	s := NewServerWithGitHub(c, gh, "tester", "test")
+	enableTools(t, s, "github")
 	imported := githubContent(t, mcpWireCall(t, s, "import_issue", map[string]any{"source": "o/r#7", "project": "afc"}))
 	id := imported["issue"].(map[string]any)["short_id"].(string)
 	claim := githubContent(t, mcpWireCall(t, s, "claim_issue", map[string]any{"issue_id": id, "holder": "tester"}))
@@ -269,6 +274,7 @@ func TestMCPGitHubComments(t *testing.T) {
 		comments: []github.Comment{{Body: rawComment, User: github.CommentUser{Login: "alice"}}},
 	}
 	s := NewServerWithGitHub(c, gh, "tester", "test")
+	enableTools(t, s, "github")
 	args := map[string]any{"source": "o/r#7", "project": "app", "with_comments": true}
 	gh.listErr = &github.Error{Code: "rate_limited", Remedy: "try later"}
 	for _, tc := range []struct {

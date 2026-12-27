@@ -14,6 +14,7 @@ func TestMCPRecordCorrectionWorkflow(t *testing.T) {
 	c := startMCPTestDaemon(t)
 	issue := createLeaseTestIssue(t, c)
 	s := NewServer(c, "reviewer", "test")
+	enableTools(t, s, "workflow")
 	issueArgs := map[string]any{"issue_id": issue.ShortID}
 	call := func(tool string, args map[string]any) map[string]any {
 		t.Helper()
@@ -69,6 +70,7 @@ func TestMCPRecordCorrectionWorkflow(t *testing.T) {
 func TestMCPRecordCorrectionSchemaAndValidation(t *testing.T) {
 	for _, actor := range []string{"", "configured"} {
 		s := NewServer(&fakeClient{}, actor, "test")
+		enableTools(t, s, "workflow")
 		var schema map[string]any
 		for _, tool := range s.tools() {
 			if tool["name"] == "record_correction" {
@@ -89,6 +91,7 @@ func TestMCPRecordCorrectionSchemaAndValidation(t *testing.T) {
 		}
 	}
 	stock := NewServer(&fakeClient{}, "", "test")
+	enableTools(t, stock, "workflow")
 	args := map[string]any{"issue_id": "afc-1", "target_kind": "note", "target_id": "n1", "reason": "why", "body": "fix"}
 	requireMCPError(t, mcpWireCall(t, stock, "record_correction", args), core.ErrValidationFailed)
 	args["actor"], args["target_kind"] = "reviewer", "bad-kind"

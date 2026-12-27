@@ -21,7 +21,7 @@ var commandDescriptions = map[string]string{
 	"update":                  "Check releases, upgrade all binaries with rollback, or restore the previous binaries.",
 	"health":                  "Check daemon health.",
 	"doctor":                  "Run environment diagnostics.",
-	"protocol":                "Print the agent protocol contract.",
+	"protocol":                "Print the session quick reference or one offline protocol topic.",
 	"version":                 "Print the dibs version and build revision.",
 	"init":                    "Register the current Git repository and worktree, then install agent instructions.",
 	"watch":                   "Show ready work, active leases, blockers, and recent events in a read-only live board.",

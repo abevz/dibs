@@ -127,7 +127,7 @@ func main() {
 	case "doctor":
 		err = runDoctor(ctx, c, cfg, filtered[1:])
 	case "protocol":
-		runProtocol()
+		err = runProtocol(filtered[1:])
 	case "init":
 		err = runInitSetup(ctx, c, cfg, filtered[1:])
 	case "daemon":
