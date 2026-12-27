@@ -2,11 +2,46 @@
 
 ## Unreleased
 
+## v0.6.0 — 2026-12-27
+
 ### Added
 
-- `dibs issue import --with-comments` includes a discussion snapshot on
-  first import. `dibs pr comments` reads inline GitHub review comments
-  and replies. Both are available through MCP (afc-173).
+- **Standalone `dibs-tui` watch binary (`afc-229`).** Extracted the interactive Bubbletea/Lip Gloss board into a standalone `dibs-tui` executable so `dibs watch` stays responsive even on slow or stalled terminals while keeping `--once` and `--json` inside `dibs`. Release installers and Homebrew package all four binaries (`dibs`, `dibsd`, `dibs-mcp`, `dibs-tui`) in `dibs_full_<os>_<arch>.tar.gz`.
+- **Interactive Evidence and Linked Artifacts in `dibs-tui` (`afc-235`).** The `Evidence` tab now lists both attached evidence and linked artifacts with keyboard navigation (`j`/`k`/`g`/`G`/`PgUp`/`PgDn`), bounded 256 KiB sanitized inline text preview (`Enter`), asynchronous external opening for screenshots and binaries (`Enter` / `o`), and OSC 52 path copying (`y`).
+- **Private session lease store and audited `adopt` (`afc-228`).** Routine CLI commands (`claim`, `heartbeat`, `handoff`, `release`, `close`) store credentials in a private mode-`0700`/`0600` session store instead of printing raw lease tokens, auto-resolve `expected_version` and `lease_generation`, safely replay pending mutations, and support explicit audited `dibs issue adopt`.
+- **Activity-driven lease renewal and conversation-keyed MCP recovery (`afc-226`).** Active issue commands and `dibs hooks renew` refresh leases on activity with rate limiting (`DIBS_RENEW_MIN_INTERVAL`), and `dibs-mcp` persists and recovers session handles only for explicitly keyed conversations.
+- **Structured handoffs and `WAITING FOR OWNER` queue (`afc-230`).** Handoffs support structured reasons (`progress`, `review`, `need_owner`, `blocked`, `failed`) with automatic Git checkout context (`branch`, `commit_sha`, `dirty` state). Issues waiting on owner decisions appear in `dibs issue waiting`, `dibs watch --once` / `--json`, dashboard frames, and the `6:Owner` TUI slice.
+- **Split attempt budgets and background lease expiry sweep (`afc-224`).** Replaced the single auto-attempt cap with a separate failure budget (default 3 failed or expired attempts) and fast-churn detector (5 consecutive short releases under 60s), materialized expired leases in the background in `dibsd`, and documented manual recovery when an issue is blocked by an attempt cap.
+- **Explicit public close summaries (`afc-223`).** Separated internal `--note` from explicit `--public-summary`, bound GitHub publication to exact `close_event_id` and `closing_note_id`, and guarded published fields against secret leaks and concurrent local publishes.
+- **Compact agent context surfaces (`afc-231`).** `dibs protocol` now serves a concise quick reference (<4 KiB) with offline subtopics (`recovery`, `operator`, `github`, `--full`); `dibs-mcp` defaults to a 14-tool core profile (<10 KiB wire schemas) with opt-in `--tools` / `DIBS_MCP_TOOLS` groups (`discussions`, `artifacts`, `github`, `workflow`, `all`); and `dibs issue ready --json` returns compact summaries by default (`--full` keeps full payloads).
+- **Direct project inventory and batched board reads (`afc-234`).** Added read-only `GET /v1/projects/summary` and `GET /v1/issues/batch` endpoints so `dibs watch` refreshes without full-database `/v1/stats` scans.
+- **GitHub issue discussion snapshots and PR review comments (`afc-173`).** `dibs issue import --with-comments` captures a bounded discussion snapshot on first import, and `dibs pr comments` reads inline GitHub review comments and replies (CLI and MCP).
+- **Expanded `dibs watch` statistics and project jump (`afc-211`).** Expanded the statistics overlay with full project metrics and direct keyboard navigation to projects.
+- **Supervised child atomic handoff (`afc-221`).** Children under `dibs issue run` can request an atomic handoff via `dibs hooks handoff` (carrying `--reason` and Git checkout context) and receive clean EOF on interactive terminals while preserving redirected stdin.
+- **Canonical `dibs-backup` unit templates (`afc-233`).** Added `contrib/systemd/dibs-backup.*` and `com.abevz.dibs-backup.plist.in` while continuing to recognize existing legacy backup schedules in `dibs doctor`.
+
+### Changed
+
+- **Permanent expired operation tombstones (`afc-227`).** SQLite migration `0016_operation_tombstones.sql` enables a bounded hourly reaper in `dibsd` that scrubs expired operation payloads while keeping permanent replay-protection tombstones.
+- **Operator `pause` vs `stop` semantics (`afc-230`, `afc-236`).** `pause` preserves TTL-bound holds, whereas `stop` refuses further renewals while keeping supervised `dibs issue run` children managed until clean handoff, finalization, or expiry.
+- **Daemon, API, and CLI hardening (`afc-225`, `afc-232`, `afc-233`, `afc-234`).** Enforced strict bounded single-object JSON decoding across API handlers, moved close evidence hashing outside the SQLite writer lock, sampled lease mutation timestamps inside SQLite transactions, made background release checks explicit opt-in, split `CoordinatorStore` into narrow consumer interfaces with explicit SQLite contention and uniqueness errors, replaced global CLI options with per-invocation `App` state and a unified command catalog, and updated the Unix socket transport host name to `http://dibs`.
+
+### Fixed
+
+- **Lifecycle, concurrency, and portability fixes (`afc-214`, `afc-218`, `afc-219`, `afc-220`, `afc-221`, `afc-222`, `afc-236`).** Retired expired leases during uncredentialed issue updates; preserved existing leases when claim replay cannot publish token files; normalized handoff notes before replay and storage; kept supervised `dibs issue run` managing pending operator stops through renewal refusal, finalization, or expiry; preserved extended lease TTLs during activity renewal and reconciled stale local deadlines with the daemon; reconciled abandoned finalizations on new work; skipped unreadable individual session records during `dibs-mcp` startup while still rejecting unsafe stores; allowed OS-level ancestor symlinks (such as macOS `/var -> /private/var`) above the private session store root; and improved `dibs doctor` / revision warnings for unhealthy daemon responses.
+
+### Upgrading from v0.5.3
+
+SQLite migration `0016_operation_tombstones.sql` runs automatically when
+`dibsd` v0.6.0 starts. Back up the database before upgrading.
+
+`dibs update --restart` updates the three core binaries (`dibs`, `dibsd`,
+and `dibs-mcp`). To also install `dibs-tui` for interactive `dibs watch`,
+re-run the `v0.6.0` installer (`install.sh`), run `brew upgrade abevz/dibs/dibs`,
+or extract `dibs-tui` from `dibs_full_<os>_<arch>.tar.gz` alongside `dibs`.
+Existing installations using legacy `af-coordinator` database paths or
+backup units continue to work. Verify version parity and daemon health
+afterward with `dibs doctor`.
 
 ## v0.5.3 — 2026-12-21
 
