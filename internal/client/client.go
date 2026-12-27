@@ -115,6 +115,17 @@ func (c *Client) CreateProject(ctx context.Context, key, name, description strin
 	return result.Project, nil
 }
 
+// ListProjectSummaries returns the inventory used by the all-projects board.
+func (c *Client) ListProjectSummaries(ctx context.Context) ([]core.ProjectSummary, error) {
+	var result struct {
+		Projects []core.ProjectSummary `json:"projects"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/projects/summary", nil, &result); err != nil {
+		return nil, err
+	}
+	return result.Projects, nil
+}
+
 // ListProjects sends a GET /v1/projects request.
 func (c *Client) ListProjects(ctx context.Context) ([]core.Project, error) {
 	var result struct {
@@ -345,6 +356,20 @@ func (c *Client) ListIssuesWithFilters(ctx context.Context, params core.IssueLis
 		return nil, err
 	}
 	return result.Issues, nil
+}
+
+// GetIssuesBatch fetches up to 100 issues. A zero limit uses the default when notes are requested.
+func (c *Client) GetIssuesBatch(ctx context.Context, ids []string, includeNotes bool, noteLimit int) (core.IssueBatch, error) {
+	query := url.Values{"id": ids}
+	if includeNotes {
+		query.Set("include_notes", "true")
+	}
+	if noteLimit != 0 {
+		query.Set("note_limit", strconv.Itoa(noteLimit))
+	}
+	var result core.IssueBatch
+	err := c.doJSON(ctx, http.MethodGet, "/v1/issues/batch?"+query.Encode(), nil, &result)
+	return result, err
 }
 
 // SearchIssues reads one candidate window in issue ID order.
@@ -724,7 +749,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, targ
 		}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, "http://af-coordinator"+path, bytes.NewReader(reqBody))
+	req, err := http.NewRequestWithContext(ctx, method, "http://dibs"+path, bytes.NewReader(reqBody))
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
@@ -770,7 +795,7 @@ func (c *Client) doStream(ctx context.Context, method, path string, body any, w 
 		}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, "http://af-coordinator"+path, bytes.NewReader(reqBody))
+	req, err := http.NewRequestWithContext(ctx, method, "http://dibs"+path, bytes.NewReader(reqBody))
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}

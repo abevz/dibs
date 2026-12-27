@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/abevz/dibs/internal/core"
 )
@@ -9,6 +10,7 @@ import (
 type ProjectStore interface {
 	ProjectCreator
 	ProjectLister
+	ProjectSummaryLister
 	ProjectResolver
 }
 
@@ -18,6 +20,10 @@ type ProjectCreator interface {
 
 type ProjectLister interface {
 	ListProjects(context.Context) ([]core.Project, error)
+}
+
+type ProjectSummaryLister interface {
+	ListProjectSummaries(ctx context.Context, now time.Time) ([]core.ProjectSummary, error)
 }
 
 type ProjectResolver interface {

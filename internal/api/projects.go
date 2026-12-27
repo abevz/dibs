@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/store"
@@ -52,5 +53,17 @@ func handleListProjects(st store.ProjectLister, logger *slog.Logger) http.Handle
 		}
 
 		writeJSON(w, http.StatusOK, map[string][]core.Project{"projects": projects})
+	}
+}
+
+func handleListProjectSummaries(st store.ProjectSummaryLister, logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		projects, err := st.ListProjectSummaries(r.Context(), time.Now().UTC())
+		if err != nil {
+			logger.Error("failed to summarize projects", "error", err)
+			writeInternalError(w, err, "failed to summarize projects")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string][]core.ProjectSummary{"projects": projects})
 	}
 }

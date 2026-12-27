@@ -37,3 +37,23 @@ func ValidateCreateProject(key, name string) error {
 	}
 	return nil
 }
+
+// ProjectSummary is a board inventory. Ready overlaps open and in_progress.
+// The two seven-day counts preserve the watch snapshot contract.
+type ProjectSummary struct {
+	ProjectID       string `json:"project_id"`
+	Key             string `json:"key"`
+	Name            string `json:"name"`
+	Total           int    `json:"total"`
+	Open            int    `json:"open"`
+	Ready           int    `json:"ready"`
+	InProgress      int    `json:"in_progress"`
+	Blocked         int    `json:"blocked"`
+	WaitingForOwner int    `json:"waiting_for_owner"`
+	Done            int    `json:"done"`
+	Cancelled       int    `json:"cancelled"`
+	Deferred        int    `json:"deferred"`
+	LastEventAt     string `json:"last_event_at"`
+	Created7d       int    `json:"created_7d"`
+	Closed7d        int    `json:"closed_7d"`
+}

@@ -48,6 +48,8 @@ func watchTestClient(t *testing.T) *client.Client {
 			body = map[string]any{"issues": []core.Issue{issue}}
 		case "/v1/issues/ready":
 			body = map[string]any{"issues": []core.Issue{}}
+		case "/v1/projects/summary":
+			body = map[string]any{"projects": []core.ProjectSummary{{ProjectID: "p", Key: "demo", InProgress: 1, LastEventAt: "2026-10-01T10:00:00Z"}}}
 		case "/v1/stats":
 			body = map[string]any{"report": report.Report{ByProject: map[string]report.ProjectStats{"demo": {InProgress: 1, LastEventAt: "2026-10-01T10:00:00Z"}}}}
 		case "/v1/events/recent", "/v1/events":

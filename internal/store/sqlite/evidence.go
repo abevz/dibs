@@ -41,7 +41,14 @@ type evidenceQuerier interface {
 }
 
 func listEvidence(ctx context.Context, q evidenceQuerier, issueID string) ([]core.Evidence, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id,issue_id,kind,path,source_path,sha256,size,commit_sha,diff_hash,status,created_at,pruned_at FROM issue_evidence WHERE (?='' OR issue_id=?) ORDER BY created_at,id`, issueID, issueID)
+	if issueID == "" {
+		return queryEvidence(ctx, q, "")
+	}
+	return queryEvidence(ctx, q, " WHERE issue_id=?", issueID)
+}
+
+func queryEvidence(ctx context.Context, q evidenceQuerier, where string, args ...any) ([]core.Evidence, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id,issue_id,kind,path,source_path,sha256,size,commit_sha,diff_hash,status,created_at,pruned_at FROM issue_evidence`+where+` ORDER BY created_at,id`, args...)
 	if err != nil {
 		return nil, err
 	}

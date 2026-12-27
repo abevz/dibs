@@ -541,3 +541,42 @@ func TestControlUnavailableDistinguishesLegacyEndpointFromMalformedStatus(t *tes
 		})
 	}
 }
+
+func TestUnixSocketRequestHost(t *testing.T) {
+	c := New(t.TempDir() + "/missing.sock")
+	_, healthErr := c.Health(t.Context())
+	exportErr := c.ExportJSONL(t.Context(), &bytes.Buffer{})
+	for _, err := range []error{healthErr, exportErr} {
+		if err == nil || !strings.Contains(err.Error(), "http://dibs/") {
+			t.Errorf("unexpected transport error: %v", err)
+		}
+	}
+}
+
+func TestListProjectSummaries(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/v1/projects/summary" {
+			t.Errorf("request: %s %s", r.Method, r.URL)
+		}
+		_, _ = w.Write([]byte(`{"projects":[{"project_id":"p","key":"demo","waiting_for_owner":2,"ready":1}]}`))
+	}))
+	defer server.Close()
+	got, err := testClient(t, server).ListProjectSummaries(t.Context())
+	if err != nil || len(got) != 1 || got[0] != (core.ProjectSummary{ProjectID: "p", Key: "demo", WaitingForOwner: 2, Ready: 1}) {
+		t.Fatalf("summary: %+v %v", got, err)
+	}
+}
+
+func TestGetIssuesBatch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/v1/issues/batch?id=demo-1&id=demo-2&include_notes=true&note_limit=2" {
+			t.Errorf("request: %s %s", r.Method, r.URL)
+		}
+		_, _ = w.Write([]byte(`{"issues":[{"id":"a"}],"leases":{"a":{"holder":"tester"}},"notes":{"a":[{"body":"latest"}]},"missing":["demo-2"]}`))
+	}))
+	defer server.Close()
+	got, err := testClient(t, server).GetIssuesBatch(t.Context(), []string{"demo-1", "demo-2"}, true, 2)
+	if err != nil || len(got.Issues) != 1 || got.Issues[0].ID != "a" || got.Leases["a"].Holder != "tester" || len(got.Notes["a"]) != 1 || got.Notes["a"][0].Body != "latest" || !reflect.DeepEqual(got.Missing, []string{"demo-2"}) {
+		t.Fatalf("batch: %+v %v", got, err)
+	}
+}
