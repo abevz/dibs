@@ -44,6 +44,9 @@ type Record struct {
 	PendingOpKind   string             `json:"pending_op_kind,omitempty"`
 	PendingRequest  json.RawMessage    `json:"pending_request,omitempty"`
 	LastClaim       *core.ClaimRequest `json:"last_claim,omitempty"`
+	LeaseHandle     string             `json:"lease_handle,omitempty"`
+	LastRenewedAt   time.Time          `json:"last_renewed_at,omitempty,omitzero"`
+	TTLSeconds      int                `json:"ttl_seconds,omitempty"`
 	UpdatedAt       time.Time          `json:"updated_at"`
 	Transfer        *Transfer          `json:"transfer,omitempty"`
 }
@@ -165,12 +168,20 @@ type Claimer interface {
 }
 
 func (s *Session) Claim(ctx context.Context, c Claimer, req core.ClaimRequest) (core.ClaimResponse, error) {
+	return s.ClaimWithHandle(ctx, c, req, "")
+}
+
+// ClaimWithHandle commits the opaque handle and credential together.
+func (s *Session) ClaimWithHandle(ctx context.Context, c Claimer, req core.ClaimRequest, handle string) (core.ClaimResponse, error) {
 	var empty core.ClaimResponse
 	saved, err := s.ClaimRequest(false, req.OperationID)
 	if err != nil {
 		return empty, err
 	}
 	if saved != nil {
+		if handle != "" && *saved != req {
+			return empty, errors.New("retry claim with the original arguments")
+		}
 		req = *saved
 		if s.Record.State == Active {
 			return c.ClaimIssueWithRequest(ctx, s.Issue.ID, req)
@@ -215,6 +226,10 @@ func (s *Session) Claim(ctx context.Context, c Claimer, req core.ClaimRequest) (
 	r.PendingOpKind, r.PendingOpID, r.PendingRequest = "", "", nil
 	r.LeaseToken, r.LeaseGeneration, r.AttemptID = resp.LeaseToken, resp.LeaseGeneration, resp.AttemptID
 	r.ExpiresAt, r.IssueVersion = resp.ExpiresAt, resp.Version
+	r.LeaseHandle, r.TTLSeconds, r.LastRenewedAt = handle, req.TTLSeconds, time.Now().UTC()
+	if r.TTLSeconds <= 0 {
+		r.TTLSeconds = 3600
+	} // The daemon default for omitted TTLs.
 	return resp, s.save(r)
 }
 
@@ -299,8 +314,11 @@ func (s *Session) Refresh(version int, expiry string) error {
 		return errors.New("no active lease to refresh")
 	}
 	r.IssueVersion = max(version, r.IssueVersion)
+	if r.LastRenewedAt.IsZero() {
+		r.LastRenewedAt = r.UpdatedAt
+	}
 	if expiry != "" {
-		r.ExpiresAt = expiry
+		r.ExpiresAt, r.LastRenewedAt = expiry, time.Now().UTC()
 	}
 	return s.save(r)
 }
@@ -463,6 +481,6 @@ func (s *Session) Adopt(ctx context.Context, c Auditor, from, actor, reason stri
 	if err = errors.Join(dst.Sync(), src.Sync()); err != nil {
 		return "", err
 	}
-	r.SessionKey, r.Transfer = s.Store.SessionKey, nil
+	r.SessionKey, r.Transfer, r.LeaseHandle = s.Store.SessionKey, nil, ""
 	return from, s.save(r)
 }

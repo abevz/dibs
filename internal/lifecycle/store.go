@@ -31,17 +31,41 @@ func CoordinatorID(socketPath string) string {
 var safeKey = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$`)
 var safeCoordinator = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-func SessionKey() string {
-	for _, name := range []string{"DIBS_SESSION_KEY", "ORCA_AGENT_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_SESSION_ID"} {
+func explicitKey(names ...string) string {
+	for _, name := range names {
 		if key := os.Getenv(name); key != "" {
 			// Hash unsafe keys instead of collapsing distinct names to one path.
-			if safeKey.MatchString(key) {
+			if safeKey.MatchString(key) && !hashedKey.MatchString(key) {
 				return key
 			}
 			return fmt.Sprintf("session-%x", sha256.Sum256([]byte(key)))
 		}
 	}
+	return ""
+}
+
+// Keep the encoded namespace disjoint from literal conversation names.
+var hashedKey = regexp.MustCompile(`^session-[0-9a-f]{64}$`)
+
+func SessionKey() string {
+	if k := explicitKey("DIBS_SESSION_KEY", "ORCA_AGENT_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_SESSION_ID"); k != "" {
+		return k
+	}
 	return "default"
+}
+
+// NewMCPStore never falls back to the shared default directory.
+func NewMCPStore(socketPath string) (*Store, error) {
+	key := explicitKey("DIBS_MCP_SESSION_KEY", "DIBS_SESSION_KEY", "ORCA_AGENT_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_SESSION_ID")
+	if key == "" {
+		return nil, nil
+	}
+	s, err := NewStore(socketPath)
+	if err != nil {
+		return nil, err
+	}
+	s.SessionKey = key
+	return &s, nil
 }
 
 func NewStore(socketPath string) (Store, error) {
@@ -181,7 +205,7 @@ func (s Store) Load(id string) (Record, error) {
 		if r.Transfer == nil || r.Transfer.To != s.SessionKey || r.Transfer.At == "" {
 			return Record{}, errors.New("wrong lease session")
 		}
-		r.SessionKey, r.Transfer = s.SessionKey, nil
+		r.SessionKey, r.Transfer, r.LeaseHandle = s.SessionKey, nil, ""
 	}
 	return r, nil
 }
@@ -281,4 +305,42 @@ func (s Store) ListByIssue(id string) ([]Record, error) {
 		records = append(records, r)
 	}
 	return records, nil
+}
+
+// ListSession returns snapshots from this session only. Reload under Lock
+// before using a credential, since adoption or finalization may race a scan.
+func (s Store) ListSession() ([]Record, error) {
+	if s.SessionKey == "" {
+		return nil, errors.New("missing session key")
+	}
+	dir, err := s.directory(s.SessionKey, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	var records []Record
+	var failures []error
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !ok || !validID(id) {
+			continue
+		}
+		r, err := s.Load(id)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		records = append(records, r)
+	}
+	return records, errors.Join(failures...)
 }
