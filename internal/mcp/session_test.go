@@ -1,14 +1,17 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/core"
+	"github.com/abevz/dibs/internal/lifecycle"
 )
 
 const storedIssueID = "7f32be8a-7276-4f82-bf91-820c5d06035b"
@@ -66,6 +69,7 @@ func TestStoredHandleIsolationAndRecovery(t *testing.T) {
 	prior := f.lastHeartbeatReq.OperationID
 	for _, tool := range []string{"add_note", "update_issue"} {
 		r.LastRenewedAt = time.Now().Add(-2 * time.Minute)
+		r.ExpiresAt = time.Now().UTC().Add(30 * time.Second).Format(time.RFC3339)
 		if err := a.store.Save(r); err != nil {
 			t.Fatal(err)
 		}
@@ -161,5 +165,93 @@ func TestAnonymousActivityStaysInMemory(t *testing.T) {
 	githubContent(t, mcpWireCall(t, a, "add_note", note))
 	if op == "" || f.lastHeartbeatReq.OperationID != op {
 		t.Fatal("anonymous renewal interval")
+	}
+}
+
+func TestStoredHeartbeatTTLAndStaleExpiry(t *testing.T) {
+	f, start := sessionFixture(t)
+	s := start("a", "socket")
+	claim := mcpClaim(t, s, "test-1")
+	f.heartbeatResp = time.Now().UTC().Add(4 * time.Hour).Format(time.RFC3339)
+	args := map[string]any{"issue_id": "test-1", "lease_handle": claim.LeaseHandle, "lease_generation": claim.LeaseGeneration, "ttl_seconds": 14400}
+	githubContent(t, mcpWireCall(t, s, "heartbeat_issue", args))
+	r, err := s.store.Load(storedIssueID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.TTLSeconds != 14400 {
+		t.Errorf("heartbeat TTL = %d", r.TTLSeconds)
+	}
+	f.getLeaseResp = &core.IssueLease{AttemptID: r.AttemptID, LeaseGeneration: r.LeaseGeneration, ExpiresAt: r.ExpiresAt}
+	r.ExpiresAt = time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
+	if err := s.store.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	h, err := start("a", "socket").resolveStoredHandle(t.Context(), "test-1", claim.LeaseHandle, r.LeaseGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.session.End()
+	got, err := s.store.Load(storedIssueID)
+	if err != nil || got.ExpiresAt != f.heartbeatResp || got.LeaseToken != r.LeaseToken || got.LeaseHandle != claim.LeaseHandle {
+		t.Fatal("live lease lost", err)
+	}
+}
+
+func TestPendingClaimReportsOriginalOperation(t *testing.T) {
+	f, start := sessionFixture(t)
+	s := start("a", "socket")
+	req := core.ClaimRequest{OperationID: "lost-reply", Holder: "tester", InvocationMode: core.InvocationModeUnknown}
+	data, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.Save(lifecycle.Record{IssueID: storedIssueID, ShortID: "test-1", State: lifecycle.ClaimPending, PendingOpID: req.OperationID, PendingOpKind: "claim", PendingRequest: data, Holder: req.Holder, IssueVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	f.getLeaseResp = &core.IssueLease{AttemptID: f.claimResp.AttemptID, LeaseGeneration: f.claimResp.LeaseGeneration, ExpiresAt: f.claimResp.ExpiresAt}
+	args := map[string]any{"issue_id": "test-1", "holder": "tester"}
+	result := mcpWireCall(t, s, "claim_issue", args)
+	payload := requireMCPError(t, result, "")
+	assertMCPSecretAbsent(t, result, f.claimResp.LeaseToken)
+	if payload["operation_id"] != req.OperationID || !strings.Contains(payload["message"].(string), req.OperationID) {
+		t.Fatal("missing original operation", payload)
+	}
+	args["operation_id"] = req.OperationID
+	claimFromMCPResult(t, mcpWireCall(t, s, "claim_issue", args))
+}
+
+func TestConfigureSessionSkipsBrokenRecords(t *testing.T) {
+	f, start := sessionFixture(t)
+	s := start("a", "socket")
+	claim := mcpClaim(t, s, "test-1")
+	dir := filepath.Join(s.store.Root, s.store.CoordinatorID, s.store.SessionKey)
+	bad := filepath.Join(dir, "7f32be8a-7276-4f82-bf91-820c5d06035c.json")
+	if err := os.WriteFile(bad, []byte(`{"lease_token":"private-data"`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restarted := start("a", "socket")
+	if restarted.store == nil || restarted.leases.stored[storedIssueID] != f.claimResp.LeaseToken {
+		t.Fatal("valid record not tracked")
+	}
+	h, err := restarted.resolveStoredHandle(t.Context(), "test-1", claim.LeaseHandle, claim.LeaseGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.session.End()
+	if err := os.Remove(filepath.Join(dir, storedIssueID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bad, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if start("a", "socket").store == nil {
+		t.Fatal("lost session with only unreadable records")
+	}
+	if err := os.Chmod(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConfigureSession("socket"); err == nil || s.store != nil {
+		t.Fatal("accepted unsafe directory")
 	}
 }

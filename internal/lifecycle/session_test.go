@@ -215,3 +215,94 @@ func TestAdopt(t *testing.T) {
 		t.Fatal("wrong adopted record", err)
 	}
 }
+
+func TestPendingFinalizationReconciliation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		live *core.IssueLease
+	}{
+		{"gone", nil},
+		{"replaced", &core.IssueLease{AttemptID: "replacement", LeaseGeneration: 4}},
+		{"generation", &core.IssueLease{AttemptID: "attempt", LeaseGeneration: 4}},
+		{"current", &core.IssueLease{AttemptID: "attempt", LeaseGeneration: 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := testStore(t)
+			r := activeRecord()
+			if err := store.Save(r); err != nil {
+				t.Fatal(err)
+			}
+			c := &coordinator{version: 6, lease: tc.live}
+			s := begin(t, store, c)
+			req := core.HandoffRequest{LeaseToken: r.LeaseToken, LeaseGeneration: r.LeaseGeneration, Note: "next"}
+			if err := s.PrepareFinal(&req); err != nil {
+				t.Fatal(err)
+			}
+			s.End()
+			s = begin(t, store, c)
+			defer s.End()
+			req.Note = "changed"
+			if err := s.PrepareFinal(&req); err == nil || !strings.Contains(err.Error(), req.OperationID) || strings.Contains(err.Error(), r.LeaseToken) {
+				t.Error("missing safe retry guidance")
+			}
+			if tc.name == "current" {
+				if _, err := s.ClaimRequest(false, ""); err == nil || !strings.Contains(err.Error(), req.OperationID) {
+					t.Fatal("missing pending operation")
+				}
+				return
+			}
+			c.claim = func(req core.ClaimRequest) (core.ClaimResponse, error) {
+				if tc.live != nil {
+					return core.ClaimResponse{}, &client.ClientError{Code: core.ErrLeaseHeld}
+				}
+				return core.ClaimResponse{LeaseToken: "next-token", AttemptID: "new", LeaseGeneration: 4, ExpiresAt: r.ExpiresAt, Version: 7}, nil
+			}
+			_, err := s.Claim(t.Context(), c, core.ClaimRequest{Holder: "tester"})
+			if tc.live != nil {
+				if !isClientCode(err, core.ErrLeaseHeld) {
+					t.Fatal("replacement did not reach coordinator", err)
+				}
+			} else if err != nil || s.Record.AttemptID != "new" {
+				t.Fatal("fresh claim wedged", err)
+			}
+		})
+	}
+}
+
+func TestPendingClaimRetry(t *testing.T) {
+	store := testStore(t)
+	c := &coordinator{version: 6, claim: func(core.ClaimRequest) (core.ClaimResponse, error) {
+		return core.ClaimResponse{}, context.DeadlineExceeded
+	}}
+	s := begin(t, store, c)
+	_, err := s.Claim(t.Context(), c, core.ClaimRequest{Holder: "tester", OperationID: "first"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	s.End()
+	s = begin(t, store, c)
+	defer s.End()
+	for _, op := range []string{"", "first"} {
+		if req, err := s.ClaimRequest(op == "", op); err != nil || req == nil || req.OperationID != "first" {
+			t.Fatal("lost replay", err)
+		}
+	}
+	if req, err := s.ClaimRequest(false, "fresh"); err != nil || req != nil {
+		t.Fatal("fresh explicit operation blocked", err)
+	}
+}
+
+func TestUnleasedUpdateAfterPendingRelease(t *testing.T) {
+	store := testStore(t)
+	r := activeRecord()
+	r.State, r.PendingOpKind, r.PendingOpID, r.PendingRequest = FinalizationPending, "release", "lost", []byte("{}")
+	if err := store.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	s := begin(t, store, &coordinator{version: 6})
+	defer s.End()
+	token, generation, err := s.Credentials("update", 0)
+	if err != nil || token != "" || generation != 0 || s.Record.State != FinalizationPending {
+		t.Fatal("unleased update blocked", err)
+	}
+}

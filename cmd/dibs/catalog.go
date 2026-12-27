@@ -220,7 +220,9 @@ var catalog = map[string]commandSpec{
 	},
 	"hooks handoff": {description: "Request handoff on successful child exit.",
 		policy: noProbe, run: (*App).hookHandoff,
-		flags: flags("!--note"),
+		flags: flags("!--note --reason", map[string]flagHelp{
+			"--reason": {"progress|review|need_owner|blocked|failed", "Handoff reason (default progress). Only failed consumes the failure budget."},
+		}),
 	},
 	"hooks install": {description: "Install a read-only SessionStart ready view in project hook config.",
 		policy: noProbe, run: (*App).installHook,

@@ -961,12 +961,15 @@ func (app *App) runIssueHeartbeat(ctx context.Context, c *client.Client, args []
 			if err != nil {
 				return err
 			}
-			if live == nil || live.AttemptID != session.Record.AttemptID {
+			if live == nil || live.AttemptID != session.Record.AttemptID || live.LeaseGeneration != session.Record.LeaseGeneration {
 				return errors.New("heartbeat replay no longer matches an active lease")
+			}
+			if expiry != live.ExpiresAt {
+				ttl = 0 // A historical receipt cannot tell us the current TTL.
 			}
 			expiry = live.ExpiresAt
 		}
-		if err = session.Refresh(session.Issue.Version, expiry); err != nil {
+		if err = session.RefreshHeartbeat(session.Issue.Version, expiry, ttl); err != nil {
 			return err
 		}
 	}
@@ -1353,7 +1356,7 @@ func (app *App) runIssueUpdate(ctx context.Context, c *client.Client, args []str
 	if err != nil {
 		return err
 	}
-	if session != nil && (req.ReleaseLease || (req.LeaseToken == "" && session.Record.State == lifecycle.Active)) {
+	if session != nil && (req.ReleaseLease || (req.LeaseToken == "" && session.Record.State != "")) {
 		err = session.Finish(nil)
 	} else {
 		err = session.Refresh(issue.Version, "")

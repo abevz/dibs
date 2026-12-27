@@ -577,3 +577,39 @@ func TestRetireExpiredLeasesBoundary(t *testing.T) {
 		t.Fatalf("active issue changed: %+v", got)
 	}
 }
+
+func TestLegacyHandoffCapRecoveryHint(t *testing.T) {
+	s, issue := newAttemptCapIssue(t, "1")
+	ctx := t.Context()
+	capHandoffWithReason(t, s, issue, capClaim(t, s, issue, "worker"), "progress")
+	// Reproduce a previous release's cap decision after a voluntary handoff.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	block := &core.DispatchBlock{Reason: "attempt cap reached", Attempts: 1, MaxAttempts: 1}
+	if err := applyAttemptCapInTx(ctx, tx, issue.ID, attemptCapState{}, block, time.Now().UTC().Format(time.RFC3339), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []string{"1", "0"} {
+		t.Setenv("DIBS_MAX_AUTO_ATTEMPTS", limit)
+		capped := getCapIssue(t, s, issue.ID)
+		if capped.Status != "blocked" || capped.DispatchBlock != nil {
+			t.Fatal("expected historical cap only")
+		}
+		_, err := s.ClaimIssue(ctx, issue.ID, "worker", 3600)
+		requireCoordinationErrorCode(t, err, core.ErrConflict)
+		if !strings.Contains(err.Error(), "operator-reset-attempts") {
+			t.Errorf("missing recovery hint: %v", err)
+		}
+	}
+	reset, err := s.OperatorResetAttempts(ctx, issue.ID, core.OperatorResetAttemptsRequest{Actor: "owner", Reason: "reviewed legacy handoff", ExpectedVersion: core.LatestIssueVersion})
+	if err != nil || reset.Status != "open" {
+		t.Fatal("reset did not reopen", err)
+	}
+	capClaim(t, s, issue, "worker")
+}

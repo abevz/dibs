@@ -256,3 +256,13 @@ func TestIssueRunMarkerRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyHandoffMarker(t *testing.T) {
+	t.Parallel()
+	h, id := seeded(t)
+	h.RunCLI("issue", "run", id, "--", "sh", "-c", `echo '"legacy note"' > "$DIBS_HANDOFF_FILE"`).RequireSuccess(t)
+	v := h.issue(id)
+	if v.Lease != nil || len(v.Notes) != 1 || v.Notes[0].Body != "HANDOFF: legacy note" {
+		t.Fatal("lost legacy handoff")
+	}
+}

@@ -451,7 +451,7 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 			TTLSeconds: args.TTLSeconds, OperationID: id,
 		})
 		if err == nil {
-			err = s.refreshHeartbeat(ctx, entry, heartbeat, args.OperationID != "")
+			err = s.refreshHeartbeat(ctx, entry, heartbeat, args.TTLSeconds, args.OperationID != "")
 		} else {
 			err = s.finishHandle(entry, false, err)
 		}

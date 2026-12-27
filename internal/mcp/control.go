@@ -85,8 +85,8 @@ func (s *Server) claimIssue(ctx context.Context, params toolCallParams, override
 		InvocationMode: mode, OperationID: id, OperatorOverride: override, OverrideReason: reason,
 	}
 	if s.store != nil {
-		result, err := s.claimStored(ctx, args.IssueID, req, args.OperationID != "")
-		return operationOutcome(id, result, err)
+		result, err := s.claimStored(ctx, args.IssueID, &req, args.OperationID != "")
+		return operationOutcome(req.OperationID, result, err)
 	}
 	claim, err := s.client.ClaimIssueWithRequest(ctx, args.IssueID, req)
 	if err != nil {

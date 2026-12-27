@@ -33,19 +33,19 @@ func (r *Record) RenewIfDue(ctx context.Context, c RenewalClient, now time.Time)
 	if err != nil {
 		return false, errors.New("invalid lease expiry")
 	}
-	if !now.Before(expiry) {
-		return false, &client.ClientError{Code: core.ErrLeaseExpired, Message: "session lease expired"}
-	}
 	last := r.LastRenewedAt
 	if last.IsZero() {
 		last = r.UpdatedAt // Records written before renewal tracking.
 	}
-	if now.Sub(last) < renewInterval() {
+	if now.Before(expiry) && now.Sub(last) < renewInterval() {
 		return false, nil
 	}
 	ttl := r.TTLSeconds
 	if ttl <= 0 && r.LastClaim != nil {
 		ttl = r.LastClaim.TTLSeconds
+	}
+	if ttl <= 0 {
+		ttl = 3600 // Daemon default for older records and anonymous handles.
 	}
 	// A heartbeat can succeed with a stop signal. Check first so a known
 	// stop never extends the lease while work is winding down.
@@ -58,8 +58,22 @@ func (r *Record) RenewIfDue(ctx context.Context, c RenewalClient, now time.Time)
 		}
 		return false, err
 	}
+	// A lost heartbeat response may leave even a locally expired lease live.
+	if status.ExpiresAt != "" {
+		live, err := time.Parse(time.RFC3339, status.ExpiresAt)
+		if err != nil {
+			return false, errors.New("invalid live lease expiry")
+		}
+		if live.After(expiry) {
+			expiry, r.ExpiresAt = live, status.ExpiresAt
+		}
+	}
 	if status.Control == core.ControlStop {
 		return false, errStop
+	}
+	proposed := now.Add(time.Duration(ttl) * time.Second)
+	if !proposed.After(expiry) {
+		return false, nil
 	}
 	resp, err := c.HeartbeatLeaseStatus(ctx, r.IssueID, core.HeartbeatRequest{
 		LeaseToken: r.LeaseToken, LeaseGeneration: r.LeaseGeneration,
@@ -105,10 +119,10 @@ func (s *Session) RenewIfDue(ctx context.Context, c RenewalClient) error {
 	if Retired(err) {
 		return errors.Join(err, s.Finish(nil))
 	}
-	if err != nil || !renewed {
-		return err
+	if renewed || r.ExpiresAt != s.Record.ExpiresAt {
+		return errors.Join(err, s.save(r))
 	}
-	return s.save(r)
+	return err
 }
 
 // RenewActiveSession filters by either issue alias and optionally by fence.

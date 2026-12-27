@@ -65,9 +65,8 @@ func TestStructuredHandoffBudget(t *testing.T) {
 	requireCapEnforced(t, h, id, "failure_budget", 3)
 }
 
-func TestOwnerHandoffCheckout(t *testing.T) {
-	t.Parallel()
-	h, id := seeded(t)
+func dirtyCheckout(t *testing.T, h *Harness) func(...string) string {
+	t.Helper()
 	git := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", args...)
@@ -88,6 +87,42 @@ func TestOwnerHandoffCheckout(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.Dir, "decision"), []byte("dirty"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	return git
+}
+
+func TestSupervisedOwnerHandoff(t *testing.T) {
+	t.Parallel()
+	h, id := seeded(t)
+	git := dirtyCheckout(t, h)
+	h.RunCLI("issue", "run", id, "--", "dibs", "hooks", "handoff", "--reason", "need_owner", "--note", "Check credentials").RequireSuccess(t)
+	result := h.RunCLI("issue", "waiting")
+	result.RequireSuccess(t)
+	if !strings.Contains(result.Stdout, "WAITING FOR OWNER") || !strings.Contains(result.Stdout, id) {
+		t.Fatal(result.Stdout)
+	}
+	var waiting []struct {
+		Last struct {
+			Reason, Body string
+			Git          struct {
+				Worktree, Branch, Head string
+				Dirty                  bool
+			} `json:"git_context"`
+		} `json:"last_handoff"`
+	}
+	h.RunCLIJSON(&waiting, "issue", "waiting")
+	if len(waiting) != 1 || waiting[0].Last.Reason != "need_owner" || waiting[0].Last.Body != "HANDOFF: Check credentials" {
+		t.Fatalf("waiting: %+v", waiting)
+	}
+	checkout := waiting[0].Last.Git
+	if !checkout.Dirty || checkout.Worktree != git("rev-parse", "--show-toplevel") || checkout.Branch != "topic" || checkout.Head != git("rev-parse", "--short", "HEAD") {
+		t.Fatalf("checkout: %+v", checkout)
+	}
+}
+
+func TestOwnerHandoffCheckout(t *testing.T) {
+	t.Parallel()
+	h, id := seeded(t)
+	git := dirtyCheckout(t, h)
 	env := h.claim(id)
 	attempt := h.issue(id).Lease
 	const message = "Need API key decision"

@@ -81,15 +81,36 @@ func (app *App) hookComplete(ctx context.Context, c *client.Client, args []strin
 	return nil
 }
 
+type handoffMarker struct {
+	Note   string `json:"note"`
+	Reason string `json:"reason"`
+}
+
 func (app *App) hookHandoff(ctx context.Context, c *client.Client, args []string) error {
-	const usage = "Usage: dibs hooks handoff --note '<next steps>'"
-	if len(args) != 2 || args[0] != "--note" {
-		return usageErr(usage, "one --note is required")
+	const usage = "Usage: dibs hooks handoff --note '<next steps>' [--reason progress|review|need_owner|blocked|failed]"
+	var marker handoffMarker
+	if len(args)%2 != 0 {
+		return usageErr(usage, "each flag needs a value")
 	}
-	if err := core.ValidateHandoffRequest(core.HandoffRequest{Note: args[1]}); err != nil {
+	for i := 0; i < len(args); i += 2 {
+		switch args[i] {
+		case "--note":
+			marker.Note = args[i+1]
+		case "--reason":
+			marker.Reason = args[i+1]
+		default:
+			return usageErr(usage, "unknown flag: "+args[i])
+		}
+	}
+	reason, err := core.NormalizeHandoffReason(marker.Reason)
+	if err != nil {
 		return usageErr(usage, err.Error())
 	}
-	content, err := json.Marshal(args[1])
+	marker.Reason = reason
+	if strings.TrimSpace(marker.Note) == "" {
+		return usageErr(usage, "note is required")
+	}
+	content, err := json.Marshal(marker)
 	if err != nil {
 		return err
 	}

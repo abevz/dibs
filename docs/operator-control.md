@@ -148,8 +148,13 @@ lease token in the trusted environment. Maintain regular heartbeats outside
 the model. For an unclaimed session, run from a registered checkout without
 lease variables. Issue acknowledgements require a claim.
 
-With the default hook, stop blocks new covered tools, reports stop pending,
-and retains the lease while the supervisor remains alive and can renew it.
+With the default hook, stop blocks new covered tools and suspends lease
+renewal. The existing lease remains valid for safe handoff or completion.
+While stop is pending, `issue run` keeps checking. If the operator resumes
+in time for a successful heartbeat, renewal continues. Otherwise the
+supervisor starts terminating the child process group shortly before the
+last confirmed expiry. A child that exits earlier follows the normal
+completion, handoff, or failure recovery path.
 A trusted lifecycle driver that knows every in-flight tool and subagent has
 quiesced can send the stop acknowledgement. The reference helper's
 `--serial` option makes that assertion at its next top-level hook boundary.

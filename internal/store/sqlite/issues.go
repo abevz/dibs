@@ -740,14 +740,18 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 		return core.ClaimResponse{}, err
 	}
 	var capState attemptCapState
-	if max > 0 {
+	if max > 0 || issue.Status == "blocked" {
 		capState, err = issueAttemptCapState(ctx, tx, issueID, nowStr)
 		if err != nil {
 			return core.ClaimResponse{}, err
 		}
 	}
 	if issue.Status == "blocked" && (capState.manualBlock || capState.recordedReason == "" || capState.block(max) == nil) {
-		return core.ClaimResponse{}, core.NewAPIError(core.ErrConflict, "issue cannot be claimed from status: blocked")
+		message := "issue cannot be claimed from status: blocked"
+		if !capState.manualBlock && capState.recordedReason != "" {
+			message += "; previous attempt cap no longer applies, ask the operator to run issue operator-reset-attempts"
+		}
+		return core.ClaimResponse{}, core.NewAPIError(core.ErrConflict, message)
 	}
 
 	var eligible bool

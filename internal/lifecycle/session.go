@@ -79,6 +79,14 @@ func (r Record) valid() bool {
 	return r.PendingOpKind == "" && r.PendingOpID == "" && len(r.PendingRequest) == 0
 }
 
+func (r Record) matchesLease(lease *core.IssueLease) bool {
+	return lease != nil && r.AttemptID == lease.AttemptID && r.LeaseGeneration == lease.LeaseGeneration
+}
+
+func (r Record) pendingError() error {
+	return fmt.Errorf("retry pending %s with the original arguments (operation_id: %s)", r.PendingOpKind, r.PendingOpID)
+}
+
 type Session struct {
 	Store  Store
 	Issue  core.Issue
@@ -113,7 +121,7 @@ func (s Store) Begin(ctx context.Context, c Reader, id string) (*Session, error)
 	}
 	// An older alias lookup may predate another process's claim. Never
 	// discard that credential on the strength of the pre-lock snapshot.
-	if r.State == Active && (lease == nil || r.AttemptID != lease.AttemptID) {
+	if r.State == ClaimPending || r.State == FinalizationPending || (r.State == Active && !r.matchesLease(lease)) {
 		issue, lease, err = c.GetIssue(ctx, issue.ID)
 		if err != nil {
 			lock.Close()
@@ -149,11 +157,19 @@ func (s *Session) ClaimRequest(retry bool, op string) (*core.ClaimRequest, error
 			return nil, errors.New("invalid pending claim")
 		}
 		if op != "" && op != req.OperationID {
-			return nil, errors.New("retry the pending claim first")
+			if !retry && s.Lease == nil {
+				return nil, nil // Explicit new operation replaces the journal on save.
+			}
+			return nil, r.pendingError()
 		}
 		return &req, nil
 	case FinalizationPending:
-		return nil, fmt.Errorf("retry pending %s first", r.PendingOpKind)
+		// Leave the journal available for exact finalization replay until
+		// the next claim durably replaces it.
+		if !retry && op != r.PendingOpID && !r.matchesLease(s.Lease) {
+			return nil, nil
+		}
+		return nil, r.pendingError()
 	case Active:
 		if r.LastClaim != nil && (retry || op == r.LastClaim.OperationID) {
 			return r.LastClaim, nil
@@ -180,6 +196,9 @@ func (s *Session) ClaimWithHandle(ctx context.Context, c Claimer, req core.Claim
 	}
 	if saved != nil {
 		if handle != "" && *saved != req {
+			if s.Record.State == ClaimPending {
+				return empty, s.Record.pendingError()
+			}
 			return empty, errors.New("retry claim with the original arguments")
 		}
 		req = *saved
@@ -193,7 +212,7 @@ func (s *Session) ClaimWithHandle(ctx context.Context, c Claimer, req core.Claim
 			if err != nil {
 				return empty, err
 			}
-			if live != nil && live.AttemptID == s.Record.AttemptID {
+			if s.Record.matchesLease(live) {
 				return empty, &client.ClientError{Code: core.ErrLeaseHeld, Message: "this session already holds the lease"}
 			}
 		}
@@ -252,15 +271,15 @@ func (s *Session) Credentials(kind string, generation int64) (string, int64, err
 	r := s.Record
 	// Metadata edits on an unleased issue need no credentials. Keep a
 	// retired record until the daemon confirms the unleased update.
-	if kind == "update" && s.Lease == nil && generation == 0 && (r.State == "" || r.State == Active) {
+	if kind == "update" && s.Lease == nil && generation == 0 {
 		return "", 0, nil
 	}
 	switch r.State {
 	case ClaimPending:
-		return "", 0, errors.New("claim outcome is unconfirmed, retry claim first")
+		return "", 0, r.pendingError()
 	case FinalizationPending:
 		if r.PendingOpKind != kind {
-			return "", 0, fmt.Errorf("retry pending %s first", r.PendingOpKind)
+			return "", 0, r.pendingError()
 		}
 	case Active:
 		if s.Lease != nil && r.AttemptID != s.Lease.AttemptID {
@@ -306,6 +325,11 @@ func (s *Session) Version(explicit int) (int, error) {
 }
 
 func (s *Session) Refresh(version int, expiry string) error {
+	return s.RefreshHeartbeat(version, expiry, 0)
+}
+
+// RefreshHeartbeat saves the effective TTL without changing the claim replay fingerprint.
+func (s *Session) RefreshHeartbeat(version int, expiry string, ttl int) error {
 	if s == nil || s.Record.State == "" {
 		return nil
 	}
@@ -319,6 +343,9 @@ func (s *Session) Refresh(version int, expiry string) error {
 	}
 	if expiry != "" {
 		r.ExpiresAt, r.LastRenewedAt = expiry, time.Now().UTC()
+		if ttl > 0 {
+			r.TTLSeconds = ttl
+		}
 	}
 	return s.save(r)
 }
@@ -355,7 +382,7 @@ func (s *Session) PrepareFinal(request any) error {
 		}
 		data, err := json.Marshal(request)
 		if err != nil || kind != r.PendingOpKind || *op != r.PendingOpID || !bytes.Equal(data, r.PendingRequest) {
-			return fmt.Errorf("retry pending %s with the original arguments", r.PendingOpKind)
+			return r.pendingError()
 		}
 		return nil
 	}
