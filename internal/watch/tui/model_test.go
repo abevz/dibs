@@ -28,6 +28,9 @@ type recordingSource struct {
 	searchPage  func(context.Context, core.IssueSearchParams) (core.IssueSearchPage, error)
 	evidence    []core.Evidence
 	evidenceErr error
+	links       []core.ArtifactRef
+	artifacts   []core.Artifact
+	linksErr    error
 	missing     map[string]core.Issue
 	calls       []string
 	issues      []core.Issue
@@ -421,4 +424,14 @@ func TestWatchStaleDetailReplyAndBoundedCache(t *testing.T) {
 func (s *recordingSource) ListEvidence(_ context.Context, id string) ([]core.Evidence, error) {
 	s.calls = append(s.calls, "evidence:"+id)
 	return s.evidence, s.evidenceErr
+}
+
+func (s *recordingSource) ListIssueLinks(_ context.Context, id string) ([]core.ArtifactRef, error) {
+	s.calls = append(s.calls, "links:"+id)
+	return s.links, s.linksErr
+}
+
+func (s *recordingSource) ListArtifacts(_ context.Context, repo string) ([]core.Artifact, error) {
+	s.calls = append(s.calls, "artifacts:"+repo)
+	return s.artifacts, nil
 }

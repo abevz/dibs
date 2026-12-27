@@ -30,6 +30,8 @@ type InteractiveSource interface {
 	ListEvents(context.Context, string) ([]core.Event, error)
 	ListNotes(context.Context, string) ([]core.Note, error)
 	ListEvidence(context.Context, string) ([]core.Evidence, error)
+	ListIssueLinks(context.Context, string) ([]core.ArtifactRef, error)
+	ListArtifacts(context.Context, string) ([]core.Artifact, error)
 	GetDiscussion(context.Context, string, string) (core.Discussion, error)
 	ReadDiscussionRound(context.Context, string, string, string) (core.DiscussionRound, error)
 }
@@ -60,11 +62,12 @@ type detailKey struct {
 }
 
 type detailData struct {
-	key        detailKey
-	issue      core.Issue
-	timeline   []TimelineItem
-	evidence   []core.Evidence
-	discussion *core.Discussion
+	key             detailKey
+	issue           core.Issue
+	timeline        []TimelineItem
+	evidence        []evidenceItem
+	evidenceWarning string
+	discussion      *core.Discussion
 }
 
 type dataCache struct {
@@ -456,13 +459,7 @@ func (m *Model) loadDetail(msg detailDueMsg) tea.Cmd {
 				data.issue = sanitizeIssue(data.issue)
 			}
 		case evidenceTab:
-			data.evidence, err = source.ListEvidence(ctx, msg.key.issueID)
-			if err == nil {
-				data.evidence = slices.Clone(data.evidence)
-				for i, item := range data.evidence {
-					data.evidence[i] = sanitizeEvidence(item)
-				}
-			}
+			data.evidence, data.evidenceWarning, err = loadEvidence(ctx, source, msg.key.issueID)
 		case briefTab, roundOneTab, roundTwoTab, roundThreeTab, synthesisTab:
 			if issue.IssueType == core.DiscussionIssueType {
 				var d core.Discussion
