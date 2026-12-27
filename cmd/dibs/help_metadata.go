@@ -171,7 +171,7 @@ var commandFlagHelpText = map[string]map[string]flagHelp{
 	},
 	"issue handoff": {
 		"--expected-version": {"latest", "Use current issue state (the default). Requires the active lease."},
-		"--note":             {"text", "Required HANDOFF: note for the next worker."},
+		"--note":             {"text", "Nonempty note for the next worker. The server adds HANDOFF: if absent."},
 	},
 	"issue close": {
 		"--expected-version": {"number|latest", "Require a specific version, or use the current version inside the lease-fenced close."},
@@ -183,6 +183,9 @@ var commandFlagHelpText = map[string]map[string]flagHelp{
 	},
 	"issue list": {
 		"--tag": {"namespace/value[,..]", "Return issues carrying every listed tag; repeat for more filters."},
+	},
+	"protocol": {
+		"--full": {"", "Print the complete protocol."},
 	},
 	"issue ready": {
 		"--full": {"", "With --json, return complete issues instead of summaries."},

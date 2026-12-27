@@ -146,6 +146,7 @@ func leafHelp(args []string) (string, bool) {
 	case "pr comments":
 		argument, description = "<url|owner/repo#n>", "GitHub pull request URL or shorthand."
 	}
+
 	if route.pos == 1 {
 		fmt.Fprintf(&b, " %s", argument)
 	}
@@ -204,6 +205,8 @@ func leafHelp(args []string) (string, bool) {
 		}
 	}
 	switch key {
+	case "protocol":
+		b.WriteString("\nChoose one topic instead of --full:\n  recovery  Recover leases and retry ambiguous operations.\n  operator  Inspect owner recovery and controls.\n  github    Import issues, read PR comments and publish results.\n")
 	case "artifact register":
 		b.WriteString("\nChoose repository mode (--repo and --relative-path), or issue evidence mode (--issue, --file, and --commit or --diff-hash). Review status is PASS or FAIL.\n")
 	case "issue link", "issue unlink":

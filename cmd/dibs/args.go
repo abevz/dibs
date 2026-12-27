@@ -51,7 +51,7 @@ var commandRoutes = map[string]argRoute{
 	"control enroll": {"", 0},
 	"control hook":   {"--serial?", 0},
 	"update":         {"--check? --rollback? --prerelease? --yes? --restart?", 0},
-	"health":         {"", 0}, "doctor": {"", 0}, "protocol": {"", 0}, "version": {"", 0},
+	"health":         {"", 0}, "doctor": {"", 0}, "protocol": {"--full?", 0}, "version": {"", 0},
 	"init":                  {"--path --dry-run? --project --repo --default-branch", 0},
 	"watch":                 {"--project --interval --as --once?", 0},
 	"hooks install":         {"--agent --path", 0},
@@ -208,6 +208,17 @@ func validateCommandInputs(args []string, lease *leaseFile) error {
 		start = 1
 	}
 	rest := args[start:]
+	if key == "protocol" && len(rest) > 0 {
+		if len(rest) > 1 {
+			return argumentError("choose a single protocol topic or --full")
+		}
+		if !strings.HasPrefix(rest[0], "-") {
+			if _, ok := protocolTopics[rest[0]]; !ok {
+				return argumentError("unknown protocol topic: " + rest[0])
+			}
+			return nil
+		}
+	}
 	if (strings.HasPrefix(key, "issue ") || strings.HasPrefix(key, "discussion ") || key == "stats") && hasHelpFlag(rest) {
 		return nil
 	}
