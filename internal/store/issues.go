@@ -11,7 +11,12 @@ type IssueResolver interface {
 	ResolveIssueID(ctx context.Context, idOrShortID string) (string, error)
 }
 
+type IssueBatchGetter interface {
+	GetIssuesBatch(ctx context.Context, ids []string, includeNotes bool, noteLimit int) (core.IssueBatch, error)
+}
+
 type IssueReader interface {
+	IssueBatchGetter
 	IssueGetter
 	IssueLister
 	IssueSearcher

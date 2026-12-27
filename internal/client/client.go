@@ -358,6 +358,20 @@ func (c *Client) ListIssuesWithFilters(ctx context.Context, params core.IssueLis
 	return result.Issues, nil
 }
 
+// GetIssuesBatch fetches up to 100 issues. A zero limit uses the default when notes are requested.
+func (c *Client) GetIssuesBatch(ctx context.Context, ids []string, includeNotes bool, noteLimit int) (core.IssueBatch, error) {
+	query := url.Values{"id": ids}
+	if includeNotes {
+		query.Set("include_notes", "true")
+	}
+	if noteLimit != 0 {
+		query.Set("note_limit", strconv.Itoa(noteLimit))
+	}
+	var result core.IssueBatch
+	err := c.doJSON(ctx, http.MethodGet, "/v1/issues/batch?"+query.Encode(), nil, &result)
+	return result, err
+}
+
 // SearchIssues reads one candidate window in issue ID order.
 func (c *Client) SearchIssues(ctx context.Context, params core.IssueSearchParams) (core.IssueSearchPage, error) {
 	query := url.Values{"q": {params.Query}}

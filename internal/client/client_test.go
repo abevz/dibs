@@ -566,3 +566,17 @@ func TestListProjectSummaries(t *testing.T) {
 		t.Fatalf("summary: %+v %v", got, err)
 	}
 }
+
+func TestGetIssuesBatch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/v1/issues/batch?id=demo-1&id=demo-2&include_notes=true&note_limit=2" {
+			t.Errorf("request: %s %s", r.Method, r.URL)
+		}
+		_, _ = w.Write([]byte(`{"issues":[{"id":"a"}],"leases":{"a":{"holder":"tester"}},"notes":{"a":[{"body":"latest"}]},"missing":["demo-2"]}`))
+	}))
+	defer server.Close()
+	got, err := testClient(t, server).GetIssuesBatch(t.Context(), []string{"demo-1", "demo-2"}, true, 2)
+	if err != nil || len(got.Issues) != 1 || got.Issues[0].ID != "a" || got.Leases["a"].Holder != "tester" || len(got.Notes["a"]) != 1 || got.Notes["a"][0].Body != "latest" || !reflect.DeepEqual(got.Missing, []string{"demo-2"}) {
+		t.Fatalf("batch: %+v %v", got, err)
+	}
+}

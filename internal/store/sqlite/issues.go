@@ -257,6 +257,11 @@ const issueWithWaiting = `SELECT i.id, i.short_id, i.project_id, i.repository_id
 	LEFT JOIN events w ON w.sequence = ` + waitingRelease + `
 	LEFT JOIN notes n ON n.id = json_extract(w.payload_json, '$.note_id') AND n.issue_id = i.id`
 
+const handoffPayload = `COALESCE((
+			SELECT e.payload_json FROM events e WHERE e.issue_id=n.issue_id AND e.event_type='issue_released'
+			AND json_extract(e.payload_json,'$.note_id')=n.id ORDER BY e.sequence DESC LIMIT 1
+		), json_object('note_id', n.id, 'handoff_reason', 'progress'))`
+
 func handoffNote(payload, body, author, createdAt, issueID string) (*core.Note, error) {
 	var release struct {
 		NoteID          string                  `json:"note_id"`
@@ -315,10 +320,7 @@ func getIssue(ctx context.Context, db queryContext, id, now string) (core.Issue,
 	if issue.LastHandoff == nil {
 		// Older handoffs have a marker but no linked release event.
 		var payload, body, author, createdAt string
-		err = db.QueryRowContext(ctx, `SELECT COALESCE((
-			SELECT e.payload_json FROM events e WHERE e.issue_id=n.issue_id AND e.event_type='issue_released'
-			AND json_extract(e.payload_json,'$.note_id')=n.id ORDER BY e.sequence DESC LIMIT 1
-		), json_object('note_id', n.id, 'handoff_reason', 'progress')), n.body,n.author,n.created_at
+		err = db.QueryRowContext(ctx, `SELECT `+handoffPayload+`, n.body,n.author,n.created_at
 		FROM notes n WHERE n.issue_id=? AND substr(n.body,1,8)='HANDOFF:' ORDER BY n.rowid DESC LIMIT 1`, issue.ID).
 			Scan(&payload, &body, &author, &createdAt)
 		if err == nil {
@@ -418,6 +420,10 @@ func ListIssues(ctx context.Context, db *sql.DB, params core.IssueListParams) (_
 		args = append(args, limit, params.Offset)
 	}
 
+	return queryIssues(ctx, db, now, query, args...)
+}
+
+func queryIssues(ctx context.Context, db queryContext, now, query string, args ...any) ([]core.Issue, error) {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list issues: %w", err)
@@ -2851,7 +2857,11 @@ func ListNotes(ctx context.Context, db *sql.DB, issueID string) (_ []core.Note, 
 	if notes == nil {
 		return []core.Note{}, nil
 	}
-	if err := enrichNoteCorrections(ctx, db, issueID, notes); err != nil {
+	ids, err := json.Marshal([]string{issueID})
+	if err != nil {
+		return nil, err
+	}
+	if err := enrichNoteCorrections(ctx, db, string(ids), notes); err != nil {
 		return nil, err
 	}
 	return notes, nil
