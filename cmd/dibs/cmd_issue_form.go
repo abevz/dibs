@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 
@@ -13,9 +12,9 @@ import (
 	"github.com/abevz/dibs/internal/core"
 )
 
-func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueCreateForm(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println("Usage: dibs issue create-form — interactive issue creation wizard (no flags)")
+		fmt.Fprintln(app.stdout, "Usage: dibs issue create-form — interactive issue creation wizard (no flags)")
 		return nil
 	}
 
@@ -28,7 +27,7 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 		}
 	}
 
-	actor, _ := resolveActor("")
+	actor, _ := app.resolveActor("")
 
 	projects, err := c.ListProjects(ctx)
 	if err != nil {
@@ -50,7 +49,7 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 	// A terminal read may still be waiting for a newline when interrupted.
 	done := make(chan issueForm, 1)
 	go func() {
-		done <- readIssueForm(os.Stdin, os.Stdout, actor, projects, repos, wts)
+		done <- readIssueForm(app.stdin, app.stdout, actor, projects, repos, wts)
 	}()
 	var form issueForm
 	select {
@@ -62,7 +61,7 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 		return form.err
 	}
 	if !form.confirm {
-		fmt.Println("Cancelled.")
+		fmt.Fprintln(app.stdout, "Cancelled.")
 		return nil
 	}
 	req := form.req
@@ -83,7 +82,7 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 		if err == nil {
 			for _, iss := range existing {
 				if iss.Title == req.Title {
-					fmt.Printf("Warning: an %s issue with the same title already exists: %s (%s)\n", iss.Status, iss.ShortID, iss.ID)
+					fmt.Fprintf(app.stdout, "Warning: an %s issue with the same title already exists: %s (%s)\n", iss.Status, iss.ShortID, iss.ID)
 					break
 				}
 			}
@@ -95,13 +94,13 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 		if createFailureDefinitelyRejected(err) {
 			restoreJournaledOperationID(journalPath, previousOperationID)
 		} else {
-			fmt.Fprintf(os.Stderr, "create outcome is unconfirmed; operation_id: %s; journaled at: %s; retry with the same create arguments and --operation-id %s\n", req.OperationID, journalPath, req.OperationID)
+			fmt.Fprintf(app.stderr, "create outcome is unconfirmed; operation_id: %s; journaled at: %s; retry with the same create arguments and --operation-id %s\n", req.OperationID, journalPath, req.OperationID)
 		}
 		return fmt.Errorf("failed to create issue: %w", err)
 	}
 
-	fmt.Printf("Created issue: %s (%s)\n", issue.ShortID, issue.ID)
-	fmt.Printf("Operation ID: %s\n", req.OperationID)
+	fmt.Fprintf(app.stdout, "Created issue: %s (%s)\n", issue.ShortID, issue.ID)
+	fmt.Fprintf(app.stdout, "Operation ID: %s\n", req.OperationID)
 
 	// Post-create steps
 	if form.assignee != "" {
@@ -111,9 +110,9 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 			Actor:           req.Actor,
 		})
 		if err != nil {
-			fmt.Printf("Warning: failed to set assignee: %v\n", err)
+			fmt.Fprintf(app.stdout, "Warning: failed to set assignee: %v\n", err)
 		} else {
-			fmt.Printf("Set assignee to: %s\n", form.assignee)
+			fmt.Fprintf(app.stdout, "Set assignee to: %s\n", form.assignee)
 		}
 	}
 
@@ -130,9 +129,9 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 				Actor:     req.Actor,
 			})
 			if err != nil {
-				fmt.Printf("Warning: failed to add blocker %s: %v\n", dep, err)
+				fmt.Fprintf(app.stdout, "Warning: failed to add blocker %s: %v\n", dep, err)
 			} else {
-				fmt.Printf("Added blocker: %s\n", dep)
+				fmt.Fprintf(app.stdout, "Added blocker: %s\n", dep)
 			}
 		}
 	}
@@ -145,9 +144,9 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 			Actor:     req.Actor,
 		})
 		if err != nil {
-			fmt.Printf("Warning: failed to set parent %s: %v\n", form.parent, err)
+			fmt.Fprintf(app.stdout, "Warning: failed to set parent %s: %v\n", form.parent, err)
 		} else {
-			fmt.Printf("Set parent: %s\n", form.parent)
+			fmt.Fprintf(app.stdout, "Set parent: %s\n", form.parent)
 		}
 	}
 
@@ -157,9 +156,9 @@ func runIssueCreateForm(ctx context.Context, c *client.Client, args []string) er
 			Relation: "implements",
 		})
 		if err != nil {
-			fmt.Printf("Warning: failed to link artifact %s: %v\n", form.artifact, err)
+			fmt.Fprintf(app.stdout, "Warning: failed to link artifact %s: %v\n", form.artifact, err)
 		} else {
-			fmt.Printf("Linked artifact: %s\n", form.artifact)
+			fmt.Fprintf(app.stdout, "Linked artifact: %s\n", form.artifact)
 		}
 	}
 

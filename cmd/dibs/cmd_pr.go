@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"unicode"
 
@@ -11,7 +10,7 @@ import (
 	"github.com/abevz/dibs/internal/github"
 )
 
-func runPRComments(ctx context.Context, gh github.Client, source string) error {
+func (app *App) runPRComments(ctx context.Context, gh github.Client, source string) error {
 	ref, err := github.ParsePullRef(source)
 	if err != nil {
 		return argumentError(err.Error())
@@ -20,10 +19,10 @@ func runPRComments(ctx context.Context, gh github.Client, source string) error {
 	if err != nil {
 		return err
 	}
-	if jsonOutput {
-		return json.NewEncoder(os.Stdout).Encode(result)
+	if app.jsonOutput {
+		return json.NewEncoder(app.stdout).Encode(result)
 	}
-	printCLIRead(githubDisplayText(result.Text()))
+	app.printCLIRead(githubDisplayText(result.Text()))
 	return nil
 }
 

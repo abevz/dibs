@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/core"
@@ -12,22 +11,22 @@ import (
 
 // ─── Project ────────────────────────────────────────────────────────────────
 
-func runProject(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runProject(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("%s", "Usage: dibs project <add|list>")
 	}
 
 	switch args[0] {
 	case "add":
-		return runProjectAdd(ctx, c, args[1:])
+		return app.runProjectAdd(ctx, c, args[1:])
 	case "list":
-		return runProjectList(ctx, c)
+		return app.runProjectList(ctx, c)
 	default:
 		return fmt.Errorf("unknown project subcommand: %s\n", args[0])
 	}
 }
 
-func runProjectAdd(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runProjectAdd(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 {
 		return fmt.Errorf("%s", "Usage: dibs project add --key <key> --name <name> [--description <desc>]")
 	}
@@ -55,40 +54,40 @@ func runProjectAdd(ctx context.Context, c *client.Client, args []string) error {
 
 	project, err := c.CreateProject(ctx, key, name, description)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(project)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(project)
 		return nil
 	}
-	printProject(project)
+	app.printProject(project)
 	return nil
 }
 
-func runProjectList(ctx context.Context, c *client.Client) error {
+func (app *App) runProjectList(ctx context.Context, c *client.Client) error {
 	projects, err := c.ListProjects(ctx)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		json.NewEncoder(os.Stdout).Encode(projects)
+	if app.jsonOutput {
+		json.NewEncoder(app.stdout).Encode(projects)
 		return nil
 	}
 	if len(projects) == 0 {
-		fmt.Println("No projects found.")
+		fmt.Fprintln(app.stdout, "No projects found.")
 		return nil
 	}
 	for _, p := range projects {
-		printProject(p)
+		app.printProject(p)
 	}
 	return nil
 }
 
-func printProject(p core.Project) {
-	fmt.Printf("ID:          %s\n", p.ID)
-	fmt.Printf("Key:         %s\n", p.Key)
-	fmt.Printf("Name:        %s\n", p.Name)
-	fmt.Printf("Description: %s\n", p.Description)
-	fmt.Printf("Created:     %s\n", p.CreatedAt)
-	fmt.Printf("Updated:     %s\n\n", p.UpdatedAt)
+func (app *App) printProject(p core.Project) {
+	fmt.Fprintf(app.stdout, "ID:          %s\n", p.ID)
+	fmt.Fprintf(app.stdout, "Key:         %s\n", p.Key)
+	fmt.Fprintf(app.stdout, "Name:        %s\n", p.Name)
+	fmt.Fprintf(app.stdout, "Description: %s\n", p.Description)
+	fmt.Fprintf(app.stdout, "Created:     %s\n", p.CreatedAt)
+	fmt.Fprintf(app.stdout, "Updated:     %s\n\n", p.UpdatedAt)
 }

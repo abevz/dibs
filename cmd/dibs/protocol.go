@@ -17,11 +17,11 @@ var protocolTopics = map[string]string{
 	"github":   "Working from GitHub issues",
 }
 
-func runProtocol(args []string) error {
+func (app *App) runProtocol(args []string) error {
 	text := protocolDoc
 	if len(args) != 0 {
 		if args[0] == "--full" {
-			fmt.Print(text)
+			fmt.Fprint(app.stdout, text)
 			return nil
 		}
 		heading := "## " + protocolTopics[args[0]] + "\n"
@@ -32,6 +32,6 @@ func runProtocol(args []string) error {
 		text = heading + body
 	}
 	section, _, _ := strings.Cut(text, "\n## ")
-	fmt.Println(strings.TrimSpace(section))
+	fmt.Fprintln(app.stdout, strings.TrimSpace(section))
 	return nil
 }

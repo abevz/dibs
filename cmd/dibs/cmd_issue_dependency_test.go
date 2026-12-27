@@ -106,7 +106,7 @@ func TestTopLevelDependencyRoutesToIssueNamespace(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := runDependency(context.Background(), nil, tt.args)
+			err := testApp().runDependency(context.Background(), nil, tt.args)
 			if err == nil {
 				t.Fatal("expected error")
 			}
@@ -117,10 +117,10 @@ func TestTopLevelDependencyRoutesToIssueNamespace(t *testing.T) {
 	}
 
 	t.Run("help short-circuits", func(t *testing.T) {
-		if err := runDependency(context.Background(), nil, []string{"-h"}); err != nil {
+		if err := testApp().runDependency(context.Background(), nil, []string{"-h"}); err != nil {
 			t.Errorf("runDependency(-h) = %v, want nil", err)
 		}
-		if err := runDependency(context.Background(), nil, []string{"--help"}); err != nil {
+		if err := testApp().runDependency(context.Background(), nil, []string{"--help"}); err != nil {
 			t.Errorf("runDependency(--help) = %v, want nil", err)
 		}
 	})

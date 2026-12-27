@@ -1,9 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -74,22 +74,15 @@ func watchTestClient(t *testing.T) *client.Client {
 func TestWatchOnceGoldenIncludesSummaryStaleAndSingleNewline(t *testing.T) {
 	t.Setenv("DIBS_UNTRUSTED_DELIMITERS", "never")
 	c := watchTestClient(t)
-	oldJSON, oldStdout := jsonOutput, os.Stdout
-	defer func() { jsonOutput, os.Stdout = oldJSON, oldStdout }()
-	jsonOutput = false
-	r, w, err := os.Pipe()
-	if err != nil {
+
+	var buf bytes.Buffer
+	app := testApp()
+	app.jsonOutput = false
+	app.stdout = &buf
+	if err := app.runWatch(context.Background(), c, []string{"--once"}); err != nil {
 		t.Fatal(err)
 	}
-	os.Stdout = w
-	runErr := runWatch(context.Background(), c, []string{"--once"})
-	w.Close()
-	out, err := io.ReadAll(r)
-	r.Close()
-	os.Stdout = oldStdout
-	if runErr != nil || err != nil {
-		t.Fatalf("run=%v read=%v", runErr, err)
-	}
+	out := buf.Bytes()
 	for _, part := range []string{"PROJECT SUMMARY", "IN_PROGRESS", "STALE (1)", "demo-1", "since update"} {
 		if !strings.Contains(string(out), part) {
 			t.Fatalf("missing %q in %s", part, out)
@@ -143,12 +136,11 @@ func TestParseWatchInterval(t *testing.T) {
 
 func TestWatchJSONPreservesSnapshot(t *testing.T) {
 	t.Setenv("DIBS_UNTRUSTED_DELIMITERS", "always")
-	oldJSON := jsonOutput
-	defer func() { jsonOutput = oldJSON }()
-	jsonOutput = true
+
 	c := watchTestClient(t)
-	data := captureCLIStream(t, &os.Stdout, func() {
-		if err := runWatch(context.Background(), c, nil); err != nil {
+	data := captureCLI(func(app *App) {
+		app.jsonOutput = true
+		if err := app.runWatch(context.Background(), c, nil); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -161,8 +153,6 @@ func TestWatchJSONPreservesSnapshot(t *testing.T) {
 func TestWatchSnapshotContracts(t *testing.T) {
 	c := watchTestClient(t)
 	now := time.Date(2026, 10, 1, 10, 15, 0, 0, time.UTC)
-	oldJSON := jsonOutput
-	t.Cleanup(func() { jsonOutput = oldJSON })
 	for _, tc := range []struct {
 		name, project string
 		asJSON, wrap  bool
@@ -182,12 +172,13 @@ func TestWatchSnapshotContracts(t *testing.T) {
 			if tc.project != "" {
 				args = append(args, "--project", tc.project)
 			}
-			jsonOutput = tc.asJSON
+
 			var data string
 			switch {
 			case tc.asJSON:
-				data = captureCLIStream(t, &os.Stdout, func() {
-					if err := runWatch(context.Background(), c, args[1:]); err != nil {
+				data = captureCLI(func(app *App) {
+					app.jsonOutput = true
+					if err := app.runWatch(context.Background(), c, args[1:]); err != nil {
 						t.Fatal(err)
 					}
 				})
@@ -228,7 +219,7 @@ func TestWatchViewerFlagUnprivileged(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"--as"}, {"--as", ""}, {"--as", "  "}, {"--as", "--once"}, {"--as", "two words"}} {
-		if err := runWatch(context.Background(), c, args); err == nil || !strings.Contains(err.Error(), "--as requires") {
+		if err := testApp().runWatch(context.Background(), c, args); err == nil || !strings.Contains(err.Error(), "--as requires") {
 			t.Errorf("args %q: expected viewer validation, got %v", args, err)
 		}
 	}
@@ -236,8 +227,8 @@ func TestWatchViewerFlagUnprivileged(t *testing.T) {
 	if !ok || !strings.Contains(help, "--as") || !strings.Contains(help, "DIBS_ACTOR then owner") {
 		t.Fatalf("watch help is missing viewer precedence: %s", help)
 	}
-	out := captureCLIStream(t, &os.Stdout, func() {
-		if err := runWatch(context.Background(), c, []string{"--as", "  Claude  ", "--once"}); err != nil {
+	out := captureCLI(func(app *App) {
+		if err := app.runWatch(context.Background(), c, []string{"--as", "  Claude  ", "--once"}); err != nil {
 			t.Fatal(err)
 		}
 	})

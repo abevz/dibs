@@ -208,20 +208,20 @@ func TestLifecycleHelpUsesTokenEnvironment(t *testing.T) {
 }
 
 func TestIssueRunChildHelpIsNotCLIHelp(t *testing.T) {
-	if printLocalHelp([]string{"issue", "run", "afc-145", "--", "go", "test", "--help"}) {
+	if testApp().printLocalHelp([]string{"issue", "run", "afc-145", "--", "go", "test", "--help"}) {
 		t.Fatal("child --help belongs to the child process")
 	}
-	if printLocalHelp([]string{"issue", "run", "afc-145", "--", "go", "test", "-help"}) {
+	if testApp().printLocalHelp([]string{"issue", "run", "afc-145", "--", "go", "test", "-help"}) {
 		t.Fatal("child -help belongs to the child process")
 	}
-	if printLocalHelp([]string{"issue", "run", "afc-145", "--", "go", "test", "--h"}) {
+	if testApp().printLocalHelp([]string{"issue", "run", "afc-145", "--", "go", "test", "--h"}) {
 		t.Fatal("child --h belongs to the child process")
 	}
 }
 
 func TestIssueRunChildHelpReachesHandlerValidation(t *testing.T) {
 	for _, childFlag := range []string{"--help", "-help"} {
-		err := runIssueRun(context.Background(), nil, []string{
+		err := testApp().runIssueRun(context.Background(), nil, []string{
 			"afc-1", "--close-resolution", "invalid", "--", "child", childFlag,
 		})
 		if err == nil || !strings.Contains(err.Error(), "--close-resolution must be done or cancelled") {

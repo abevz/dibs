@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/abevz/dibs/internal/client"
-	"github.com/abevz/dibs/internal/config"
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/lifecycle"
 )
@@ -118,8 +117,8 @@ func publishLeaseFile(path string, file leaseFile) error {
 	return os.Link(f.Name(), path)
 }
 
-func beginSession(ctx context.Context, c *client.Client, id string) (*lifecycle.Session, error) {
-	store, err := lifecycle.NewStore(config.Default().SocketPath)
+func (app *App) beginSession(ctx context.Context, c *client.Client, id string) (*lifecycle.Session, error) {
+	store, err := lifecycle.NewStore(app.cfg.SocketPath)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +127,7 @@ func beginSession(ctx context.Context, c *client.Client, id string) (*lifecycle.
 
 // Explicit credentials belong to the caller. Never overwrite or remove a
 // session record based on a mutation authorized by a different credential.
-func issueCredentials(ctx context.Context, c *client.Client, id, kind string, token *string, generation *int64) (*lifecycle.Session, error) {
+func (app *App) issueCredentials(ctx context.Context, c *client.Client, id, kind string, token *string, generation *int64) (*lifecycle.Session, error) {
 	if *token != "" {
 		return nil, nil
 	}
@@ -150,7 +149,7 @@ func issueCredentials(ctx context.Context, c *client.Client, id, kind string, to
 		*generation = lease.LeaseGeneration
 		return nil, nil
 	}
-	session, err := beginSession(ctx, c, id)
+	session, err := app.beginSession(ctx, c, id)
 	if err != nil {
 		return nil, err
 	}
@@ -164,11 +163,11 @@ func issueCredentials(ctx context.Context, c *client.Client, id, kind string, to
 
 // An explicit token can belong to a different attempt. Its owner manages
 // its lifetime independently of the session store.
-func renewActivity(ctx context.Context, c *client.Client, issue string, generation int64) {
+func (app *App) renewActivity(ctx context.Context, c *client.Client, issue string, generation int64) {
 	if leaseTokenSourceAvailable() {
 		return
 	}
-	store, err := lifecycle.NewStore(config.Default().SocketPath)
+	store, err := lifecycle.NewStore(app.cfg.SocketPath)
 	if err != nil {
 		return
 	}

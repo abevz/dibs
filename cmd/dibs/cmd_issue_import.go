@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -32,22 +31,22 @@ func importOperationID(projectID, externalKey string) string {
 	return ghsync.ImportOperationID(projectID, externalKey)
 }
 
-func runIssueImport(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueImport(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueImportUsage)
+		fmt.Fprintln(app.stdout, issueImportUsage)
 		return nil
 	}
-	result, ref, err := importIssue(ctx, c, github.CLI{}, args)
+	result, ref, err := app.importIssue(ctx, c, github.CLI{}, args)
 	if err != nil {
 		return err
 	}
-	if jsonOutput {
-		return json.NewEncoder(os.Stdout).Encode(result)
+	if app.jsonOutput {
+		return json.NewEncoder(app.stdout).Encode(result)
 	}
 	if result.Imported {
-		fmt.Printf("Imported %s as %s\n", ref, result.Issue.ShortID)
+		fmt.Fprintf(app.stdout, "Imported %s as %s\n", ref, result.Issue.ShortID)
 	} else {
-		fmt.Printf("Already imported as %s (%s)\n", result.Issue.ShortID, result.Issue.Status)
+		fmt.Fprintf(app.stdout, "Already imported as %s (%s)\n", result.Issue.ShortID, result.Issue.Status)
 	}
 	return nil
 }
@@ -178,7 +177,7 @@ func resolveImportTarget(ctx context.Context, c *client.Client, opts importOptio
 	return project, "", "", fmt.Errorf("repository %q is not registered in project %s", opts.Repo, project.Key)
 }
 
-func importIssue(ctx context.Context, c *client.Client, gh github.Client, args []string) (importResult, github.IssueRef, error) {
+func (app *App) importIssue(ctx context.Context, c *client.Client, gh github.Client, args []string) (importResult, github.IssueRef, error) {
 	ref, opts, err := parseImportArgs(args)
 	if err != nil {
 		return importResult{}, ref, err
@@ -192,7 +191,7 @@ func importIssue(ctx context.Context, c *client.Client, gh github.Client, args [
 		Repo: repoName, ScopeKind: scope, IssueType: opts.IssueType,
 		AcceptanceCriteria: opts.Acceptance, Priority: opts.Priority,
 		Tags: opts.Tags, AllowClosed: opts.AllowClosed, WithComments: opts.WithComments,
-		ResolveActor: func() (string, error) { return resolveActor("") },
+		ResolveActor: func() (string, error) { return app.resolveActor("") },
 	})
 	return result, ref, err
 }

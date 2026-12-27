@@ -3,19 +3,18 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/abevz/dibs/internal/client"
 )
 
-func runExport(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runExport(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("%s", "Usage: dibs export jsonl")
 	}
 
 	switch args[0] {
 	case "jsonl":
-		return c.ExportJSONL(ctx, os.Stdout)
+		return c.ExportJSONL(ctx, app.stdout)
 	default:
 		return fmt.Errorf("unknown export subcommand: %s", args[0])
 	}

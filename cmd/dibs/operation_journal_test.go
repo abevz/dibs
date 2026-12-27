@@ -85,7 +85,7 @@ func TestManualClaimCLISendsTypedSession(t *testing.T) {
 		if explicit := os.Getenv("DIBS_TEST_CLAIM_EXPLICIT"); explicit != "" {
 			args = append(args, "--session-id", explicit)
 		}
-		if err := runIssueClaim(context.Background(), client.New(os.Getenv("DIBS_TEST_CLAIM_SOCKET")), args); err != nil {
+		if err := testApp().runIssueClaim(context.Background(), client.New(os.Getenv("DIBS_TEST_CLAIM_SOCKET")), args); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -147,7 +147,7 @@ func TestClaimCLIReplaysJournaledRequestAcrossProcesses(t *testing.T) {
 		case "explicit":
 			args = append(args, "--operation-id", os.Getenv("DIBS_TEST_CLAIM_REPLAY_ID"))
 		}
-		if err := runIssueClaim(context.Background(), client.New(os.Getenv("DIBS_TEST_CLAIM_REPLAY_SOCKET")), args); err != nil {
+		if err := testApp().runIssueClaim(context.Background(), client.New(os.Getenv("DIBS_TEST_CLAIM_REPLAY_SOCKET")), args); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -201,10 +201,9 @@ func TestClaimCLIReplaysJournaledRequestAcrossProcesses(t *testing.T) {
 
 func TestCreateCLIPreservesJournalAfterServerInternalError(t *testing.T) {
 	if os.Getenv("DIBS_TEST_CREATE_CHILD") == "1" {
-		runIssueCreate(context.Background(), client.New(os.Getenv("DIBS_TEST_CREATE_SOCKET")), []string{
+		os.Exit(newApp().run([]string{"issue", "create",
 			"--project", "demo", "--scope-kind", "project", "--title", "uncertain", "--allow-duplicate",
-		})
-		return
+		}))
 	}
 	home := t.TempDir()
 	socket := filepath.Join(testSocketDir(t), "create-error.sock")
@@ -213,6 +212,10 @@ func TestCreateCLIPreservesJournalAfterServerInternalError(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
+			_ = json.NewEncoder(w).Encode(core.Health{Status: "ok", DBPath: os.Getenv("DIBS_DB")})
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/issues" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
@@ -223,8 +226,9 @@ func TestCreateCLIPreservesJournalAfterServerInternalError(t *testing.T) {
 	server.Listener = listener
 	server.Start()
 	defer server.Close()
+	t.Setenv("DIBS_DB", filepath.Join(home, "fixture.db"))
 	command := exec.Command(os.Args[0], "-test.run=^TestCreateCLIPreservesJournalAfterServerInternalError$")
-	command.Env = append(os.Environ(), "HOME="+home, "XDG_STATE_HOME="+home, "DIBS_SOCKET="+socket, "DIBS_ACTOR=tester", "DIBS_TEST_CREATE_CHILD=1", "DIBS_TEST_CREATE_SOCKET="+socket)
+	command.Env = append(os.Environ(), "HOME="+home, "XDG_STATE_HOME="+home, "DIBS_SOCKET="+socket, "DIBS_ACTOR=tester", "DIBS_TEST_CREATE_CHILD=1")
 	output, err := command.CombinedOutput()
 	if err == nil || !strings.Contains(string(output), "create outcome is unconfirmed") {
 		t.Fatalf("child error = %v, output = %q", err, output)

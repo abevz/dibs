@@ -81,10 +81,10 @@ func TestParseIssueListArgs(t *testing.T) {
 }
 
 func TestIssueListHelpDoesNotRequireClient(t *testing.T) {
-	if err := runIssueList(context.Background(), nil, []string{"--help"}); err != nil {
+	if err := testApp().runIssueList(context.Background(), nil, []string{"--help"}); err != nil {
 		t.Fatalf("issue list help: %v", err)
 	}
-	if err := runLs(context.Background(), nil, []string{"--help"}); err != nil {
+	if err := testApp().runLs(context.Background(), nil, []string{"--help"}); err != nil {
 		t.Fatalf("ls help: %v", err)
 	}
 }
@@ -142,7 +142,7 @@ func TestRunIssueUnlinkRequiresFlagValues(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := runIssueUnlink(context.Background(), nil, tt.args)
+			err := testApp().runIssueUnlink(context.Background(), nil, tt.args)
 			if err == nil {
 				t.Fatal("expected error")
 			}
@@ -156,7 +156,7 @@ func TestRunIssueUnlinkRequiresFlagValues(t *testing.T) {
 func TestOperatorCommandsRejectLeaseTokenFlag(t *testing.T) {
 	t.Parallel()
 
-	err := runIssue(context.Background(), nil, []string{
+	err := testApp().runIssue(context.Background(), nil, []string{
 		"operator-close", "afc-50", "--resolution", "done", "--expected-version", "1",
 		"--reason", "completed parent", "--lease-token", "fake",
 	})
@@ -164,7 +164,7 @@ func TestOperatorCommandsRejectLeaseTokenFlag(t *testing.T) {
 		t.Fatalf("operator-close error = %v, want unknown flag", err)
 	}
 
-	err = runIssue(context.Background(), nil, []string{
+	err = testApp().runIssue(context.Background(), nil, []string{
 		"operator-reopen", "afc-50", "--expected-version", "2", "--reason", "needs work",
 		"--lease-token", "fake",
 	})
@@ -172,7 +172,7 @@ func TestOperatorCommandsRejectLeaseTokenFlag(t *testing.T) {
 		t.Fatalf("operator-reopen error = %v, want unknown flag", err)
 	}
 
-	err = runIssue(context.Background(), nil, []string{
+	err = testApp().runIssue(context.Background(), nil, []string{
 		"operator-release", "afc-50", "--expected-version", "3", "--reason", "lease token lost",
 		"--lease-token", "fake",
 	})
@@ -180,7 +180,7 @@ func TestOperatorCommandsRejectLeaseTokenFlag(t *testing.T) {
 		t.Fatalf("operator-release error = %v, want unknown flag", err)
 	}
 
-	err = runIssue(context.Background(), nil, []string{
+	err = testApp().runIssue(context.Background(), nil, []string{
 		"cancel", "afc-50", "--lease-token", "fake",
 	})
 	if err == nil || !strings.Contains(err.Error(), "unknown flag") {
@@ -200,7 +200,7 @@ func TestOperatorCloseAutoResolvePath(t *testing.T) {
 	// With --expected-version provided, the auto-resolve check
 	// (ExpectedVersion == -1) is false, so c.GetIssue is never called.
 	// The command proceeds to --reason validation.
-	err := runIssue(context.Background(), nil, []string{
+	err := testApp().runIssue(context.Background(), nil, []string{
 		"operator-close", "afc-1", "--resolution", "done", "--expected-version", "1",
 	})
 	if err == nil {
@@ -231,7 +231,7 @@ func TestOperatorCloseAutoResolvePath(t *testing.T) {
 				t.Error("expected panic from auto-resolve GetIssue call with nil client; sentinel may not be -1")
 			}
 		}()
-		_ = runIssue(context.Background(), nil, []string{
+		_ = testApp().runIssue(context.Background(), nil, []string{
 			"operator-close", "afc-1", "--resolution", "done", "--reason", "merged",
 		})
 	}()
@@ -266,7 +266,7 @@ func TestIssueHandoffValidatesRequiredHandoffNote(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := runIssue(context.Background(), nil, tt.args)
+			err := testApp().runIssue(context.Background(), nil, tt.args)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want %q", err, tt.wantErr)
 			}
@@ -299,7 +299,7 @@ func TestIssueLifecycleCommandsShowFullUsageOnError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := runIssue(context.Background(), nil, tt.args)
+			err := testApp().runIssue(context.Background(), nil, tt.args)
 			if err == nil {
 				t.Fatal("expected error")
 			}
@@ -319,10 +319,10 @@ func TestIssueLifecycleCommandsHelpFlagShortCircuits(t *testing.T) {
 		t.Run(sub, func(t *testing.T) {
 			// A nil client would panic if the command tried to reach the
 			// daemon; a nil-error return proves -h short-circuited first.
-			if err := runIssue(context.Background(), nil, []string{sub, "-h"}); err != nil {
+			if err := testApp().runIssue(context.Background(), nil, []string{sub, "-h"}); err != nil {
 				t.Errorf("runIssue(%q, -h) = %v, want nil", sub, err)
 			}
-			if err := runIssue(context.Background(), nil, []string{sub, "--help"}); err != nil {
+			if err := testApp().runIssue(context.Background(), nil, []string{sub, "--help"}); err != nil {
 				t.Errorf("runIssue(%q, --help) = %v, want nil", sub, err)
 			}
 		})
@@ -346,7 +346,7 @@ func TestIssueCancelAutoResolvePath(t *testing.T) {
 				t.Error("expected panic from auto-resolve GetIssue call with nil client")
 			}
 		}()
-		_ = runIssue(context.Background(), nil, []string{
+		_ = testApp().runIssue(context.Background(), nil, []string{
 			"cancel", "afc-1", "--note", "no longer needed",
 		})
 	}()
@@ -378,7 +378,7 @@ func TestNonLifecycleIssueCommandsShowFullUsageOnError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := runIssue(context.Background(), nil, tt.args)
+			err := testApp().runIssue(context.Background(), nil, tt.args)
 			if err == nil {
 				t.Fatal("expected error")
 			}
@@ -419,7 +419,7 @@ func TestNonLifecycleIssueCommandsHelpFlagShortCircuits(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// A nil client would panic if the command tried to reach the
 			// daemon; a nil-error return proves -h short-circuited first.
-			if err := runIssue(context.Background(), nil, tt.args); err != nil {
+			if err := testApp().runIssue(context.Background(), nil, tt.args); err != nil {
 				t.Errorf("runIssue(%v) = %v, want nil", tt.args, err)
 			}
 		})
@@ -448,7 +448,7 @@ func TestRunIssueReadyEncodesRepeatedTagQuery(t *testing.T) {
 	server.Start()
 	defer server.Close()
 
-	if err := runIssueReady(context.Background(), client.New(socketPath), []string{
+	if err := testApp().runIssueReady(context.Background(), client.New(socketPath), []string{
 		"--project", "afc", "--tag", "exec/auto", "--tag", "area/frontend",
 	}); err != nil {
 		t.Fatal(err)
@@ -480,7 +480,7 @@ func TestRunIssueReadySplitsCommaSeparatedTagQuery(t *testing.T) {
 	server.Start()
 	defer server.Close()
 
-	if err := runIssueReady(context.Background(), client.New(socketPath), []string{
+	if err := testApp().runIssueReady(context.Background(), client.New(socketPath), []string{
 		"--project", "afc", "--tag", "exec/auto,area/frontend",
 	}); err != nil {
 		t.Fatal(err)
@@ -491,7 +491,7 @@ func TestRunIssueReadySplitsCommaSeparatedTagQuery(t *testing.T) {
 }
 
 func TestRunIssueReadyRejectsUnknownColumn(t *testing.T) {
-	err := runIssueReady(context.Background(), client.New("/nonexistent.sock"), []string{
+	err := testApp().runIssueReady(context.Background(), client.New("/nonexistent.sock"), []string{
 		"--columns", "nope",
 	})
 	if err == nil || !strings.Contains(err.Error(), "unknown column") {
@@ -504,7 +504,7 @@ func TestRunIssueReadyRejectsUnknownColumn(t *testing.T) {
 // alternative, including dependency/note/tag/events/link/unlink) instead of a
 // bare error line, so an agent can find the working path.
 func TestRunIssueUnknownSubcommandShowsNamespaceUsage(t *testing.T) {
-	err := runIssue(context.Background(), nil, []string{"dependancy"})
+	err := testApp().runIssue(context.Background(), nil, []string{"dependancy"})
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -659,9 +659,8 @@ func TestIssueExpectedVersionAutoResolve(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("DIBS_OPERATOR_TOKEN", "test-operator-token")
-			oldActor := defaultActor
-			defaultActor = "test-actor"
-			defer func() { defaultActor = oldActor }()
+			app := testApp()
+			app.defaultActor = "test-actor"
 
 			sockPath := filepath.Join(testSocketDir(t), "expected-version.sock")
 			listener, err := net.Listen("unix", sockPath)
@@ -711,7 +710,7 @@ func TestIssueExpectedVersionAutoResolve(t *testing.T) {
 			server.Start()
 			defer server.Close()
 
-			if err := runIssue(context.Background(), client.New(sockPath), tt.args); err != nil {
+			if err := app.runIssue(context.Background(), client.New(sockPath), tt.args); err != nil {
 				t.Fatalf("runIssue(%v): %v", tt.args, err)
 			}
 
@@ -824,7 +823,7 @@ func TestIssueCloseAndHandoffRequireLeaseGeneration(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := runIssue(context.Background(), nil, tt.args)
+			err := testApp().runIssue(context.Background(), nil, tt.args)
 			if err == nil {
 				t.Fatalf("expected a usage error naming --lease-generation, got nil")
 			}

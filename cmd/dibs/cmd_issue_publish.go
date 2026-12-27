@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/core"
@@ -40,9 +39,9 @@ func requireGitHubExternalKey(ctx context.Context, c *client.Client, issueID str
 	return ghsync.RequireGitHubExternalKey(ctx, c, issueID)
 }
 
-func runIssuePublish(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssuePublish(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issuePublishUsage)
+		fmt.Fprintln(app.stdout, issuePublishUsage)
 		return nil
 	}
 	if len(args) < 1 {
@@ -54,8 +53,8 @@ func runIssuePublish(ctx context.Context, c *client.Client, args []string) error
 	}
 	issue, _, err := c.GetIssue(ctx, args[0])
 	if err != nil {
-		if jsonOutput {
-			return reportPublishJSON(args[0], failedPublish(err), err)
+		if app.jsonOutput {
+			return app.reportPublishJSON(args[0], failedPublish(err), err)
 		}
 		return err
 	}
@@ -63,8 +62,8 @@ func runIssuePublish(ctx context.Context, c *client.Client, args []string) error
 	if usesLeaseFile() {
 		file, fileErr := readLeaseFile(args[0], 0)
 		if fileErr != nil {
-			if jsonOutput {
-				return reportPublishJSON(issue.ShortID, failedPublish(fileErr), fileErr)
+			if app.jsonOutput {
+				return app.reportPublishJSON(issue.ShortID, failedPublish(fileErr), fileErr)
 			}
 			return fileErr
 		}
@@ -72,27 +71,27 @@ func runIssuePublish(ctx context.Context, c *client.Client, args []string) error
 	}
 	result, err := ghsync.PublishIssueWithSummary(ctx, c, github.CLI{}, issue, f["--public-summary"], token)
 	if err != nil {
-		if jsonOutput {
-			return reportPublishJSON(issue.ShortID, failedPublish(err), err)
+		if app.jsonOutput {
+			return app.reportPublishJSON(issue.ShortID, failedPublish(err), err)
 		}
 		return err
 	}
-	if jsonOutput {
-		return encodePublishJSON(issue.ShortID, result)
+	if app.jsonOutput {
+		return app.encodePublishJSON(issue.ShortID, result)
 	}
-	printPublishResult(result, issue.ShortID)
+	app.printPublishResult(result, issue.ShortID)
 	return nil
 }
 
-func encodePublishJSON(shortID string, result publishResult) error {
-	return json.NewEncoder(os.Stdout).Encode(struct {
+func (app *App) encodePublishJSON(shortID string, result publishResult) error {
+	return json.NewEncoder(app.stdout).Encode(struct {
 		Issue string `json:"issue"`
 		publishResult
 	}{shortID, result})
 }
 
-func reportPublishJSON(shortID string, result publishResult, failure error) error {
-	if err := encodePublishJSON(shortID, result); err != nil {
+func (app *App) reportPublishJSON(shortID string, result publishResult, failure error) error {
+	if err := app.encodePublishJSON(shortID, result); err != nil {
 		return err
 	}
 	return &reportedError{failure}
@@ -128,31 +127,31 @@ func publishAfterClose(ctx context.Context, c *client.Client, issueID, leaseToke
 
 func failedPublish(err error) publishResult { return ghsync.Failure(err) }
 
-func printPublishResult(result publishResult, issueID string) {
+func (app *App) printPublishResult(result publishResult, issueID string) {
 	shortID := result.ShortID
 	if shortID == "" {
 		shortID = issueID
 	}
 	if !result.OK {
-		printPublishFailure(result, shortID)
+		app.printPublishFailure(result, shortID)
 		return
 	}
 	if result.Already {
-		fmt.Printf("Already published %s to GitHub: %s\n", shortID, result.CommentURL)
+		fmt.Fprintf(app.stdout, "Already published %s to GitHub: %s\n", shortID, result.CommentURL)
 	} else {
-		fmt.Printf("Published %s to GitHub: %s\n", shortID, result.CommentURL)
+		fmt.Fprintf(app.stdout, "Published %s to GitHub: %s\n", shortID, result.CommentURL)
 	}
 }
 
-func printPublishFailure(result publishResult, shortID string) {
+func (app *App) printPublishFailure(result publishResult, shortID string) {
 	if result.Error == nil {
 		return
 	}
 	if result.Error.Code == "secret_in_text" {
-		fmt.Fprintf(os.Stderr, "publish failed: %s\n", result.Error.Message)
+		fmt.Fprintf(app.stderr, "publish failed: %s\n", result.Error.Message)
 		return
 	}
-	fmt.Fprintf(os.Stderr, "publish failed: %s; retry: dibs issue publish %s\n", result.Error.Message, shortID)
+	fmt.Fprintf(app.stderr, "publish failed: %s; retry: dibs issue publish %s\n", result.Error.Message, shortID)
 }
 
 func publishForIssue(ctx context.Context, c *client.Client, gh github.Client, issue core.Issue, leaseTokens ...string) (publishResult, error) {

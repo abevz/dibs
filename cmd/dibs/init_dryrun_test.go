@@ -10,9 +10,6 @@ import (
 )
 
 func TestInitDryRunJSONOutput(t *testing.T) {
-	oldJSON := jsonOutput
-	jsonOutput = true
-	defer func() { jsonOutput = oldJSON }()
 
 	dir := t.TempDir()
 	p := filepath.Join(dir, "AGENTS.md")
@@ -22,14 +19,13 @@ func TestInitDryRunJSONOutput(t *testing.T) {
 	}
 
 	// Capture dry-run output
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-	runInit([]string{"--path", p, "--dry-run"})
-	w.Close()
 	var dryBuf bytes.Buffer
-	dryBuf.ReadFrom(r)
-	os.Stdout = oldStdout
+	dryApp := testApp()
+	dryApp.stdout = &dryBuf
+	dryApp.jsonOutput = true
+	if err := dryApp.runInit([]string{"--path", p, "--dry-run"}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Verify file unchanged
 	after, _ := os.ReadFile(p)
@@ -51,12 +47,12 @@ func TestInitDryRunJSONOutput(t *testing.T) {
 
 	// Now real run
 	var realBuf bytes.Buffer
-	r2, w2, _ := os.Pipe()
-	os.Stdout = w2
-	runInit([]string{"--path", p})
-	w2.Close()
-	realBuf.ReadFrom(r2)
-	os.Stdout = oldStdout
+	realApp := testApp()
+	realApp.stdout = &realBuf
+	realApp.jsonOutput = true
+	if err := realApp.runInit([]string{"--path", p}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Verify file was modified
 	afterReal, _ := os.ReadFile(p)
@@ -76,21 +72,18 @@ func TestInitDryRunJSONOutput(t *testing.T) {
 }
 
 func TestInitDryRunTextOutput(t *testing.T) {
-	oldJSON := jsonOutput
-	jsonOutput = false
-	defer func() { jsonOutput = oldJSON }()
 
 	dir := t.TempDir()
 	p := filepath.Join(dir, "AGENTS.md")
 	os.WriteFile(p, []byte{}, 0644)
 
 	var buf bytes.Buffer
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-	runInit([]string{"--path", p, "--dry-run"})
-	w.Close()
-	buf.ReadFrom(r)
-	os.Stdout = os.Stderr
+	app := testApp()
+	app.stdout = &buf
+	app.jsonOutput = false
+	if err := app.runInit([]string{"--path", p, "--dry-run"}); err != nil {
+		t.Fatal(err)
+	}
 
 	out := strings.TrimSpace(buf.String())
 	if !strings.HasPrefix(out, "would ") {

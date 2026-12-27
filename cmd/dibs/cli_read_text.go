@@ -2,14 +2,15 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/abevz/dibs/internal/untrusted"
 	"github.com/charmbracelet/x/term"
 )
 
-func printCLIRead(text string) {
-	fmt.Println(formatCLIRead(text, term.IsTerminal(os.Stdout.Fd()), hasKnownAgentAncestor))
+func (app *App) printCLIRead(text string) {
+	fmt.Fprintln(app.stdout, formatCLIRead(text, isTerminal(app.stdout), hasKnownAgentAncestor))
 }
 
 func formatCLIRead(text string, terminal bool, agentAncestor func() bool) string {
@@ -54,4 +55,9 @@ func hasKnownAgentAncestor() bool {
 			return false
 		}
 	}) != ""
+}
+
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(f.Fd())
 }

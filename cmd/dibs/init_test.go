@@ -1,10 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -247,28 +247,21 @@ func TestInitSetupDryRunReportsMigration(t *testing.T) {
 		t.Fatalf("initialize test repository: %v: %s", err, out)
 	}
 	t.Chdir(repoDir)
-	oldJSON, oldStdout := jsonOutput, os.Stdout
-	defer func() { jsonOutput, os.Stdout = oldJSON, oldStdout }()
+
 	before := legacyBeginMarker + "\nold\n" + legacyEndMarker + "\n"
 	for _, jsonMode := range []bool{false, true} {
 		p := filepath.Join(t.TempDir(), "AGENTS.md")
 		if err := os.WriteFile(p, []byte(before), 0644); err != nil {
 			t.Fatal(err)
 		}
-		jsonOutput = jsonMode
-		r, w, err := os.Pipe()
-		if err != nil {
+		var buf bytes.Buffer
+		app := testApp()
+		app.jsonOutput = jsonMode
+		app.stdout = &buf
+		if err := app.runInitSetup(context.Background(), nil, config.Config{}, []string{"--path", p, "--dry-run", "--project", "afc", "--repo", "af-coordinator"}); err != nil {
 			t.Fatal(err)
 		}
-		os.Stdout = w
-		runErr := runInitSetup(context.Background(), nil, config.Config{}, []string{"--path", p, "--dry-run", "--project", "afc", "--repo", "af-coordinator"})
-		w.Close()
-		out, err := io.ReadAll(r)
-		r.Close()
-		os.Stdout = oldStdout
-		if runErr != nil || err != nil {
-			t.Fatalf("run=%v read=%v", runErr, err)
-		}
+		out := buf.Bytes()
 		if !strings.Contains(string(out), "migrated") {
 			t.Fatalf("migration omitted: %s", out)
 		}

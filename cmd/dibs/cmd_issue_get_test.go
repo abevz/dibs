@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"os"
 	"strings"
 	"testing"
 
@@ -32,22 +31,10 @@ func TestPrintIssueFullShowsDependencyShortAndUUID(t *testing.T) {
 		},
 	}
 
-	oldStdout := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-
-	printIssueFull(issue, nil, nil, nil, nil)
-
-	_ = w.Close()
-	os.Stdout = oldStdout
-
 	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(r); err != nil {
-		t.Fatal(err)
-	}
+	app := testApp()
+	app.stdout = &buf
+	app.printIssueFull(issue, nil, nil, nil, nil)
 
 	out := buf.String()
 	if !strings.Contains(out, "Dependencies:") {
@@ -64,19 +51,10 @@ func TestPrintIssueFullShowsDependencyShortAndUUID(t *testing.T) {
 // labelled distinctly.
 func TestPrintIssueFullBlockingIsDirectional(t *testing.T) {
 	captureFull := func(issue core.Issue) string {
-		oldStdout := os.Stdout
-		r, w, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		os.Stdout = w
-		printIssueFull(issue, nil, nil, nil, nil)
-		_ = w.Close()
-		os.Stdout = oldStdout
 		var buf bytes.Buffer
-		if _, err := buf.ReadFrom(r); err != nil {
-			t.Fatal(err)
-		}
+		app := testApp()
+		app.stdout = &buf
+		app.printIssueFull(issue, nil, nil, nil, nil)
 		return buf.String()
 	}
 
@@ -131,20 +109,10 @@ func TestPrintIssuesTableShowsDependenciesAndBlockedBy(t *testing.T) {
 		Tags: []string{"area/frontend", "exec/auto"},
 	}
 
-	oldStdout := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-	printIssuesTable([]core.Issue{issue}, nil)
-	_ = w.Close()
-	os.Stdout = oldStdout
-
 	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(r); err != nil {
-		t.Fatal(err)
-	}
+	app := testApp()
+	app.stdout = &buf
+	app.printIssuesTable([]core.Issue{issue}, nil)
 	out := buf.String()
 	for _, want := range []string{"BLOCKED BY", "DEPS", "TAGS", "open [B]", "afc-2", "parent:afc-epic", "area/frontend,exec/auto"} {
 		if !strings.Contains(out, want) {
@@ -175,20 +143,10 @@ func TestPrintIssuesTableRespectsColumnSelection(t *testing.T) {
 		Tags:      []string{"area/frontend"},
 	}
 
-	oldStdout := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-	printIssuesTable([]core.Issue{issue}, []string{"short", "status", "title"})
-	_ = w.Close()
-	os.Stdout = oldStdout
-
 	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(r); err != nil {
-		t.Fatal(err)
-	}
+	app := testApp()
+	app.stdout = &buf
+	app.printIssuesTable([]core.Issue{issue}, []string{"short", "status", "title"})
 	out := buf.String()
 
 	for _, want := range []string{"SHORT", "STATUS", "TITLE", "afc-1", "open"} {
@@ -226,22 +184,10 @@ func TestPrintIssueFullShowsExternalKey(t *testing.T) {
 		UpdatedAt:   "2026-07-07T18:00:00Z",
 	}
 
-	oldStdout := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-
-	printIssueFull(issue, nil, nil, nil, nil)
-
-	_ = w.Close()
-	os.Stdout = oldStdout
-
 	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(r); err != nil {
-		t.Fatal(err)
-	}
+	app := testApp()
+	app.stdout = &buf
+	app.printIssueFull(issue, nil, nil, nil, nil)
 
 	out := buf.String()
 	if !strings.Contains(out, "External Key:  gh://abevz/af-coordinator/issues/26") {

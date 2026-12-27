@@ -12,7 +12,7 @@ import (
 	"github.com/abevz/dibs/internal/firstuse"
 )
 
-func runInitSetup(ctx context.Context, c *client.Client, cfg config.Config, args []string) error {
+func (app *App) runInitSetup(ctx context.Context, c *client.Client, cfg config.Config, args []string) error {
 	var opts firstuse.Options
 	var target string
 	var dryRun bool
@@ -49,8 +49,8 @@ func runInitSetup(ctx context.Context, c *client.Client, cfg config.Config, args
 	if target == "" {
 		target = filepath.Join(info.Worktree, "AGENTS.md")
 	}
-	if !jsonOutput {
-		fmt.Printf("Project: %s\nRepository: %s\nGit directory: %s\nWorktree: %s (%s)\n", info.Project, info.Repo, info.GitDir, info.Worktree, info.Branch)
+	if !app.jsonOutput {
+		fmt.Fprintf(app.stdout, "Project: %s\nRepository: %s\nGit directory: %s\nWorktree: %s (%s)\n", info.Project, info.Repo, info.GitDir, info.Worktree, info.Branch)
 	}
 	if !dryRun {
 		if _, err := firstuse.EnsureDaemon(ctx, cfg, firstuse.FindDaemon()); err != nil {
@@ -64,8 +64,8 @@ func runInitSetup(ctx context.Context, c *client.Client, cfg config.Config, args
 	if err != nil {
 		return fmt.Errorf("init: instructions: %w", err)
 	}
-	if jsonOutput {
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+	if app.jsonOutput {
+		return json.NewEncoder(app.stdout).Encode(map[string]any{
 			"mapping": info, "action": action.String(),
 			"path": target, "dry_run": dryRun,
 		})
@@ -74,6 +74,6 @@ func runInitSetup(ctx context.Context, c *client.Client, cfg config.Config, args
 	if dryRun {
 		verb = "would " + verb
 	}
-	fmt.Printf("Instructions %s: %s\n", verb, target)
+	fmt.Fprintf(app.stdout, "Instructions %s: %s\n", verb, target)
 	return nil
 }

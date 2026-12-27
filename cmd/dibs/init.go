@@ -35,7 +35,7 @@ func (action initAction) String() string {
 	return []string{"created", "updated", "unchanged", "migrated"}[action]
 }
 
-func runInit(args []string) error {
+func (app *App) runInit(args []string) error {
 	targetPath := "AGENTS.md"
 	flags := make(map[string]string)
 	dryRun := false
@@ -58,10 +58,10 @@ func runInit(args []string) error {
 
 	action, err := applyBlock(targetPath, formatBlock(initSnippet), dryRun, flags)
 	if err != nil {
-		fail(fmt.Errorf("init: %w", err))
+		return fmt.Errorf("init: %w", err)
 	}
 
-	if jsonOutput {
+	if app.jsonOutput {
 		resp := map[string]interface{}{
 			"action": action.String(),
 			"path":   targetPath,
@@ -69,7 +69,7 @@ func runInit(args []string) error {
 		if dryRun {
 			resp["dry_run"] = true
 		}
-		json.NewEncoder(os.Stdout).Encode(resp)
+		json.NewEncoder(app.stdout).Encode(resp)
 		return nil
 	}
 
@@ -79,13 +79,13 @@ func runInit(args []string) error {
 	}
 	switch action {
 	case initCreated:
-		fmt.Printf("%screated: %s\n", prefix, targetPath)
+		fmt.Fprintf(app.stdout, "%screated: %s\n", prefix, targetPath)
 	case initUpdated:
-		fmt.Printf("%supdated: %s\n", prefix, targetPath)
+		fmt.Fprintf(app.stdout, "%supdated: %s\n", prefix, targetPath)
 	case initUnchanged:
-		fmt.Printf("%sunchanged: %s\n", prefix, targetPath)
+		fmt.Fprintf(app.stdout, "%sunchanged: %s\n", prefix, targetPath)
 	case initMigrated:
-		fmt.Printf("%smigrated: %s\n", prefix, targetPath)
+		fmt.Fprintf(app.stdout, "%smigrated: %s\n", prefix, targetPath)
 	}
 	return nil
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 )
@@ -96,9 +95,9 @@ func groupHelp(args []string) (string, bool) {
 	return b.String(), true
 }
 
-func printGroupHelp(args []string) bool {
+func (app *App) printGroupHelp(args []string) bool {
 	if help, ok := groupHelp(args); ok {
-		fmt.Fprint(os.Stdout, help)
+		fmt.Fprint(app.stdout, help)
 		return true
 	}
 	return false
@@ -231,7 +230,7 @@ func leafHelp(args []string) (string, bool) {
 	return b.String(), true
 }
 
-func printLocalHelp(args []string) bool {
+func (app *App) printLocalHelp(args []string) bool {
 	if !hasHelpFlag(args) {
 		return false
 	}
@@ -246,7 +245,7 @@ func printLocalHelp(args []string) bool {
 		return false
 	}
 	if help, ok := leafHelp(args); ok {
-		fmt.Fprint(os.Stdout, help)
+		fmt.Fprint(app.stdout, help)
 		return true
 	}
 	return false

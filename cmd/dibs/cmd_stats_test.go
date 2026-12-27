@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -55,7 +54,7 @@ func TestParseStatsArgs(t *testing.T) {
 }
 
 func TestStatsHelpDoesNotRequireClient(t *testing.T) {
-	if err := runStats(context.Background(), nil, []string{"--help"}); err != nil {
+	if err := testApp().runStats(context.Background(), nil, []string{"--help"}); err != nil {
 		t.Fatalf("stats help: %v", err)
 	}
 }
@@ -145,25 +144,15 @@ func TestRunStatsJSON(t *testing.T) {
 	server.Start()
 	defer server.Close()
 
-	oldJSON := jsonOutput
-	jsonOutput = true
-	defer func() { jsonOutput = oldJSON }()
-	oldStdout := os.Stdout
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = writer
-	defer func() { os.Stdout = oldStdout }()
-
-	if err := runStats(context.Background(), client.New(socketPath), []string{"--project", "afc"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
+	var reader bytes.Buffer
+	app := testApp()
+	app.stdout = &reader
+	app.jsonOutput = true
+	if err := app.runStats(context.Background(), client.New(socketPath), []string{"--project", "afc"}); err != nil {
 		t.Fatal(err)
 	}
 	var got report.Report
-	if err := json.NewDecoder(reader).Decode(&got); err != nil {
+	if err := json.NewDecoder(&reader).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
 	if got.Version != "v1" {

@@ -46,9 +46,9 @@ func TestDispatchOverrideArguments(t *testing.T) {
 			args := []string{"demo-1", "--operator-override", "--reason", "inspect"}
 			var err error
 			if action == "claim" {
-				err = runIssueClaim(t.Context(), nil, args)
+				err = testApp().runIssueClaim(t.Context(), nil, args)
 			} else {
-				err = runIssueRun(t.Context(), nil, append(args, "--", "true"))
+				err = testApp().runIssueRun(t.Context(), nil, append(args, "--", "true"))
 			}
 			if err == nil || !strings.Contains(err.Error(), "DIBS_OPERATOR_TOKEN is required in the operator environment") {
 				t.Fatalf("missing operator token: %v", err)
@@ -305,7 +305,7 @@ func TestAttemptCapCLIArguments(t *testing.T) {
 			t.Fatalf("flags=%v err=%v valid=%v", tc.flags, err, tc.valid)
 		}
 	}
-	err := runIssueOperatorResetAttempts(t.Context(), nil, []string{"demo-1", "--reason", "reviewed"})
+	err := testApp().runIssueOperatorResetAttempts(t.Context(), nil, []string{"demo-1", "--reason", "reviewed"})
 	if err == nil || !strings.Contains(err.Error(), "DIBS_OPERATOR_TOKEN is required") {
 		t.Fatalf("missing operator token: %v", err)
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/abevz/dibs/internal/client"
@@ -13,9 +12,9 @@ import (
 
 const issueCorrectUsage = "Usage: dibs issue correct <issue-id> --target-kind note|event --target-id <id> --reason <text> --body <text> [--actor <name>] [--invocation-mode interactive|scheduled|unknown] [--operation-id <id>]"
 
-func runIssueCorrect(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runIssueCorrect(ctx context.Context, c *client.Client, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Println(issueCorrectUsage)
+		fmt.Fprintln(app.stdout, issueCorrectUsage)
 		return nil
 	}
 	if len(args) == 0 {
@@ -35,7 +34,7 @@ func runIssueCorrect(ctx context.Context, c *client.Client, args []string) error
 		}
 		*field = args[i+1]
 	}
-	actor, err := resolveActor(req.Actor)
+	actor, err := app.resolveActor(req.Actor)
 	if err != nil {
 		return usageErr(issueCorrectUsage, err.Error())
 	}
@@ -47,10 +46,10 @@ func runIssueCorrect(ctx context.Context, c *client.Client, args []string) error
 	if err != nil {
 		return err
 	}
-	if jsonOutput {
-		return json.NewEncoder(os.Stdout).Encode(event)
+	if app.jsonOutput {
+		return json.NewEncoder(app.stdout).Encode(event)
 	}
-	fmt.Printf("Correction recorded: %s\n", event.ID)
+	fmt.Fprintf(app.stdout, "Correction recorded: %s\n", event.ID)
 	return nil
 }
 

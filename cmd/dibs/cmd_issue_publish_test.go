@@ -286,10 +286,10 @@ func TestPublishMissingKeyStopsBeforeCloseOrClaim(t *testing.T) {
 	// The close handler reaches this check after argument validation, before
 	// the close API request. The run handler checks before claim.
 	t.Setenv("DIBS_LEASE_TOKEN", "test-token")
-	if err := runIssueClose(t.Context(), fixture.client, []string{"app-7", "--resolution", "done", "--expected-version", "3", "--lease-generation", "1", "--publish"}); err == nil {
+	if err := testApp().runIssueClose(t.Context(), fixture.client, []string{"app-7", "--resolution", "done", "--expected-version", "3", "--lease-generation", "1", "--publish"}); err == nil {
 		t.Fatal("close accepted issue without GitHub key")
 	}
-	if err := runIssueRun(t.Context(), fixture.client, []string{"app-7", "--actor", "agent", "--publish", "--", "true"}); err == nil {
+	if err := testApp().runIssueRun(t.Context(), fixture.client, []string{"app-7", "--actor", "agent", "--publish", "--", "true"}); err == nil {
 		t.Fatal("run accepted issue without GitHub key")
 	}
 	claimCalls, closeCalls := fixture.counts()

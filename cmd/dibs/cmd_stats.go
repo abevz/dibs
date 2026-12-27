@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,24 +26,24 @@ Filters:
   --until <RFC3339>                   End of the flow window (default: now)
 `
 
-func runStats(ctx context.Context, c *client.Client, args []string) error {
+func (app *App) runStats(ctx context.Context, c *client.Client, args []string) error {
 	query, help, err := parseStatsArgs(args)
 	if err != nil {
 		return err
 	}
 	if help {
-		fmt.Fprint(os.Stdout, statsUsage)
+		fmt.Fprint(app.stdout, statsUsage)
 		return nil
 	}
 
 	stats, err := c.GetStats(ctx, query)
 	if err != nil {
-		fail(err)
+		return err
 	}
-	if jsonOutput {
-		return json.NewEncoder(os.Stdout).Encode(stats)
+	if app.jsonOutput {
+		return json.NewEncoder(app.stdout).Encode(stats)
 	}
-	printStats(stats)
+	app.printStats(stats)
 	return nil
 }
 
@@ -90,8 +89,8 @@ func parseStatsArgs(args []string) (report.Query, bool, error) {
 	return query, false, nil
 }
 
-func printStats(stats report.Report) {
-	writeStats(os.Stdout, stats)
+func (app *App) printStats(stats report.Report) {
+	writeStats(app.stdout, stats)
 }
 
 func writeStats(w io.Writer, stats report.Report) {
