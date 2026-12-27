@@ -1,4 +1,4 @@
-package watch
+package tui
 
 import (
 	"cmp"
@@ -12,6 +12,7 @@ import (
 	"github.com/abevz/dibs/internal/client"
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/report"
+	"github.com/abevz/dibs/internal/watch"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -34,11 +35,10 @@ type InteractiveSource interface {
 }
 
 const (
-	DefaultResyncInterval = 60 * time.Second
-	dirtyDebounce         = 300 * time.Millisecond
-	detailDebounce        = 150 * time.Millisecond
-	pollWaitMS            = 4000
-	maxDetails            = 64
+	dirtyDebounce  = 300 * time.Millisecond
+	detailDebounce = 150 * time.Millisecond
+	pollWaitMS     = 4000
+	maxDetails     = 64
 )
 
 var validClipboardID = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-9]+$`)
@@ -201,11 +201,15 @@ func (m *Model) refresh(full bool) tea.Cmd {
 func fetchBoard(ctx context.Context, source InteractiveSource, anchor bool) (boardSnapshot, string, string) {
 	var cursor string
 	if anchor {
-		page, err := source.RecentEvents(ctx, eventPageSize)
+		page, err := source.RecentEvents(ctx, watch.EventPageSize)
 		if err != nil {
 			return boardSnapshot{}, "", singleLine(err.Error())
 		}
-		cursor = page.NextSince
+		// A newly started daemon has no event to anchor the first poll.
+		// Omit since until there is an actual sequence to resume from.
+		if len(page.Events) > 0 {
+			cursor = page.NextSince
+		}
 	}
 	projects, err := source.ListProjects(ctx)
 	if err != nil {
@@ -259,7 +263,7 @@ func (m *Model) poll() tea.Cmd {
 	m.live.polling = true
 	source, ctx, cursor := m.source, m.ctx, m.live.cursor
 	return func() tea.Msg {
-		page, err := source.WatchEvents(ctx, cursor, eventPageSize, pollWaitMS)
+		page, err := source.WatchEvents(ctx, cursor, watch.EventPageSize, pollWaitMS)
 		msg := watchPageMsg{page: page, at: time.Now()}
 		if err != nil {
 			var apiErr *client.ClientError

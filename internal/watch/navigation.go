@@ -19,7 +19,7 @@ func summaryRow(row ProjectSummary) string {
 	}
 	return fmt.Sprintf("%-18s %5d %7d %11d %8d  %s", row.Key, row.Ready, row.Blocked, row.InProgress, row.Deferred, last)
 }
-func age(since string, now time.Time) string {
+func Age(since string, now time.Time) string {
 	at, err := time.Parse(time.RFC3339, since)
 	if err != nil {
 		return "unknown"
@@ -31,10 +31,9 @@ func age(since string, now time.Time) string {
 	return elapsed.Round(time.Second).String()
 }
 func staleRow(row StaleIssue, now time.Time) string {
-	return fmt.Sprintf("%s  %s %s  %s", row.Issue.ShortID, age(row.Since, now), row.Reason, row.Issue.Title)
+	return fmt.Sprintf("%s  %s %s  %s", row.Issue.ShortID, Age(row.Since, now), row.Reason, row.Issue.Title)
 }
 
-// RenderOnce emits every row, without terminal padding or clipping.
 func suppressedHeading(rows []SuppressedIssue) string {
 	return fmt.Sprintf("DISPATCH SUPPRESSED (%d)", len(rows))
 }
@@ -43,6 +42,7 @@ func suppressedRow(row SuppressedIssue) string {
 	return fmt.Sprintf("%s  %s  %s", row.Issue.ShortID, row.Summary, row.Issue.Title)
 }
 
+// RenderOnce emits every row, without terminal padding or clipping.
 func RenderOnce(snapshot Snapshot, now time.Time) string {
 	snapshot = snapshot.At(now)
 	project := snapshot.Project
@@ -76,7 +76,7 @@ func RenderOnce(snapshot Snapshot, now time.Time) string {
 		if issue.LeasePID > 0 && issue.LeaseHost != "" {
 			process = fmt.Sprintf("PID %d@%s", issue.LeasePID, issue.LeaseHost)
 		}
-		lines = append(lines, fmt.Sprintf("  %s %s %s %s %s", issue.ShortID, issue.Holder, remaining(issue.LeaseExpiresAt, now), process, issue.Title))
+		lines = append(lines, fmt.Sprintf("  %s %s %s %s %s", issue.ShortID, issue.Holder, Remaining(issue.LeaseExpiresAt, now), process, issue.Title))
 	}
 	lines = append(lines, "", fmt.Sprintf("BLOCKED (%d)", len(snapshot.Blocked)))
 	for _, row := range snapshot.Blocked {
@@ -167,11 +167,11 @@ func issueRow(snapshot Snapshot, issue core.Issue, now time.Time) string {
 	}
 	for _, row := range snapshot.Active {
 		if row.ID == issue.ID {
-			lane = "ACTIVE " + remaining(row.LeaseExpiresAt, now)
+			lane = "ACTIVE " + Remaining(row.LeaseExpiresAt, now)
 		}
 	}
 	if stale, ok := staleIssue(issue, now); ok {
-		lane = "STALE " + age(stale.Since, now) + " " + stale.Reason
+		lane = "STALE " + Age(stale.Since, now) + " " + stale.Reason
 	}
 	if block := issue.DispatchBlock; block != nil && block.Code == core.DispatchBlockAttemptCap {
 		lane = fmt.Sprintf("CAPPED (%d/%d)", block.Attempts, block.MaxAttempts)

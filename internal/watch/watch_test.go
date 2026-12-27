@@ -46,7 +46,7 @@ func (f *sourceFixture) ListReadyIssues(_ context.Context, project, _ string, _ 
 }
 
 func (f *sourceFixture) WatchEvents(_ context.Context, since string, limit, waitMS int) (core.EventPage, error) {
-	if limit != eventPageSize || waitMS != 0 {
+	if limit != EventPageSize || waitMS != 0 {
 		return core.EventPage{}, errors.New("unexpected event query")
 	}
 	f.cursors = append(f.cursors, since)
@@ -58,7 +58,7 @@ func (f *sourceFixture) WatchEvents(_ context.Context, since string, limit, wait
 }
 
 func (f *sourceFixture) RecentEvents(_ context.Context, limit int) (core.EventPage, error) {
-	if limit != eventPageSize {
+	if limit != EventPageSize {
 		return core.EventPage{}, errors.New("unexpected recent event query")
 	}
 	f.cursors = append(f.cursors, "<recent>")

@@ -80,9 +80,9 @@ func Render(snapshot Snapshot, refreshErr error, now time.Time, width, height in
 			process = fmt.Sprintf("%d@%s", issue.LeasePID, issue.LeaseHost)
 		}
 		if width < 80 {
-			return fmt.Sprintf("%s  %s  %s  %s  %s", issue.ShortID, remaining(issue.LeaseExpiresAt, now), process, issue.Holder, issue.Title)
+			return fmt.Sprintf("%s  %s  %s  %s  %s", issue.ShortID, Remaining(issue.LeaseExpiresAt, now), process, issue.Holder, issue.Title)
 		}
-		return fmt.Sprintf("%-12s %-18s %8s  %-20s %s", issue.ShortID, issue.Holder, remaining(issue.LeaseExpiresAt, now), process, issue.Title)
+		return fmt.Sprintf("%-12s %-18s %8s  %-20s %s", issue.ShortID, issue.Holder, Remaining(issue.LeaseExpiresAt, now), process, issue.Title)
 	}, len(snapshot.Active))
 	lines = appendSection(lines, fmt.Sprintf("BLOCKED (%d)", len(snapshot.Blocked)), sectionRows, width, func(i int) string {
 		issue := snapshot.Blocked[i]
@@ -132,7 +132,7 @@ func clip(value string, width int) string {
 	return runewidth.Truncate(value, width, "…")
 }
 
-func remaining(expiresAt string, now time.Time) string {
+func Remaining(expiresAt string, now time.Time) string {
 	expires, err := time.Parse(time.RFC3339, expiresAt)
 	if err != nil {
 		return "unknown"

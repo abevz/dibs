@@ -1,4 +1,4 @@
-package watch
+package tui
 
 import (
 	"fmt"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/untrusted"
+	"github.com/abevz/dibs/internal/watch"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -335,7 +336,7 @@ func (m *Model) lane(issue core.Issue) (string, lipgloss.Style) {
 		return "DISC", m.styles.badge
 	}
 	if activeLease(issue, m.now) {
-		return "ACTIVE " + remaining(issue.LeaseExpiresAt, m.now), m.styles.good
+		return "ACTIVE " + watch.Remaining(issue.LeaseExpiresAt, m.now), m.styles.good
 	}
 	if staleLease(issue, m.now) {
 		since := issue.LeaseExpiresAt
@@ -343,7 +344,7 @@ func (m *Model) lane(issue core.Issue) (string, lipgloss.Style) {
 			since = issue.UpdatedAt
 		}
 		if since != "" {
-			return "STALE " + age(since, m.now), m.styles.warning
+			return "STALE " + watch.Age(since, m.now), m.styles.warning
 		}
 		return "STALE", m.styles.warning
 	}
@@ -515,7 +516,7 @@ func (m *Model) detailLines(width int) []string {
 	meta("Assignee", issue.Assignee)
 	meta("Holder", laneIssue.Holder)
 	if activeLease(laneIssue, m.now) {
-		meta("Active lease TTL", remaining(laneIssue.LeaseExpiresAt, m.now))
+		meta("Active lease TTL", watch.Remaining(laneIssue.LeaseExpiresAt, m.now))
 		if issue.LeasePID > 0 || issue.LeaseHost != "" {
 			meta("Process (advisory)", fmt.Sprintf("%d@%s", issue.LeasePID, issue.LeaseHost))
 		}
