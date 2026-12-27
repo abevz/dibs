@@ -6,20 +6,19 @@ one gets the lease, while the other sees that the work is taken.
 
 ![Two workers contest demo-1. After a failed attempt on demo-3, one hands it off and the other finishes it.](docs/assets/dibs-race-handoff.gif)
 
-*Recorded terminal output from the v0.4.1 Linux amd64 binaries with
-updated, unreleased demo scripts. Two shell scripts simulate the workers
-without calling any models.*
+*Recorded terminal output from the v0.6.0 Linux amd64 binaries. Two shell
+scripts simulate the workers without calling any models.*
 
 Both workers try to claim `demo-1`. One wins, and the other sees
 `lease_held` and picks up `demo-2`. The first attempt at `demo-3`
-deliberately fails. In v0.4.1, `dibs issue run --require-complete`
-records a recovery note and **keeps the lease**. The demo checks the
-failed attempt and explicitly calls `dibs issue handoff` before expiry.
+deliberately fails. `dibs issue run --require-complete` records a
+recovery note and **keeps the lease**. The demo checks the failed
+attempt and explicitly calls `dibs issue handoff` before expiry.
 The other worker can then claim `demo-3` and finish it.
 
 Run the [local race](contrib/demo/race.sh) with Bash, Git, jq and tmux.
-Point `DIBS_BIN_DIR` at the directory containing both release binaries.
-Press `q` to exit.
+Point `DIBS_BIN_DIR` at the directory containing `dibs`, `dibsd`, and
+`dibs-tui`. Press `q` to exit.
 
 ```sh
 DIBS_BIN_DIR="$HOME/.local/bin" contrib/demo/race.sh
@@ -27,7 +26,7 @@ DIBS_BIN_DIR="$HOME/.local/bin" contrib/demo/race.sh
 
 [Historical GIF · v0.1.0-rc.3](docs/assets/dibs-race-demo.gif).
 That version returned failed work automatically. The archived recording
-shows a process ID and hostname. Use the GIF above for v0.4.1.
+shows a process ID and hostname. Use the GIF above for v0.6.0.
 
 **Your AI agents call dibs on work. Exactly one wins.**
 
@@ -37,7 +36,7 @@ From a Git repository not yet registered with dibs on Linux or macOS, install
 the versioned release, initialize dibs, create a task, and claim it:
 
 ```sh
-curl -fsSL https://github.com/abevz/dibs/releases/download/v0.4.1/install.sh | sh /dev/stdin
+curl -fsSL https://github.com/abevz/dibs/releases/download/v0.6.0/install.sh | sh /dev/stdin
 ~/.local/bin/dibs init
 ~/.local/bin/dibs issue create --project myapp --scope-kind project --title "First task"
 ~/.local/bin/dibs issue claim myapp-1 --holder "$USER"
@@ -47,8 +46,9 @@ This example assumes the inferred project key is `myapp` and its task counter
 starts at 1. Use the key printed by `dibs init` and the short ID printed by
 `issue create` when they differ from `myapp` and `myapp-1`. The installer
 verifies the archive checksum and needs no sudo. `init` starts the local daemon
-when needed. A successful claim prints a lease token; keep it private and use
-the [agent workflow](docs/agent-protocol-v1.md) when automating work. The
+when needed. A successful claim stores lease credentials in a private session
+lease store instead of printing the raw token; use the
+[agent workflow](docs/agent-protocol-v1.md) when automating work. The
 [release smoke test](docs/specs/016-adoption/review.md) records the four-command
 path on Linux; the installer was also checked natively on the advertised Linux
 and macOS architectures.
@@ -56,7 +56,7 @@ and macOS architectures.
 If you prefer to inspect the script before running it:
 
 ```sh
-curl -fsSL -o install.sh https://github.com/abevz/dibs/releases/download/v0.4.1/install.sh
+curl -fsSL -o install.sh https://github.com/abevz/dibs/releases/download/v0.6.0/install.sh
 less install.sh
 sh install.sh
 ```
@@ -87,15 +87,13 @@ Use `dibs control pause|stop|resume` to manage dispatch. The automatic attempt c
 repeated failed or expired attempts from cycling through the queue. See
 [operator control](docs/operator-control.md).
 
-The release provides `dibs watch` with a project summary (ready, blocked,
-in progress, deferred, and last issue event); dormant projects sort last.
-Use ↑/↓ and Enter to open a project, then an issue with its description,
-dependencies and last five notes. Esc returns; q quits and r refreshes.
-The STALE lane marks in-progress issues without active leases, with age since
-expiry when available or since the last issue update.
-`dibs watch --project <key>` opens a live,
-read-only view of ready work, active leases with remaining time, and
-blockers. Use `--once` for a text snapshot including holders and recent
+The release provides `dibs watch` backed by the standalone `dibs-tui` board
+with project summaries (ready, blocked, in progress, deferred, and last issue
+event), `WAITING FOR OWNER` queues (`dibs issue waiting` and the `6:Owner`
+slice), searchable project picker (`p`), bounded full-text search (`/`),
+statistics overlay (`s`), and interactive `Evidence` navigation (inline text
+preview, external open for screenshots/binaries, and linked artifacts).
+Use `--once` for a text snapshot including holders, owner waits, and recent
 events or `--json` for a machine-readable snapshot. It does not claim tasks. Active `issue run` leases show
 their self-reported supervisor PID and host. New manual `issue claim` leases
 show a caller ancestor PID and host when available; that process can exit while
@@ -153,11 +151,14 @@ note and branch publicly. See the
 
 ## Current scope
 
-v0.4.1 supports local issue, dependency, artifact, note, correction, and
-evidence tracking. Coordination includes leases, automatic attempt caps,
-operator control, quiescence checks before completion, and live watch.
-Import a single GitHub issue and publish its result, or run the full
-external-agent workflow over MCP using session-scoped lease handles.
+v0.6.0 supports local issue, dependency, artifact, note, correction, and
+evidence tracking. Coordination includes private session leases, activity-driven
+renewal, structured handoffs (`WAITING FOR OWNER`), split failure/churn attempt
+limits, operator control, quiescence checks before completion, and the
+standalone `dibs-tui` live watch board.
+Import a single GitHub issue (with optional discussion snapshot), read PR review
+comments, and publish explicit public close summaries, or run external-agent
+workflows over MCP with the compact 14-tool core profile and opt-in tool groups.
 See the [MCP guide](docs/mcp-server-v1.md).
 
 Parallel execution uses the external runner and harness guides. A built-in

@@ -31,10 +31,10 @@ trap cleanup EXIT
 # Build before HOME is replaced so Go keeps using the normal module cache.
 if [ -n "${DIBS_BIN_DIR:-}" ]; then
 	bin=$(cd "$DIBS_BIN_DIR" && pwd)
-	[[ -x $bin/dibs && -x $bin/dibsd ]] || { echo "Missing dibs or dibsd" >&2; exit 1; }
+	[[ -x $bin/dibs && -x $bin/dibsd && -x $bin/dibs-tui ]] || { echo "Missing dibs, dibsd, or dibs-tui" >&2; exit 1; }
 else
 	bin="$DEMO_DIR/bin"
-	(cd "$root" && go build -o "$bin/dibs" ./cmd/dibs && go build -o "$bin/dibsd" ./cmd/dibsd)
+	(cd "$root" && go build -o "$bin/dibs" ./cmd/dibs && go build -o "$bin/dibsd" ./cmd/dibsd && go build -o "$bin/dibs-tui" ./cmd/dibs-tui)
 fi
 export PATH="$bin:$PATH"
 

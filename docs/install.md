@@ -1,6 +1,6 @@
 # Installing dibs
 
-The `v0.4.1` release targets Linux amd64/arm64 and macOS
+The `v0.6.0` release targets Linux amd64/arm64 and macOS
 Intel/Apple Silicon.
 
 ## Linux and macOS release installation
@@ -8,20 +8,20 @@ Intel/Apple Silicon.
 Use the versioned installer once the release is published.
 
 ```sh
-curl -fsSL https://github.com/abevz/dibs/releases/download/v0.4.1/install.sh | sh /dev/stdin
+curl -fsSL https://github.com/abevz/dibs/releases/download/v0.6.0/install.sh | sh /dev/stdin
 ```
 
 The downloaded script carries the release tag that supplied it, and fetches the
 archive and checksum manifest for that same tag. It selects Linux amd64/arm64
 or macOS Intel/Apple Silicon, verifies the archive, and installs `dibs`,
-`dibsd`, and `dibs-mcp` in `~/.local/bin` without sudo. It installs the Apache-2.0
+`dibsd`, `dibs-mcp`, and `dibs-tui` in `~/.local/bin` without sudo. It installs the Apache-2.0
 license at `~/.local/share/licenses/dibs/LICENSE`. The script prints a PATH
 hint when that directory is not available in the current shell.
 
 To inspect the exact script before running it:
 
 ```sh
-curl -fsSL -o install.sh https://github.com/abevz/dibs/releases/download/v0.4.1/install.sh
+curl -fsSL -o install.sh https://github.com/abevz/dibs/releases/download/v0.6.0/install.sh
 less install.sh
 sh install.sh
 ```
@@ -122,9 +122,10 @@ described in [operations](operations.md#explicit-service-switch).
 For Go users, use a version-pinned source install:
 
 ```sh
-go install github.com/abevz/dibs/cmd/dibs@v0.4.1 \
-  github.com/abevz/dibs/cmd/dibsd@v0.4.1 \
-  github.com/abevz/dibs/cmd/dibs-mcp@v0.4.1
+go install github.com/abevz/dibs/cmd/dibs@v0.6.0 \
+  github.com/abevz/dibs/cmd/dibsd@v0.6.0 \
+  github.com/abevz/dibs/cmd/dibs-mcp@v0.6.0 \
+  github.com/abevz/dibs/cmd/dibs-tui@v0.6.0
 ```
 
 The binaries go to `GOBIN`, or to `$(go env GOPATH)/bin` when `GOBIN` is unset.
@@ -178,8 +179,10 @@ restart reports an error and leaves rollback available. Updates and rollbacks
 never open or migrate the coordinator database, change its path, or rewrite
 service configuration. Database/schema changes remain a separate operation.
 
-The daemon refreshes release metadata in the background at most once per
-24 hours, with an eight-second timeout; it never upgrades binaries. Ordinary
+When `DIBS_ENABLE_UPDATE_NOTIFIER=1` is set (and `DIBS_NO_UPDATE_NOTIFIER` is
+not `1`), the daemon refreshes release metadata in the background at most once
+per 24 hours, with an eight-second timeout; it never upgrades binaries.
+Background release checks are off by default. Ordinary
 CLI commands read only `$XDG_STATE_HOME/dibs/update.json` (default
 `~/.local/state/dibs/update.json`) and never wait on release network requests.
 A cached newer version produces one stderr line after normal terminal output,
