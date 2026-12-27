@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -80,4 +81,30 @@ func TestProjectSummaryLeaseBoundaryAndAttemptCap(t *testing.T) {
 			t.Fatalf("%+v: %+v %v", tc, got, err)
 		}
 	}
+}
+
+func TestProjectSummaryEventIndex(t *testing.T) {
+	db := newTestDB(t)
+	rows, err := db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+projectSummarySQL, "2026-07-10T19:35:00Z", "2026-07-03T19:35:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var step string
+		if err := rows.Scan(&id, &parent, &unused, &step); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, step)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	detail := strings.Join(plan, "\n")
+	if !strings.Contains(detail, "SEARCH e USING INDEX idx_events_issue_sequence (issue_id=?) LEFT-JOIN") || strings.Contains(detail, "SCAN e ") || strings.Contains(detail, "notes") {
+		t.Fatalf("expected indexed event lookups without notes:\n%s", detail)
+	}
+	t.Log(detail)
 }
