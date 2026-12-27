@@ -38,6 +38,7 @@ const (
 	doneSlice
 	discussionSlice
 	allSlice
+	waitingSlice
 )
 
 type scrollKey struct {
@@ -237,7 +238,7 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	switch key {
-	case "1", "2", "3", "4", "5":
+	case "1", "2", "3", "4", "5", "6":
 		m.slice = issueSlice(key[0] - '1')
 		if m.slice == discussionSlice && !m.detailFocus {
 			ids := m.visibleIDs()
@@ -381,6 +382,10 @@ func (m *Model) scopedIDs() []string {
 		switch m.slice {
 		case activeSlice:
 			if !activeLease(issue, m.now) && !staleLease(issue, m.now) {
+				continue
+			}
+		case waitingSlice:
+			if !issue.WaitingForOwner {
 				continue
 			}
 		case discussionSlice:
