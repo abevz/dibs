@@ -8,7 +8,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func handleRecordCorrection(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleRecordCorrection(st store.CorrectionStore, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		issueID, ok := resolveIssueID(st, w, r)
 		if !ok {

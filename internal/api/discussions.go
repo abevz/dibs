@@ -10,7 +10,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func registerDiscussionRoutes(mux *http.ServeMux, st store.CoordinatorStore, logger *slog.Logger) {
+func registerDiscussionRoutes(mux *http.ServeMux, st store.DiscussionStore, logger *slog.Logger) {
 	mux.HandleFunc("POST /v1/discussions", discussionPOST(logger, http.StatusCreated,
 		func(ctx context.Context, _ string, req core.CreateDiscussionRequest, _ bool) (core.Discussion, error) {
 			return st.CreateDiscussion(ctx, req)

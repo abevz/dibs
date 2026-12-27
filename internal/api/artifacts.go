@@ -9,7 +9,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func handleCreateArtifactRoot(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleCreateArtifactRoot(st store.ArtifactRootCreator, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.CreateArtifactRootRequest
 		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
@@ -48,7 +48,7 @@ func handleCreateArtifactRoot(st store.CoordinatorStore, logger *slog.Logger) ht
 	}
 }
 
-func handleListArtifactRoots(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListArtifactRoots(st store.ArtifactRootLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		repoFilter := r.URL.Query().Get("repo")
 
@@ -81,7 +81,7 @@ func handleListArtifactRoots(st store.CoordinatorStore, logger *slog.Logger) htt
 	}
 }
 
-func handleCreateArtifact(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleCreateArtifact(st store.ArtifactCreator, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.CreateArtifactRequest
 		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
@@ -120,7 +120,7 @@ func handleCreateArtifact(st store.CoordinatorStore, logger *slog.Logger) http.H
 	}
 }
 
-func handleListArtifacts(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListArtifacts(st store.ArtifactLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		repoFilter := r.URL.Query().Get("repo")
 

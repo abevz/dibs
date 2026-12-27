@@ -9,7 +9,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func handleCreateProject(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleCreateProject(st store.ProjectCreator, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Key         string `json:"key"`
@@ -42,7 +42,7 @@ func handleCreateProject(st store.CoordinatorStore, logger *slog.Logger) http.Ha
 	}
 }
 
-func handleListProjects(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListProjects(st store.ProjectLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		projects, err := st.ListProjects(r.Context())
 		if err != nil {

@@ -7,7 +7,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func handleRegisterEvidence(st store.CoordinatorStore) http.HandlerFunc {
+func handleRegisterEvidence(st store.EvidenceRegistrar) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := resolveIssueID(st, w, r)
 		if !ok {
@@ -29,7 +29,7 @@ func handleRegisterEvidence(st store.CoordinatorStore) http.HandlerFunc {
 		writeJSON(w, 201, map[string]any{"evidence": e})
 	}
 }
-func handleListEvidence(st store.CoordinatorStore) http.HandlerFunc {
+func handleListEvidence(st store.EvidenceLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := ""
 		if r.PathValue("issue_id") != "" {
@@ -47,7 +47,7 @@ func handleListEvidence(st store.CoordinatorStore) http.HandlerFunc {
 		writeJSON(w, 200, map[string]any{"evidence": items})
 	}
 }
-func handlePruneEvidence(st store.CoordinatorStore) http.HandlerFunc {
+func handlePruneEvidence(st store.EvidencePruner) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.EvidenceMaintenanceRequest
 		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {

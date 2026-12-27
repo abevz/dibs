@@ -8,7 +8,7 @@ import (
 	"github.com/abevz/dibs/internal/store"
 )
 
-func handleRegisterWorktree(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleRegisterWorktree(st store.WorktreeRegistrar, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req core.CreateWorktreeRequest
 		if !decodeJSONBody(w, r, &req, maxJSONBodyBytes) {
@@ -47,7 +47,7 @@ func handleRegisterWorktree(st store.CoordinatorStore, logger *slog.Logger) http
 	}
 }
 
-func handleListWorktrees(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleListWorktrees(st store.WorktreeLister, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		repoFilter := r.URL.Query().Get("repo")
 
@@ -81,7 +81,7 @@ func handleListWorktrees(st store.CoordinatorStore, logger *slog.Logger) http.Ha
 	}
 }
 
-func handleDeleteWorktree(st store.CoordinatorStore, logger *slog.Logger) http.HandlerFunc {
+func handleDeleteWorktree(st store.WorktreeDeleter, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		worktreeID := r.PathValue("worktree_id")
 		if worktreeID == "" {
