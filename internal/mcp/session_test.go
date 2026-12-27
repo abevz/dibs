@@ -125,6 +125,22 @@ func TestStoredHandleRetirement(t *testing.T) {
 			requireMCPError(t, mcpWireCall(t, a, tool, args), invalidLeaseHandle)
 		})
 	}
+	t.Run("heartbeat_pending_stop_preserves_handle", func(t *testing.T) {
+		f, start := sessionFixture(t)
+		a := start("a", "socket")
+		claim := mcpClaim(t, a, "test-1")
+		args := map[string]any{"issue_id": "test-1", "lease_generation": claim.LeaseGeneration, "lease_handle": claim.LeaseHandle}
+		f.hbErr = &client.ClientError{Code: core.ErrControlStopped, Message: "lease renewal stopped by operator"}
+		requireMCPError(t, mcpWireCall(t, start("a", "socket"), "heartbeat_issue", args), core.ErrControlStopped)
+		if _, err := a.store.Load(storedIssueID); err != nil {
+			t.Fatalf("pending stop deleted handle: %v", err)
+		}
+		args["note"] = "winding down after stop"
+		githubContent(t, mcpWireCall(t, start("a", "socket"), "handoff_issue", args))
+		if _, err := a.store.Load(storedIssueID); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("handle retained after handoff")
+		}
+	})
 }
 
 func TestAnonymousActivityStaysInMemory(t *testing.T) {

@@ -53,6 +53,9 @@ func (r *Record) RenewIfDue(ctx context.Context, c RenewalClient, now time.Time)
 		IssueID: r.IssueID, LeaseToken: r.LeaseToken, LeaseGeneration: r.LeaseGeneration,
 	})
 	if err != nil {
+		if isClientCode(err, core.ErrControlStopped) {
+			return false, errors.Join(err, errRetired)
+		}
 		return false, err
 	}
 	if status.Control == core.ControlStop {
@@ -63,6 +66,9 @@ func (r *Record) RenewIfDue(ctx context.Context, c RenewalClient, now time.Time)
 		TTLSeconds: ttl, OperationID: uuid.NewString(),
 	})
 	if err != nil {
+		if isClientCode(err, core.ErrControlStopped) {
+			return false, errStop
+		}
 		return false, err
 	}
 	if resp.Control == core.ControlStop {
@@ -76,13 +82,20 @@ func (r *Record) RenewIfDue(ctx context.Context, c RenewalClient, now time.Time)
 	return true, nil
 }
 
-var errStop = errors.New("operator stop pending")
+var (
+	errStop    = errors.New("operator stop pending")
+	errRetired = errors.New("attempt retired")
+)
 
-// Retired distinguishes a fenced-out attempt from a pending stop, which
-// still needs its credentials for a safe handoff.
-func Retired(err error) bool {
+func isClientCode(err error, code string) bool {
 	var e *client.ClientError
-	return errors.As(err, &e) && (e.Code == core.ErrLeaseExpired || e.Code == core.ErrControlStopped)
+	return errors.As(err, &e) && e.Code == code
+}
+
+// Retired distinguishes a fenced-out or already-retired attempt from a
+// pending stop, which refuses renewal but keeps credentials for handoff.
+func Retired(err error) bool {
+	return errors.Is(err, errRetired) || isClientCode(err, core.ErrLeaseExpired)
 }
 
 // RenewIfDue must run under the session lock, including the daemon call.

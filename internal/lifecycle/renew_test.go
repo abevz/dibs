@@ -12,11 +12,12 @@ import (
 )
 
 type renewalProbe struct {
-	status core.ControlStatus
-	reply  core.HeartbeatResponse
-	err    error
-	checks int
-	calls  []core.HeartbeatRequest
+	status    core.ControlStatus
+	statusErr error
+	reply     core.HeartbeatResponse
+	err       error
+	checks    int
+	calls     []core.HeartbeatRequest
 }
 
 func (p *renewalProbe) ControlStatus(_ context.Context, req core.ControlStatusRequest) (core.ControlStatus, error) {
@@ -24,7 +25,7 @@ func (p *renewalProbe) ControlStatus(_ context.Context, req core.ControlStatusRe
 	if req.IssueID != testID || req.LeaseToken != "secret" || req.LeaseGeneration != 3 {
 		return core.ControlStatus{}, errors.New("wrong control fence")
 	}
-	return p.status, nil
+	return p.status, p.statusErr
 }
 
 func (p *renewalProbe) HeartbeatLeaseStatus(_ context.Context, id string, req core.HeartbeatRequest) (core.HeartbeatResponse, error) {
@@ -73,7 +74,7 @@ func TestRenewalInterval(t *testing.T) {
 
 func TestRenewOnlyActiveAttempt(t *testing.T) {
 	t.Setenv("DIBS_RENEW_MIN_INTERVAL", "1s")
-	for _, name := range []string{"pending", "expired", "lease_expired", "control_stopped", "stop signal", "racing stop", "offline", "active"} {
+	for _, name := range []string{"pending", "expired", "lease_expired", "retired_stop", "pending_stop", "stop signal", "racing stop", "offline", "active"} {
 		t.Run(name, func(t *testing.T) {
 			store := testStore(t)
 			r := activeRecord()
@@ -89,9 +90,14 @@ func TestRenewOnlyActiveAttempt(t *testing.T) {
 			case "expired":
 				r.ExpiresAt = time.Now().UTC().Format(time.RFC3339)
 				wantCalls, removed = 0, true
-			case "lease_expired", "control_stopped":
-				p.err = &client.ClientError{Code: name}
+			case "lease_expired":
+				p.err = &client.ClientError{Code: core.ErrLeaseExpired}
 				removed = true
+			case "retired_stop":
+				p.statusErr = &client.ClientError{Code: core.ErrControlStopped}
+				wantCalls, removed = 0, true
+			case "pending_stop":
+				p.err = &client.ClientError{Code: core.ErrControlStopped}
 			case "stop signal":
 				p.status.Control = core.ControlStop
 				wantCalls = 0
