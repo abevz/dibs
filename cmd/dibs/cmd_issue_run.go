@@ -393,7 +393,7 @@ func (app *App) runIssueRun(ctx context.Context, c *client.Client, args []string
 	childExitedCleanly := runErr == nil
 
 	var completion completionMarker
-	var handoff string
+	var handoff *handoffMarker
 	var markerErr error
 	if runErr == nil {
 		completion, handoff, markerErr = readRunMarkers(markerDir, requireComplete)
@@ -405,10 +405,11 @@ func (app *App) runIssueRun(ctx context.Context, c *client.Client, args []string
 		runErr = safePointErr
 	}
 	var finalizationErr error
-	if runErr == nil && handoff != "" {
+	if runErr == nil && handoff != nil {
 		req := core.HandoffRequest{
 			LeaseToken: claim.LeaseToken, LeaseGeneration: claim.LeaseGeneration,
-			Note: handoff, InvocationMode: invocationMode, OperationID: newOperationID(),
+			Note: handoff.Note, Reason: handoff.Reason, GitContext: handoffGitContext(ctx),
+			InvocationMode: invocationMode, OperationID: newOperationID(),
 		}
 		result, err := retryRunFinalization(ctx, knownExpiry, func(attempt context.Context) (core.HandoffResponse, error) {
 			return c.HandoffLeaseWithOperation(attempt, issueID, req)
@@ -513,47 +514,53 @@ func (app *App) runIssueRun(ctx context.Context, c *client.Client, args []string
 
 // A marker requests one outcome. Only the supervisor mutates the lease,
 // after the child has exited and the final safe point has been checked.
-func readRunMarkers(dir string, requireComplete bool) (completionMarker, string, error) {
+func readRunMarkers(dir string, requireComplete bool) (completionMarker, *handoffMarker, error) {
 	var empty completionMarker
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return empty, "", errors.New("cannot inspect run markers")
+		return empty, nil, errors.New("cannot inspect run markers")
 	}
 	if len(entries) == 0 {
 		if requireComplete {
-			return empty, "", errors.New("agent run ended without explicit completion")
+			return empty, nil, errors.New("agent run ended without explicit completion")
 		}
-		return empty, "", nil
+		return empty, nil, nil
 	}
 	if len(entries) != 1 {
-		return empty, "", errors.New("conflicting run markers")
+		return empty, nil, errors.New("conflicting run markers")
 	}
 	entry := entries[0]
 	if !entry.Type().IsRegular() || (entry.Name() != "complete" && entry.Name() != "handoff") {
-		return empty, "", errors.New("invalid run marker file")
+		return empty, nil, errors.New("invalid run marker file")
 	}
 	f, err := os.Open(filepath.Join(dir, entry.Name()))
 	if err != nil {
-		return empty, "", errors.New("cannot open run marker")
+		return empty, nil, errors.New("cannot open run marker")
 	}
 	defer f.Close()
 	const maxMarkerBytes = 4 << 20
 	data, err := io.ReadAll(io.LimitReader(f, maxMarkerBytes+1))
 	if err != nil || len(data) > maxMarkerBytes || !utf8.Valid(data) {
-		return empty, "", errors.New("unreadable run marker")
+		return empty, nil, errors.New("unreadable run marker")
 	}
 	if entry.Name() == "complete" {
 		completion, err := parseCompletionMarker(data)
 		if err != nil || (string(data) != "done\n" && completion == empty) {
-			return empty, "", errors.New("invalid completion marker")
+			return empty, nil, errors.New("invalid completion marker")
 		}
-		return completion, "", nil
+		return completion, nil, nil
 	}
-	var note string
-	if json.Unmarshal(data, &note) != nil || core.ValidateHandoffRequest(core.HandoffRequest{Note: note}) != nil {
-		return empty, "", errors.New("invalid handoff marker")
+	var marker handoffMarker
+	if err := json.Unmarshal(data, &marker); err != nil {
+		// Earlier hooks wrote the note as a JSON string.
+		if json.Unmarshal(data, &marker.Note) != nil {
+			return empty, nil, errors.New("invalid handoff marker")
+		}
 	}
-	return empty, note, nil
+	if core.ValidateHandoffRequest(core.HandoffRequest{Note: marker.Note, Reason: marker.Reason}) != nil {
+		return empty, nil, errors.New("invalid handoff marker")
+	}
+	return empty, &marker, nil
 }
 
 // Each caller constructs one immutable request, including its operation ID.
