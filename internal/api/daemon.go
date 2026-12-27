@@ -77,6 +77,7 @@ func RunDaemon(ctx context.Context, logger *slog.Logger, cfg config.Config, st s
 	// Project registration.
 	mux.HandleFunc("POST /v1/projects", handleCreateProject(st, logger))
 	mux.HandleFunc("GET /v1/projects", handleListProjects(st, logger))
+	mux.HandleFunc("GET /v1/projects/summary", handleListProjectSummaries(st, logger))
 
 	// Repository registration.
 	mux.HandleFunc("POST /v1/repos", handleCreateRepo(st, logger))

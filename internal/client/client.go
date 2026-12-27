@@ -115,6 +115,17 @@ func (c *Client) CreateProject(ctx context.Context, key, name, description strin
 	return result.Project, nil
 }
 
+// ListProjectSummaries returns the inventory used by the all-projects board.
+func (c *Client) ListProjectSummaries(ctx context.Context) ([]core.ProjectSummary, error) {
+	var result struct {
+		Projects []core.ProjectSummary `json:"projects"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/projects/summary", nil, &result); err != nil {
+		return nil, err
+	}
+	return result.Projects, nil
+}
+
 // ListProjects sends a GET /v1/projects request.
 func (c *Client) ListProjects(ctx context.Context) ([]core.Project, error) {
 	var result struct {

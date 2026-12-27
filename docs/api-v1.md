@@ -113,6 +113,8 @@ This is the compact route-to-implementation inventory for the current daemon.
 
 - `POST /v1/projects` -> `handleCreateProject` -> `sqlite.CreateProject`
 - `GET /v1/projects` -> `handleListProjects` -> `sqlite.ListProjects`
+- `GET /v1/projects/summary` -> `handleListProjectSummaries` ->
+  `sqlite.Store.ListProjectSummaries`
 
 ### `internal/api/repos.go`
 
@@ -203,6 +205,13 @@ This is the compact route-to-implementation inventory for the current daemon.
   key must start with a letter, contain only lowercase letters and digits (no
   leading/trailing/double hyphens), max 16 characters
 - `GET  /v1/projects` — list
+- `GET /v1/projects/summary` — read-only `{"projects":[...]}` sorted by key,
+  including empty projects. Each row has `project_id`, `key`, `name`, `total`,
+  status counts (`open`, `in_progress`, `blocked`, `done`, `cancelled`, `deferred`),
+  `waiting_for_owner`, `ready`, latest issue event timestamp `last_event_at`
+  (empty string if none), and trailing `created_7d` and `closed_7d` counts.
+  Ready follows the ready list, including eligible expired leases and excluding
+  unresolved blockers, owner waits and dispatch restrictions.
 - `POST /v1/repos` — register repository (`project`, `logical_name`,
   `canonical_git_dir`, `default_branch`, remotes)
 - `GET  /v1/repos?project=` — list

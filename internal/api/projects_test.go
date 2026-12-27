@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/abevz/dibs/internal/core"
 	"github.com/abevz/dibs/internal/store"
@@ -48,5 +49,33 @@ func TestCreateProjectStoreErrors(t *testing.T) {
 				t.Errorf("unexpected error: %+v", body.Error)
 			}
 		})
+	}
+}
+
+type summaryStore struct {
+	now time.Time
+	err error
+}
+
+func (s *summaryStore) ListProjectSummaries(_ context.Context, now time.Time) ([]core.ProjectSummary, error) {
+	s.now = now
+	return []core.ProjectSummary{{Key: "demo", WaitingForOwner: 2}}, s.err
+}
+
+func TestListProjectSummaries(t *testing.T) {
+	st := &summaryStore{}
+	handler := handleListProjectSummaries(st, slog.New(slog.DiscardHandler))
+	req := httptest.NewRequest(http.MethodGet, "/v1/projects/summary", nil)
+	w := httptest.NewRecorder()
+	handler(w, req)
+	var body struct{ Projects []core.ProjectSummary }
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 200 || len(body.Projects) != 1 || body.Projects[0].WaitingForOwner != 2 || st.now.IsZero() || st.now.Location() != time.UTC {
+		t.Fatalf("response: %d %s, time %v", w.Code, w.Body, st.now)
+	}
+	st.err = errors.New("private")
+	w = httptest.NewRecorder()
+	handler(w, req)
+	if w.Code != 500 || strings.Contains(w.Body.String(), "private") {
+		t.Fatalf("error: %d %s", w.Code, w.Body)
 	}
 }

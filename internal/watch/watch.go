@@ -19,7 +19,7 @@ const (
 
 // Source contains only read operations, so refresh cannot mutate coordinator state.
 type Source interface {
-	GetStats(context.Context, report.Query) (report.Report, error)
+	ListProjectSummaries(context.Context) ([]core.ProjectSummary, error)
 	GetIssue(context.Context, string) (core.Issue, *core.IssueLease, error)
 	ListNotes(context.Context, string) ([]core.Note, error)
 	ListProjects(context.Context) ([]core.Project, error)
@@ -142,12 +142,16 @@ func (s *Service) Refresh(ctx context.Context, now time.Time) (Snapshot, error) 
 
 	var summaries []ProjectSummary
 	if projectID == "" {
-		stats, err := s.source.GetStats(ctx, report.Query{})
+		projects, err := s.source.ListProjectSummaries(ctx)
 		if err != nil {
 			return Snapshot{}, fmt.Errorf("project summary: %w", err)
 		}
-		for key, row := range stats.ByProject {
-			summaries = append(summaries, ProjectSummary{Key: key, ProjectStats: row})
+		for _, row := range projects {
+			summaries = append(summaries, ProjectSummary{Key: row.Key, ProjectStats: report.ProjectStats{
+				LastEventAt: row.LastEventAt, Total: row.Total, Open: row.Open, Ready: row.Ready,
+				InProgress: row.InProgress, Blocked: row.Blocked, Done: row.Done, Cancelled: row.Cancelled,
+				Deferred: row.Deferred, Created7d: row.Created7d, Closed7d: row.Closed7d,
+			}})
 		}
 		sort.Slice(summaries, func(i, j int) bool {
 			a, b := summaries[i], summaries[j]

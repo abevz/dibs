@@ -484,6 +484,9 @@ const noUnfinishedBlockersPredicate = `NOT EXISTS (
 	  AND blocker.status NOT IN ('done', 'cancelled')
 )`
 
+const readyIssuePredicate = readyIssueEligibilityPredicate + `
+ AND l.issue_id IS NULL AND ` + waitingRelease + ` IS NULL`
+
 // ListReadyIssues returns executable, unleased issues without unfinished
 // blocking dependencies or a dispatch block. Tags filters to issues carrying
 // every listed tag (AND semantics).
@@ -497,8 +500,7 @@ func ListReadyIssues(ctx context.Context, db *sql.DB, projectID, repoID string, 
 	                 COALESCE(l.holder, ''), COALESCE(l.expires_at, ''), COALESCE(l.session_id, '')
 	          FROM issues i
 	          LEFT JOIN leases l ON l.issue_id = i.id AND l.expires_at > ?
-	          WHERE ` + readyIssueEligibilityPredicate + `
-	            AND l.issue_id IS NULL AND ` + waitingRelease + ` IS NULL`
+	          WHERE ` + readyIssuePredicate
 
 	if projectID != "" {
 		query += " AND i.project_id = ?"
