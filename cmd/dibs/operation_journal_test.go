@@ -85,7 +85,9 @@ func TestManualClaimCLISendsTypedSession(t *testing.T) {
 		if explicit := os.Getenv("DIBS_TEST_CLAIM_EXPLICIT"); explicit != "" {
 			args = append(args, "--session-id", explicit)
 		}
-		_ = runIssueClaim(context.Background(), client.New(os.Getenv("DIBS_TEST_CLAIM_SOCKET")), args)
+		if err := runIssueClaim(context.Background(), client.New(os.Getenv("DIBS_TEST_CLAIM_SOCKET")), args); err != nil {
+			t.Fatal(err)
+		}
 		return
 	}
 	for _, explicit := range []string{"", "custom-session"} {
@@ -98,6 +100,10 @@ func TestManualClaimCLISendsTypedSession(t *testing.T) {
 			}
 			received := make(chan core.ClaimRequest, 1)
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "GET" {
+					_, _ = w.Write([]byte(`{"issue":{"id":"4cb6c5a1-2db1-4918-9981-f1bfba731049","short_id":"demo-1","version":1}}`))
+					return
+				}
 				var req core.ClaimRequest
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 					t.Error(err)
@@ -111,7 +117,7 @@ func TestManualClaimCLISendsTypedSession(t *testing.T) {
 			server.Start()
 			defer server.Close()
 			command := exec.Command(os.Args[0], "-test.run=^TestManualClaimCLISendsTypedSession$")
-			command.Env = append(os.Environ(), "HOME="+home, "DIBS_ACTOR=tester", "DIBS_TEST_CLAIM_CHILD=1", "DIBS_TEST_CLAIM_SOCKET="+socket, "DIBS_TEST_CLAIM_EXPLICIT="+explicit)
+			command.Env = append(os.Environ(), "HOME="+home, "XDG_STATE_HOME="+home, "DIBS_SOCKET="+socket, "DIBS_ACTOR=tester", "DIBS_TEST_CLAIM_CHILD=1", "DIBS_TEST_CLAIM_SOCKET="+socket, "DIBS_TEST_CLAIM_EXPLICIT="+explicit)
 			if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "test rejection") {
 				t.Fatalf("child err=%v output=%q", err, output)
 			}
@@ -154,6 +160,10 @@ func TestClaimCLIReplaysJournaledRequestAcrossProcesses(t *testing.T) {
 	}
 	received := make(chan core.ClaimRequest, 3)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			_, _ = w.Write([]byte(`{"issue":{"id":"4cb6c5a1-2db1-4918-9981-f1bfba731049","short_id":"demo-1","version":1}}`))
+			return
+		}
 		var req core.ClaimRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Error(err)
@@ -169,7 +179,7 @@ func TestClaimCLIReplaysJournaledRequestAcrossProcesses(t *testing.T) {
 	first := core.ClaimRequest{}
 	for _, mode := range []string{"first", "retry", "explicit"} {
 		command := exec.Command(os.Args[0], "-test.run=^TestClaimCLIReplaysJournaledRequestAcrossProcesses$")
-		command.Env = append(os.Environ(), "HOME="+home, "DIBS_ACTOR=changed-default", "DIBS_TEST_CLAIM_REPLAY_CHILD=1", "DIBS_TEST_CLAIM_REPLAY_SOCKET="+socket, "DIBS_TEST_CLAIM_REPLAY_MODE="+mode, "DIBS_TEST_CLAIM_REPLAY_ID="+first.OperationID)
+		command.Env = append(os.Environ(), "HOME="+home, "XDG_STATE_HOME="+home, "DIBS_SOCKET="+socket, "DIBS_ACTOR=changed-default", "DIBS_TEST_CLAIM_REPLAY_CHILD=1", "DIBS_TEST_CLAIM_REPLAY_SOCKET="+socket, "DIBS_TEST_CLAIM_REPLAY_MODE="+mode, "DIBS_TEST_CLAIM_REPLAY_ID="+first.OperationID)
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("%s child error=%v output=%q", mode, err, output)
 		}
@@ -214,7 +224,7 @@ func TestCreateCLIPreservesJournalAfterServerInternalError(t *testing.T) {
 	server.Start()
 	defer server.Close()
 	command := exec.Command(os.Args[0], "-test.run=^TestCreateCLIPreservesJournalAfterServerInternalError$")
-	command.Env = append(os.Environ(), "HOME="+home, "DIBS_ACTOR=tester", "DIBS_TEST_CREATE_CHILD=1", "DIBS_TEST_CREATE_SOCKET="+socket)
+	command.Env = append(os.Environ(), "HOME="+home, "XDG_STATE_HOME="+home, "DIBS_SOCKET="+socket, "DIBS_ACTOR=tester", "DIBS_TEST_CREATE_CHILD=1", "DIBS_TEST_CREATE_SOCKET="+socket)
 	output, err := command.CombinedOutput()
 	if err == nil || !strings.Contains(string(output), "create outcome is unconfirmed") {
 		t.Fatalf("child error = %v, output = %q", err, output)

@@ -186,7 +186,7 @@ func TestDispatchCLIWithScratchDaemon(t *testing.T) {
 	readClaim := func(out []byte) core.ClaimResponse {
 		t.Helper()
 		var claim core.ClaimResponse
-		if err := json.Unmarshal(out, &claim); err != nil || claim.LeaseToken == "" {
+		if err := json.Unmarshal(out, &claim); err != nil || claim.LeaseToken != "" || claim.AttemptID == "" {
 			t.Fatalf("missing claim outcome: %v", err)
 		}
 		return claim
@@ -199,7 +199,7 @@ func TestDispatchCLIWithScratchDaemon(t *testing.T) {
 	}
 	t.Setenv("DIBS_OPERATOR_TOKEN", token)
 	replay := readClaim(run(home, 0, "--json", "issue", "claim", issue.ShortID, "--retry-last"))
-	if replay.LeaseToken != claim.LeaseToken || replay.LeaseGeneration != claim.LeaseGeneration {
+	if replay.AttemptID != claim.AttemptID || replay.LeaseGeneration != claim.LeaseGeneration {
 		t.Fatal("override replay changed the claim")
 	}
 

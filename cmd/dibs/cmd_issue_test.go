@@ -245,9 +245,7 @@ func TestIssueHandoffValidatesRequiredHandoffNote(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:    "missing token",
-			args:    []string{"handoff", "afc-52", "--note", "HANDOFF: next steps"},
-			wantErr: "lease token is required",
+			name: "missing issue", args: []string{"handoff"}, wantErr: "Usage: dibs issue handoff",
 		},
 		{
 			name:    "missing note",
@@ -287,12 +285,12 @@ func TestIssueLifecycleCommandsShowFullUsageOnError(t *testing.T) {
 		args []string
 	}{
 		{name: "claim missing id", args: []string{"claim"}},
-		{name: "heartbeat missing lease token", args: []string{"heartbeat", "afc-1"}},
-		{name: "release missing lease token", args: []string{"release", "afc-1"}},
-		{name: "handoff missing lease token", args: []string{"handoff", "afc-1"}},
+		{name: "heartbeat missing issue", args: []string{"heartbeat"}},
+		{name: "release missing issue", args: []string{"release"}},
+		{name: "handoff missing issue", args: []string{"handoff"}},
 		{name: "close missing everything", args: []string{"close", "afc-1"}},
-		{name: "close missing expected-version", args: []string{"close", "afc-1", "--resolution", "done", "--lease-token", "t"}},
-		{name: "close missing lease-token", args: []string{"close", "afc-1", "--resolution", "done", "--expected-version", "2"}},
+		{name: "close missing generation", args: []string{"close", "afc-1", "--resolution", "done", "--lease-token", "t"}},
+		{name: "close missing resolution", args: []string{"close", "afc-1", "--expected-version", "2"}},
 		{name: "operator-close missing everything", args: []string{"operator-close", "afc-1"}},
 		{name: "operator-reopen missing everything", args: []string{"operator-reopen", "afc-1"}},
 		{name: "operator-release missing everything", args: []string{"operator-release", "afc-1"}},
@@ -533,6 +531,9 @@ func TestRunIssueUnknownSubcommandShowsNamespaceUsage(t *testing.T) {
 // API. An explicit numeric --expected-version is still forwarded verbatim and
 // must not trigger the extra GET.
 func TestIssueExpectedVersionAutoResolve(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("DIBS_LEASE_TOKEN", "")
+	t.Setenv("DIBS_LEASE_TOKEN_FILE", "")
 	tests := []struct {
 		name        string
 		args        []string // args after "issue"
@@ -564,7 +565,7 @@ func TestIssueExpectedVersionAutoResolve(t *testing.T) {
 		},
 		{
 			name:        "update explicit version is forwarded verbatim",
-			args:        []string{"update", "afc-1", "--expected-version", "4", "--title", "renamed"},
+			args:        []string{"update", "afc-1", "--expected-version", "4", "--title", "renamed", "--lease-token", "fixture", "--lease-generation", "1"},
 			method:      http.MethodPatch,
 			path:        "/v1/issues/afc-1",
 			explicitVer: 4,
@@ -683,7 +684,7 @@ func TestIssueExpectedVersionAutoResolve(t *testing.T) {
 					gotGet = true
 					mu.Unlock()
 					w.Header().Set("Content-Type", "application/json")
-					_, _ = w.Write([]byte(`{"issue":{"id":"afc-1","status":"open","version":7}}`))
+					_, _ = w.Write([]byte(`{"issue":{"id":"4cb6c5a1-2db1-4918-9981-f1bfba731049","short_id":"afc-1","status":"open","version":7}}`))
 					return
 				}
 				if r.Method != tt.method || r.URL.Path != tt.path {

@@ -22,8 +22,8 @@ func TestLeaseFileValidation(t *testing.T) {
 	t.Setenv("DIBS_LEASE_TOKEN", "")
 	t.Setenv("DIBS_LEASE_TOKEN_FILE", path)
 	for _, tc := range []struct{ name, data, args, want string }{
-		{"structured", " \n" + sampleLease, "close afc-212", "issue close requires --resolution, --expected-version"},
-		{"plaintext", "fixture-secret\n", "close afc-212", "issue close requires --resolution, --expected-version, --lease-generation"},
+		{"structured", " \n" + sampleLease, "close afc-212", "issue close requires --resolution"},
+		{"plaintext", "fixture-secret\n", "close afc-212", "issue close requires --resolution"},
 		{"missing version", strings.Replace(sampleLease, `"version":1,`, "", 1), "release afc-212", "version 1"},
 		{"blank token", strings.Replace(sampleLease, "fixture-secret", " ", 1), "release afc-212", "lease_token"},
 		{"missing token", strings.Replace(sampleLease, `"lease_token":"fixture-secret",`, "", 1), "release afc-212", "lease_token"},
@@ -66,7 +66,7 @@ func TestManualLeaseFileCLI(t *testing.T) {
 			return
 		}
 		if r.Method == "GET" {
-			fmt.Fprint(w, `{"issue":{"version":3}}`)
+			fmt.Fprint(w, `{"issue":{"version":3},"lease":{"lease_generation":7}}`)
 			return
 		}
 		action := filepath.Base(r.URL.Path)
@@ -144,7 +144,7 @@ func TestManualLeaseFileCLI(t *testing.T) {
 		localFailure("close", "afc-999", "--resolution", "done", "--expected-version", "latest")
 		localFailure("release", id, "--lease-generation", "8")
 		for _, args := range [][]string{
-			{"heartbeat", id}, {"release", id}, {"handoff", id, "--note", "HANDOFF: next steps"},
+			{"heartbeat", id}, {"update", id, "--title", "New"}, {"close", id, "--resolution", "done"}, {"release", id}, {"handoff", id, "--note", "HANDOFF: next steps"},
 			{"close", id, "--resolution", "done", "--expected-version", "3"},
 			{"close", id, "--resolution", "done", "--expected-version", "latest"},
 			{"heartbeat", id, "--lease-generation", "7"},
@@ -166,10 +166,11 @@ func TestManualLeaseFileCLI(t *testing.T) {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		localFailure("heartbeat", "afc-212")
 		if data == "fixture-secret\n" {
+			run(false, "heartbeat", "afc-212")
 			run(false, "release", "afc-212", "--lease-generation", "7")
 		} else {
+			localFailure("heartbeat", "afc-212")
 			localFailure("release", "afc-212", "--lease-generation", "7")
 		}
 	}

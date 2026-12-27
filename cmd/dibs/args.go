@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -22,6 +21,16 @@ func argumentError(message string) error {
 type argRoute struct {
 	flags string // space-separated flags; a trailing ? means a valueless flag
 	pos   int    // exact positional count
+}
+
+func init() {
+	commandDescriptions["issue adopt"] = "Move a live lease to this session and record an audit note."
+	commandDescriptions["issue claim"] += " Credentials are saved in this session. Repeat claim after a lost reply."
+	commandDescriptions["issue close"] += " With no --expected-version, the current numeric version is fetched before close."
+	commandFlagHelpText["issue adopt"] = map[string]flagHelp{
+		"--from-session": {"key", "Source session key. Required if more than one session has the lease."},
+		"--reason":       {"text", "Explain the session change in the audit note."},
+	}
 }
 
 var commandRoutes = map[string]argRoute{
@@ -68,6 +77,7 @@ var commandRoutes = map[string]argRoute{
 	"issue create-form": {"--allow-duplicate?", 0},
 	"issue get":         {"--full?", 1}, "issue list": {"--project --status --type --repo --worktree --assignee --external-key --tag --limit --offset --columns", 0},
 	"issue ready":     {"--project --repo --tag --columns", 0},
+	"issue adopt":     {"--from-session --reason", 1},
 	"issue claim":     {"--token-file --holder --actor --ttl --session-id --invocation-mode --operation-id --retry-last? --operator-override? --reason", 1},
 	"issue heartbeat": {"--lease-token --lease-generation --ttl --operation-id", 1}, "issue release": {"--lease-token --lease-generation --expected-version --operation-id", 1},
 	"issue handoff":          {"--lease-token --lease-generation --expected-version --note --invocation-mode --operation-id", 1},
@@ -109,10 +119,11 @@ var requiredCommandFlags = map[string]string{
 	"artifact-root add":      "--repo --root-path",
 	"artifact register":      "--kind",
 	"issue create":           "--project --scope-kind --title",
+	"issue adopt":            "--reason",
 	"issue heartbeat":        "--lease-token --lease-generation",
 	"issue release":          "--lease-token --lease-generation",
 	"issue handoff":          "--lease-token --lease-generation --note",
-	"issue close":            "--resolution --expected-version --lease-token --lease-generation",
+	"issue close":            "--resolution --lease-token --lease-generation",
 	"issue operator-close":   "--resolution --reason",
 	"issue operator-reopen":  "--reason",
 	"issue operator-release": "--reason",
@@ -303,32 +314,31 @@ func validateCommandInputs(args []string, lease *leaseFile) error {
 			return argumentError(err.Error())
 		}
 	}
-	if strings.Contains(requiredCommandFlags[key], "--lease-token") && !seen["--lease-token"] && usesLeaseFile() {
+	needsLease := strings.Contains(requiredCommandFlags[key], "--lease-token")
+	update := key == "issue edit" || key == "issue update"
+	if (needsLease || update) && !seen["--lease-token"] && usesLeaseFile() {
 		generation, _ := strconv.ParseInt(values["--lease-generation"], 10, 64)
 		file, err := readLeaseFile(rest[0], generation)
 		if err != nil {
 			return argumentError(err.Error())
 		}
 		*lease = file
-		seen["--lease-generation"] = seen["--lease-generation"] || file.Generation > 0
+		// Plaintext files use the live generation after lookup.
+		seen["--lease-generation"] = true
+	}
+	if needsLease && !seen["--lease-token"] && !leaseTokenSourceAvailable() {
+		// Resolve both credentials from the session after canonical issue lookup.
+		seen["--lease-generation"] = true
 	}
 	var missing []string
 	for _, flag := range strings.Fields(requiredCommandFlags[key]) {
-		if seen[flag] || (flag == "--lease-token" && leaseTokenSourceAvailable()) {
+		if seen[flag] || flag == "--lease-token" {
 			continue
 		}
 		missing = append(missing, flag)
 	}
 	if len(missing) > 0 {
-		message := key + " requires " + strings.Join(missing, ", ")
-		if slices.Contains(missing, "--lease-token") {
-			const sources = "DIBS_LEASE_TOKEN or DIBS_LEASE_TOKEN_FILE; use dibs issue run"
-			if len(missing) == 1 {
-				return argumentError(key + " requires " + sources)
-			}
-			message += " (supply --lease-token via " + sources + ")"
-		}
-		return argumentError(message)
+		return argumentError(key + " requires " + strings.Join(missing, ", "))
 	}
 	switch key {
 	case "discussion create":

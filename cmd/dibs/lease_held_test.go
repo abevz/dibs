@@ -30,7 +30,9 @@ func TestClaimAndRunShowLeaseHolderAndPreserveExitCode(t *testing.T) {
 		switch r.URL.Path {
 		case "/healthz":
 			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "db_path": dbPath})
-		case "/v1/issues/demo-1/claim":
+		case "/v1/issues/demo-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"issue": core.Issue{ID: "4cb6c5a1-2db1-4918-9981-f1bfba731049", ShortID: "demo-1", Version: 1}})
+		case "/v1/issues/demo-1/claim", "/v1/issues/4cb6c5a1-2db1-4918-9981-f1bfba731049/claim":
 			w.Header().Set("X-Dibs-Error-Code", core.ErrLeaseHeld)
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
@@ -61,7 +63,7 @@ func TestClaimAndRunShowLeaseHolderAndPreserveExitCode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := exec.Command(binPath, tc.args...)
 			cmd.Dir = home
-			cmd.Env = append(os.Environ(), "HOME="+home, "DIBS_DB="+dbPath, "DIBS_SOCKET="+socketPath)
+			cmd.Env = append(os.Environ(), "HOME="+home, "XDG_STATE_HOME="+home, "DIBS_DB="+dbPath, "DIBS_SOCKET="+socketPath)
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			err := cmd.Run()
