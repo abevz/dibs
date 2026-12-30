@@ -81,6 +81,65 @@ func TestClaimOperationReplayReturnsOriginalOutcome(t *testing.T) {
 	}
 }
 
+func TestClaimHarnessSessionReplay(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := newTestDB(t)
+	issue := seedClaimableIssue(t, db, "harness replay")
+	req := claimReq("worker", 3600, testOperationID)
+	req.SessionID = "dibs-claim:v1:host:42"
+	req.Harness = core.HarnessCodex
+	req.HarnessSessionID = "550e8400-e29b-41d4-a716-446655440000"
+	first, err := ClaimIssueWithOperation(ctx, db, issue.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, _, err := GetIssue(ctx, db, issue.ID)
+	if err != nil || active.LeaseHost != "host" || active.LeasePID != 42 {
+		t.Fatalf("watch metadata = %q:%d, err = %v", active.LeaseHost, active.LeasePID, err)
+	}
+	replay, err := ClaimIssueWithOperation(ctx, db, issue.ID, req)
+	if err != nil || replay.AttemptID != first.AttemptID {
+		t.Fatalf("exact replay failed: %v", err)
+	}
+	for _, tc := range []struct{ harness, id string }{
+		{core.HarnessClaudeCode, req.HarnessSessionID},
+		{req.Harness, "550e8400-e29b-41d4-a716-446655440001"},
+		{"", ""},
+	} {
+		changed := req
+		changed.Harness, changed.HarnessSessionID = tc.harness, tc.id
+		_, err := ClaimIssueWithOperation(ctx, db, issue.ID, changed)
+		var apiErr core.APIError
+		if !errors.As(err, &apiErr) || apiErr.Code != core.ErrIdempotencyConflict {
+			t.Fatalf("changed attribution to %q %q: got %v, want idempotency conflict", tc.harness, tc.id, err)
+		}
+	}
+	assertSingleClaimEffect(t, db, issue.ID, first.LeaseGeneration)
+	if err := ReleaseLease(ctx, db, issue.ID, first.LeaseToken, first.LeaseGeneration, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	payload := invocationEventPayload(t, db, issue.ID, "issue_claimed")
+	if payload["harness"] != req.Harness || payload["harness_session_id"] != req.HarnessSessionID || payload["attempt_id"] != first.AttemptID {
+		t.Fatal("released attempt lost its attribution")
+	}
+	// A later claim without a harness must keep the original wire and replay contracts.
+	plain := claimReq("worker", 3600, "")
+	if _, err := ClaimIssueWithOperation(ctx, db, issue.ID, plain); err != nil {
+		t.Fatal(err)
+	}
+	payload = invocationEventPayload(t, db, issue.ID, "issue_claimed")
+	fields := core.ClaimFingerprintFields(issue.ID, plain, core.InvocationModeUnknown)
+	for _, key := range []string{"harness", "harness_session_id"} {
+		if _, ok := fields[key]; ok {
+			t.Errorf("unexpected %s in legacy fingerprint", key)
+		}
+		if _, ok := payload[key]; ok {
+			t.Errorf("unexpected %s in unattributed claim", key)
+		}
+	}
+}
+
 // assertSingleClaimEffect proves the underlying mutation ran exactly once:
 // one lease, one unchanged fencing generation, one claim event.
 func assertSingleClaimEffect(t *testing.T, db *sql.DB, issueID string, wantGeneration int64) {

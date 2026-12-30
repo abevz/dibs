@@ -90,8 +90,19 @@ func TestManualClaimCLISendsTypedSession(t *testing.T) {
 		}
 		return
 	}
-	for _, explicit := range []string{"", "custom-session"} {
-		t.Run(explicit, func(t *testing.T) {
+	const id = "550e8400-e29b-41d4-a716-446655440000"
+	for _, tc := range []struct {
+		name, claude, codex, explicit, wantHarness, wantID string
+	}{
+		{"Claude Code", id, "", "", "claude_code", id},
+		{"Codex with explicit session", "", id, "custom-session", "codex", id},
+		{"no harness", "", "", "", "", ""},
+		{"ambiguous parent", id, "550e8400-e29b-41d4-a716-446655440001", "", "", ""},
+		{"invalid ID", "not-a-session", "", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CODE_SESSION_ID", tc.claude)
+			t.Setenv("CODEX_THREAD_ID", tc.codex)
 			home := t.TempDir()
 			socket := filepath.Join(testSocketDir(t), "claim-session.sock")
 			listener, err := net.Listen("unix", socket)
@@ -117,16 +128,21 @@ func TestManualClaimCLISendsTypedSession(t *testing.T) {
 			server.Start()
 			defer server.Close()
 			command := exec.Command(os.Args[0], "-test.run=^TestManualClaimCLISendsTypedSession$")
-			command.Env = append(os.Environ(), "HOME="+home, "XDG_STATE_HOME="+home, "DIBS_SOCKET="+socket, "DIBS_ACTOR=tester", "DIBS_TEST_CLAIM_CHILD=1", "DIBS_TEST_CLAIM_SOCKET="+socket, "DIBS_TEST_CLAIM_EXPLICIT="+explicit)
+			command.Env = append(os.Environ(), "HOME="+home, "XDG_STATE_HOME="+home, "DIBS_SOCKET="+socket,
+				"DIBS_ACTOR=tester", "DIBS_TEST_CLAIM_CHILD=1", "DIBS_TEST_CLAIM_SOCKET="+socket,
+				"DIBS_TEST_CLAIM_EXPLICIT="+tc.explicit)
 			if output, err := command.CombinedOutput(); err == nil || !strings.Contains(string(output), "test rejection") {
 				t.Fatalf("child err=%v output=%q", err, output)
 			}
 			select {
 			case req := <-received:
-				if explicit != "" && req.SessionID != explicit {
+				if req.Harness != tc.wantHarness || req.HarnessSessionID != tc.wantID {
+					t.Errorf("harness session = %q %q, want %q %q", req.Harness, req.HarnessSessionID, tc.wantHarness, tc.wantID)
+				}
+				if tc.explicit != "" && req.SessionID != tc.explicit {
 					t.Fatalf("explicit session = %q", req.SessionID)
 				}
-				if explicit == "" && !strings.HasPrefix(req.SessionID, "dibs-claim:v1:") {
+				if tc.explicit == "" && !strings.HasPrefix(req.SessionID, "dibs-claim:v1:") {
 					t.Fatalf("automatic session = %q", req.SessionID)
 				}
 			default:
@@ -177,7 +193,15 @@ func TestClaimCLIReplaysJournaledRequestAcrossProcesses(t *testing.T) {
 	server.Start()
 	defer server.Close()
 	first := core.ClaimRequest{}
+	const originalID = "550e8400-e29b-41d4-a716-446655440000"
+	t.Setenv("DIBS_SESSION_KEY", "claim-replay-test")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", originalID)
 	for _, mode := range []string{"first", "retry", "explicit"} {
+		if mode != "first" {
+			t.Setenv("CODEX_THREAD_ID", "")
+			t.Setenv("CLAUDE_CODE_SESSION_ID", "550e8400-e29b-41d4-a716-446655440001")
+		}
 		command := exec.Command(os.Args[0], "-test.run=^TestClaimCLIReplaysJournaledRequestAcrossProcesses$")
 		command.Env = append(os.Environ(), "HOME="+home, "XDG_STATE_HOME="+home, "DIBS_SOCKET="+socket, "DIBS_ACTOR=changed-default", "DIBS_TEST_CLAIM_REPLAY_CHILD=1", "DIBS_TEST_CLAIM_REPLAY_SOCKET="+socket, "DIBS_TEST_CLAIM_REPLAY_MODE="+mode, "DIBS_TEST_CLAIM_REPLAY_ID="+first.OperationID)
 		if output, err := command.CombinedOutput(); err != nil {
@@ -187,11 +211,11 @@ func TestClaimCLIReplaysJournaledRequestAcrossProcesses(t *testing.T) {
 		case req := <-received:
 			if mode == "first" {
 				first = req
-				if first.OperationID == "" || first.SessionID == "" {
-					t.Fatalf("first request missing replay fields: %+v", first)
+				if first.OperationID == "" || first.SessionID == "" || first.Harness != "codex" || first.HarnessSessionID != originalID {
+					t.Fatal("first request missing replay fields")
 				}
 			} else if req != first {
-				t.Fatalf("%s request differs from first: got %+v, want %+v", mode, req, first)
+				t.Fatalf("%s request differs from first", mode)
 			}
 		default:
 			t.Fatalf("%s request not received", mode)

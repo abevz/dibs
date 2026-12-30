@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // Note represents a comment attached to an issue.
@@ -233,6 +235,19 @@ func NormalizeIssueListValues(values []string) ([]string, error) {
 	return normalized, nil
 }
 
+const (
+	HarnessClaudeCode = "claude_code"
+	HarnessCodex      = "codex"
+)
+
+// ValidHarnessSession accepts an omitted pair or a known transcript identifier.
+func ValidHarnessSession(harness, id string) bool {
+	if harness == "" && id == "" {
+		return true
+	}
+	return (harness == HarnessClaudeCode || harness == HarnessCodex) && len(id) == 36 && uuid.Validate(id) == nil
+}
+
 // ClaimRequest is the JSON body for POST /v1/issues/{issue_id}/claim.
 type ClaimRequest struct {
 	// InteractiveClaim permits a warned attempt-cap bypass for a manual claim.
@@ -241,6 +256,8 @@ type ClaimRequest struct {
 	Holder           string `json:"holder"`
 	TTLSeconds       int    `json:"ttl_seconds"`
 	SessionID        string `json:"session_id,omitempty"`
+	Harness          string `json:"harness,omitempty"`
+	HarnessSessionID string `json:"harness_session_id,omitempty"`
 	InvocationMode   string `json:"invocation_mode,omitempty"`
 	// OperationID is an opaque client-generated idempotency key
 	// (AFC-SDD-0159). Retrying a claim with the same OperationID and the same
@@ -266,7 +283,7 @@ type ClaimRequest struct {
 // 60-second claim in answer to a 3600-second request would silently hand back
 // the wrong deadline, so that mismatch must fail closed instead.
 //
-// Holder and session_id are included to make replay stricter, never to
+// Holder and session metadata are included to make replay stricter, never to
 // authorize it. Ownership proof remains the operation_id; these fields only
 // ensure a differently-attributed request is treated as a different request.
 // The resolved issue ID is used so that a short ID and its UUID do not look
@@ -278,6 +295,11 @@ func ClaimFingerprintFields(issueID string, req ClaimRequest, invocationMode str
 		"ttl_seconds":     strconv.Itoa(req.TTLSeconds),
 		"session_id":      req.SessionID,
 		"invocation_mode": invocationMode,
+	}
+	// Preserve the fingerprint of claims made before harness attribution.
+	if req.Harness != "" {
+		fields["harness"] = req.Harness
+		fields["harness_session_id"] = req.HarnessSessionID
 	}
 	if req.InteractiveClaim {
 		fields["interactive_claim"] = "true"
