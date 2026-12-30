@@ -659,6 +659,9 @@ func activeLeaseConflict(ctx context.Context, q claimConflictQueryer, issueID, n
 }
 
 func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core.ClaimRequest) (core.ClaimResponse, error) {
+	if !core.ValidHarnessSession(req.Harness, req.HarnessSessionID) {
+		return core.ClaimResponse{}, core.NewAPIError(core.ErrValidationFailed, "provide harness (claude_code or codex) and harness_session_id (UUID) together")
+	}
 	if req.OperatorOverride != (strings.TrimSpace(req.OverrideReason) != "") {
 		return core.ClaimResponse{}, core.NewAPIError(core.ErrValidationFailed, "operator_override and a non-empty override_reason are required together")
 	}
@@ -853,6 +856,10 @@ func claimIssueAttempt(ctx context.Context, db *sql.DB, issueID string, req core
 		"expires_at":       expiresAt,
 		"session_id":       sessionID,
 		"invocation_mode":  invocationMode,
+	}
+	if req.Harness != "" {
+		payload["harness"] = req.Harness
+		payload["harness_session_id"] = req.HarnessSessionID
 	}
 	if warning != "" {
 		payload["attempt_cap_bypassed"] = true

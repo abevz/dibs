@@ -85,7 +85,7 @@ func TestIssueRunHelpFlagShortCircuits(t *testing.T) {
 // binary invocation -- there's no lighter-weight in-process seam for it.
 type mockCoordinator struct {
 	mu                         sync.Mutex
-	claimSessionIDs            []string
+	claims                     []core.ClaimRequest
 	claimVersion               int
 	claimExpiry                string
 	closeReqs                  []map[string]any
@@ -129,15 +129,13 @@ func (m *mockCoordinator) handler() http.Handler {
 		})
 	})
 	mux.HandleFunc("POST /v1/issues/{id}/claim", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			SessionID string `json:"session_id"`
-		}
+		var body core.ClaimRequest
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, "invalid claim body", http.StatusBadRequest)
 			return
 		}
 		m.mu.Lock()
-		m.claimSessionIDs = append(m.claimSessionIDs, body.SessionID)
+		m.claims = append(m.claims, body)
 		m.mu.Unlock()
 		expiry := m.claimExpiry
 		if expiry == "" {
@@ -296,6 +294,8 @@ func TestIssueHeartbeatReadsPrivateTokenFileWithoutArgv(t *testing.T) {
 }
 
 func TestIssueRunClosesOnSuccess(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "550e8400-e29b-41d4-a716-446655440000")
+	t.Setenv("CODEX_THREAD_ID", "")
 	binPath := buildAfctlForRunTest(t)
 	mock := &mockCoordinator{claimVersion: 7}
 	sockPath := startMockCoordinator(t, mock)
@@ -328,8 +328,11 @@ func TestIssueRunClosesOnSuccess(t *testing.T) {
 	if got["lease_token"] != "test-lease-token" {
 		t.Errorf("lease_token = %v, want test-lease-token", got["lease_token"])
 	}
-	if len(mock.claimSessionIDs) != 1 || !strings.HasPrefix(mock.claimSessionIDs[0], "dibs-run:v1:") {
-		t.Errorf("claim session ID = %v, want issue-run process metadata", mock.claimSessionIDs)
+	if len(mock.claims) != 1 || !strings.HasPrefix(mock.claims[0].SessionID, "dibs-run:v1:") {
+		t.Fatal("expected one claim with issue-run process metadata")
+	}
+	if mock.claims[0].Harness != "" || mock.claims[0].HarnessSessionID != "" {
+		t.Error("issue run attributed the child to its parent's session")
 	}
 }
 

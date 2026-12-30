@@ -207,6 +207,37 @@ at least three exactly ordered plain releases without note/commit/PR evidence
 inside their attempts, not a judgment about an agent. Legacy pairs stay
 unclassified. JSON definitions are in [api-v1](api-v1.md#statistics).
 
+### Joining attempts to transcripts
+
+For each manual `dibs issue claim`, the CLI looks for one session UUID in
+its environment. It records the following fields in the `issue_claimed` event.
+
+| Environment variable | `harness` | Transcript filename |
+| --- | --- | --- |
+| `CLAUDE_CODE_SESSION_ID` | `claude_code` | `<harness_session_id>.jsonl` |
+| `CODEX_THREAD_ID` | `codex` | `rollout-…-<harness_session_id>.jsonl` |
+
+Use the exported issue and attempt IDs to match outcomes, including failed
+attempts. A session can contain several attempts. dibs never reads transcripts
+or collects token counts or costs.
+
+```sh
+dibs export jsonl | jq -c '
+  select(.type == "event" and .payload.event_type == "issue_claimed")
+  | .payload as $event | ($event.payload_json | fromjson)
+  | {issue_id: $event.issue_id, attempt_id, harness, harness_session_id}'
+```
+
+Missing, malformed or ambiguous IDs (both variables set) leave the pair
+absent. Retries reuse the original attribution. `dibs issue run` claims
+before the child starts, so it leaves the pair absent even inside an agent
+session. MCP and the daemon do not infer IDs from their environments.
+
+These public IDs grant no lease authority. The separate `session_id` still
+provides process details for `dibs watch` unless overridden by `--session-id`.
+Upgrade the daemon before using an updated CLI inside a harness. Older
+daemons with strict JSON decoding reject the new fields.
+
 ## Interacting via curl
 
 Since the daemon listens on a Unix socket, use `curl --unix-socket`:

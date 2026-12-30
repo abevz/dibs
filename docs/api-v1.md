@@ -454,6 +454,14 @@ round UTF-8 bytes divided by four up to the nearest integer.
   Ready-list output is advisory; claim repeats the shared eligibility predicate
   inside its transaction and is the authoritative decision.
 
+  A claim may also supply `harness` (`claude_code` or `codex`) and
+  `harness_session_id` (a hyphenated UUID) together. The daemon records both
+  alongside `attempt_id` in the `issue_claimed` event. Both are non-secret
+  attribution only and never authorize any lease operation. They are separate
+  from `session_id` and the private CLI session key. Omitted values stay
+  absent from events and the operation fingerprint. See
+  [joining attempts to transcripts](operations.md#joining-attempts-to-transcripts).
+
   Claim also accepts an optional `operation_id`: an opaque, high-entropy,
   client-generated idempotency key (dibs uses a UUIDv4). Retrying a claim with
   the same `operation_id` and identical arguments returns the original

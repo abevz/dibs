@@ -760,6 +760,11 @@ func (app *App) runIssueClaim(ctx context.Context, c *client.Client, args []stri
 		InvocationMode: invocationMode, OperationID: operationID,
 		OperatorOverride: operatorOverride, OverrideReason: overrideReason,
 	}
+	if replaySaved {
+		req.Harness, req.HarnessSessionID = original.Harness, original.HarnessSessionID
+	} else {
+		req.Harness, req.HarnessSessionID = manualClaimHarness()
+	}
 	previousOperationID := ""
 	journaled := false
 	if session == nil && !replaySaved {
@@ -868,6 +873,20 @@ func (app *App) runIssueAdopt(ctx context.Context, c *client.Client, args []stri
 	}
 	fmt.Fprintf(app.stdout, "Adopted %s from %s into %s.\n", session.Issue.ShortID, from, session.Store.SessionKey)
 	return nil
+}
+
+// Only manual claims describe the calling session. When both variables
+// are set, one may belong to a parent harness.
+func manualClaimHarness() (string, string) {
+	claude := os.Getenv("CLAUDE_CODE_SESSION_ID")
+	codex := os.Getenv("CODEX_THREAD_ID")
+	if codex == "" && core.ValidHarnessSession(core.HarnessClaudeCode, claude) {
+		return core.HarnessClaudeCode, claude
+	}
+	if claude == "" && core.ValidHarnessSession(core.HarnessCodex, codex) {
+		return core.HarnessCodex, codex
+	}
+	return "", ""
 }
 
 func manualClaimSessionID(explicit, host string, pid int) string {
